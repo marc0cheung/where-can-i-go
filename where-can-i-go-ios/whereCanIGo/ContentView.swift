@@ -222,13 +222,16 @@ struct ContentView: View {
                             .ignoresSafeArea(.container, edges: .bottom)
                     }
                     .background {
-                        Rectangle().fill(.thinMaterial)
-                            .overlay {
-                                sheetSolidBackground
-                                    .opacity(solid)
-                            }
-                            .opacity(reveal)
-                            .ignoresSafeArea()
+                        ZStack {
+                            Color.clear
+                                .glassEffect(.regular, in: .capsule)
+                                .opacity(1 - reveal)
+                            Rectangle().fill(.thinMaterial)
+                                .overlay { sheetSolidBackground.opacity(solid) }
+                                .opacity(reveal)
+                        }
+                        .ignoresSafeArea()
+                        .allowsHitTesting(false)
                     }
                 }
             } else {
