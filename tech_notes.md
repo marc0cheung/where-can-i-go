@@ -75,7 +75,7 @@ where-can-i-go-ios/whereCanIGo/
 │   ├── About/                About, Privacy Policy, FAQ, Send Feedback, Acknowledgements,
 │   │                         and the hidden "open world" page (tap the Where I've Been
 │   │                         card five times)
-│   ├── Friends/              Friends segment, share and receive sheets, friend sheet,
+│   ├── Friends/              Friends tab, share and receive sheets, friend sheet,
 │   │                         Sharing settings
 │   └── Sheet/                Bottom panel: header, tabs and their sheets
 └── Resources/                Bundled JSON, GeoJSON and data source notes
@@ -177,15 +177,16 @@ When the camera changes, the coordinator picks the coarsest level whose error is
 ## UI structure
 
 - `ContentView` shows the map with a bottom panel.
-  - Compact width (iPhone, narrow iPad window): a system `.sheet` with three detents: 274 pt, medium, large.
+  - Standard iPhone portrait: the system sheet provides three drag stops. Its visible height drives the header, content and background continuously: clear when collapsed, thin material at 49%, then a solid system background at full height. The collapsed detent leaves space for the system grabber above the glass tab bar. Selecting any tab while collapsed reopens the panel at medium. Tab symbols and titles use the system label color when inactive (black in light mode, white in dark mode) and system blue when selected.
+  - Other compact-width layouts (e.g. narrow iPad windows and the Duo side strip) retain their original sheet detents and tab layout.
   - Regular width: a custom floating panel, 390 pt wide, with its own drag handle and the same three states (`PanelState`).
-  - Both use the same `panelContent`: `SheetHeader` (passport, dice, profile) and a `TabView`.
+  - All layouts share `SheetHeader` (passport, dice, profile) and the same SwiftUI tab content. The collapsible iPhone sheet uses one `UITabBarController` across all detents so the system handles Liquid Glass and press-and-drag selection. Its controller and tab hosts have clear backgrounds so the sheet material remains visible behind the content. The other layouts keep their SwiftUI `TabView`.
   - Compact-sheet visibility is derived from the size class so folding back from the regular-width panel cannot leave it dismissed. The floating panel uses tighter header spacing and clips tab content above the native tab bar.
   - Orientation (`OrientationPolicy.swift`): on iOS 27.1+, `HingeObserver` reports the hinge state to its owning `OrientationSceneDelegate`. The outer screen is portrait-only; the unfolded inner screen allows all four orientations. Both transitions replace the scene's geometry preference. Devices without a hinge keep their existing orientations; transient nil/unknown hinge updates do not change the policy.
   - Side-strip background probes reapply transparency during layout as well as attachment/update, including detent effects recreated during a fold transition. They never touch `backgroundEffect` unless the side strip is (or was) active: on normal iPhones SwiftUI's `presentationBackground` owns it, and overwriting it on every layout pass made detent drags flicker.
   - Known limitation: the Duo simulator can still rotate the outer screen after folding despite the requested portrait mask. Inner-screen rotation and side-strip transparency were confirmed interactively; further outer-screen rotation investigation is deferred.
-- Tabs (`PanelTab`): Overview, My Visas, Travels. A Manage Data tab exists behind `showsManageDataTab` (currently `false`); its features are reached from the Overview tab.
-- **Travels** (`MyTravelsTab`) has a segmented control for Been, Wishlist and Friends. Been uses `TravelSummaryCard`, `TravelCountryRow`, `CountryTripsSheet` and `TripEditorSheet`. Wishlist uses `WishlistSection`, `CountryPlansSheet` and `PlannedTripEditorSheet`. Friends uses `FriendsSection`, see [Friends](#friends).
+- Tabs (`PanelTab`): Overview, My Visas, Travels and [Friends](#friends). A Manage Data tab exists behind `showsManageDataTab` (currently `false`); its features are reached from the Overview tab.
+- **Travels** (`MyTravelsTab`) has a segmented control for Been and Wishlist. Been uses `TravelSummaryCard`, `TravelCountryRow`, `CountryTripsSheet` and `TripEditorSheet`. Wishlist uses `WishlistSection`, `CountryPlansSheet` and `PlannedTripEditorSheet`.
 - **Settings** (`SettingsView`, inside `UserProfileView.swift`) holds the search engine choice (`@AppStorage("searchEngine")`), Sharing settings for travel cards, backup export/import, and Flighty CSV import.
 - **Excel import** is not included in the release branch. The unfinished prototype and its feature-toggle strings are preserved on `feature/excel-import`.
 
@@ -308,7 +309,7 @@ Instead of treating a single home airport as a trip boundary, `FlightyImportEngi
 
 Status: phase 1 implemented.
 
-Under Travels, the **Friends** segment lets users exchange a "travel card" file through the share sheet (AirDrop, Messages, or any app). The receiver can view the sender's Been and Wishlist offline. There is no server.
+The **Friends** tab lets users exchange a "travel card" file through the share sheet (AirDrop, Messages, or any app). The receiver can view the sender's Been and Wishlist offline. There is no server.
 
 ### What this model means for users
 
@@ -335,7 +336,7 @@ UI wording follows this: "Share My Travel Card", "Add Friend", "Update Friend", 
 | `Services/SharingIdentity.swift` | Signing key and revision counter in the Keychain |
 | `Services/TravelCardBuilder.swift` | `SharingOptions` (defaults in UserDefaults), builds the payload from `AppData` and the profile, writes the signed file |
 | `Services/FriendStore.swift` | `Friend`, `friends.json`, receipt rules, save/merge, `TravelCardReader` |
-| `Views/Friends/FriendsSection.swift` | Friends segment: share and add buttons, friend list, opening files |
+| `Views/Friends/FriendsSection.swift` | Friends tab content: share and add buttons, friend list, opening files |
 | `Views/Friends/ShareCardView.swift` | Share confirmation (`ShareCardView`, `ShareCardSheet`) and `SharingSettingsView` |
 | `Views/Friends/ReceiveCardSheet.swift` | Shown after a card is opened: add, update, or explain why nothing changed |
 | `Views/Friends/FriendDetailSheet.swift` | Read-only friend sheet with Been and Wishlist |
@@ -346,7 +347,7 @@ UI wording follows this: "Share My Travel Card", "Add Friend", "Update Friend", 
 - File extension `.wcigcard`, UTType `com.marcocheung.whereCanIGo.travelcard` conforming to `public.data` and `public.content`, declared with a document type (`LSHandlerRank` Owner) in `whereCanIGo-Info.plist`. The content is JSON, but the type does not conform to `public.json`: a text type makes Files show a text preview when the card is tapped.
 - `LSSupportsOpeningDocumentsInPlace` is on, so tapping a card in Files opens the app with the original file. `TravelCardReader` reads it with `NSFileCoordinator`, which also downloads a card stored only in iCloud Drive.
 - AirDrop: since iOS 17, files received by AirDrop for third-party apps are saved to Files › Downloads and the app is not opened (Apple DTS, developer forums thread 737971). Users open the card by tapping it in Downloads. Sending a custom-scheme URL with the card inside is a possible way to open the app directly; it is untested.
-- Opening a card from another app: `onOpenURL` stores the URL in `FriendStore.incomingCardURL`. `ContentView` opens the panel on Travels, `MyTravelsTab` switches to Friends, and `FriendsSection` reads the file. Files iOS copied to `Documents/Inbox` are deleted after reading.
+- Opening a card from another app: `onOpenURL` stores the URL in `FriendStore.incomingCardURL`. `ContentView` opens the panel directly on Friends, and `FriendsSection` reads the file. Files iOS copied to `Documents/Inbox` are deleted after reading.
 - "Add Friend" uses `fileImporter` with the card type and plain JSON, so cards saved under a `.json` name still import.
 - The backup reader and the card reader check `format` first, so each rejects the other's files with a clear message.
 - Envelope:
@@ -425,7 +426,7 @@ The share sheet (`ShareCardView`) shows what this card contains and lets the use
 
 `friends.json` in Documents holds `schemaVersion` and a list of `Friend`: `sharerID`, `publicKey`, `nickname`, `addedAt`, `lastReceivedAt`, and the verified `card` payload with its photo inline. Dates are ISO 8601 with whole seconds; `save` truncates times so the copy in memory matches the file.
 
-If `friends.json` fails to load, `FriendStore.loadError` is set, the Friends segment offers "Try Again", and backup export and import refuse to touch friends until it loads.
+If `friends.json` fails to load, `FriendStore.loadError` is set, the Friends tab offers "Try Again", and backup export and import refuse to touch friends until it loads.
 
 Any future "delete all data" action must clear `friends.json`, the Keychain items and `sharing.defaults`.
 

@@ -1,7 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Friends segment of the Travels tab.
+/// Travel-card actions and friend rows for the Friends tab.
 struct FriendsSection: View {
     @EnvironmentObject private var friendStore: FriendStore
 

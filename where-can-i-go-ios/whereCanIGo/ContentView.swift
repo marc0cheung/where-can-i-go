@@ -3,10 +3,13 @@ import SwiftUI
 struct ContentView: View {
     @EnvironmentObject var appState: AppState
     @EnvironmentObject private var friendStore: FriendStore
+    @EnvironmentObject private var profileStore: UserProfileStore
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.scenePhase) private var scenePhase
     @State private var selectedTab: PanelTab = .overview
     @State private var panelState: PanelState = .low
+    @State private var didConfigurePanel = false
     @State private var selectedDiceContinents: Set<Continent> = []
     @State private var selectedDiceAirlines: Set<String> = []
     @State private var diceIncludesAllEntryRequirements = false
@@ -20,6 +23,7 @@ struct ContentView: View {
     @State private var sideStripWidth: CGFloat = 0
     /// Height of the sheet header in side-strip mode, where it overlays the tab view.
     @State private var sideStripHeaderHeight: CGFloat = 0
+    @State private var compactPanelHeight: CGFloat = 0
 
     // Set to true to compare the original Manage Data tab with the integrated flow.
     private let showsManageDataTab = false
@@ -32,6 +36,11 @@ struct ContentView: View {
     private let regularPanelMinHeight: CGFloat = 220
 
     private var isRegularWidth: Bool { horizontalSizeClass == .regular }
+
+    private func usesCollapsibleSheet(_ proxy: GeometryProxy) -> Bool {
+        UIDevice.current.userInterfaceIdiom == .phone && !isRegularWidth
+            && verticalSizeClass == .regular && !hasSideStrip(proxy)
+    }
 
     /// Compact windows with a large trailing safe-area inset reserve a side
     /// strip for system UI (e.g. iPhone Duo outer display). The sheet body
@@ -122,6 +131,9 @@ struct ContentView: View {
             MyVisasTab()
         case .myTravels:
             MyTravelsTab()
+        case .friends:
+            List { FriendsSection() }
+                .cardListStyle()
         case .manageData:
             ManageDataTab()
         }
@@ -137,41 +149,46 @@ struct ContentView: View {
         )
     }
 
+    private var panelTabItems: [PanelTab] {
+        showsManageDataTab
+            ? [.overview, .myVisas, .myTravels, .friends, .manageData]
+            : [.overview, .myVisas, .myTravels, .friends]
+    }
+
     private func panelTabs(sideStrip: Bool) -> some View {
         TabView(selection: $selectedTab) {
-            Tab(PanelTab.overview.localizedTitle,
-                systemImage: PanelTab.overview.systemImage,
-                value: PanelTab.overview) {
-                tabContent(.overview, sideStrip: sideStrip)
-            }
-
-            Tab(PanelTab.myVisas.localizedTitle,
-                systemImage: PanelTab.myVisas.systemImage,
-                value: PanelTab.myVisas) {
-                tabContent(.myVisas, sideStrip: sideStrip)
-            }
-
-            Tab(PanelTab.myTravels.localizedTitle,
-                systemImage: PanelTab.myTravels.systemImage,
-                value: PanelTab.myTravels) {
-                tabContent(.myTravels, sideStrip: sideStrip)
-            }
-
-            if showsManageDataTab {
-                Tab(PanelTab.manageData.localizedTitle,
-                    systemImage: PanelTab.manageData.systemImage,
-                    value: PanelTab.manageData) {
-                    tabContent(.manageData, sideStrip: sideStrip)
+            ForEach(panelTabItems, id: \.self) { tab in
+                Tab(tab.localizedTitle, systemImage: tab.systemImage, value: tab) {
+                    tabContent(tab, sideStrip: sideStrip)
                 }
             }
         }
         .toolbarBackground(sheetSolidBackground, for: .tabBar)
-        // In the side strip the tab bar floats as Liquid Glass over the map.
         .toolbarBackground(sideStrip ? .hidden : .visible, for: .tabBar)
+        .tint(.blue)
+    }
+
+    private func collapsibleTabs(reveal: CGFloat) -> some View {
+        CollapsiblePanelTabs(
+            tabs: panelTabItems,
+            selection: selectedTab,
+            reveal: reveal
+        ) { tab in
+            selectedTab = tab
+            if panelState == .low {
+                withAnimation(.smooth(duration: 0.25)) { panelState = .medium }
+            }
+        } content: { tab in
+            tabRoot(tab)
+                .scrollEdgeEffectStyle(.soft, for: .bottom)
+                .environmentObject(appState)
+                .environmentObject(profileStore)
+                .environmentObject(friendStore)
+        }
     }
 
     @ViewBuilder
-    private func panelBody(sideStrip: Bool) -> some View {
+    private func panelBody(sideStrip: Bool, portraitHeight: CGFloat? = nil) -> some View {
         Group {
             if sideStrip {
                 // The TabView spans the full sheet height so the vertical tab bar
@@ -184,6 +201,36 @@ struct ContentView: View {
                                 sideStripHeaderHeight = $0
                             }
                     }
+            } else if let portraitHeight {
+                GeometryReader { proxy in
+                    // Follow the sheet, not its selection: the system can change
+                    // the selected detent before or after the visible movement.
+                    let available = max(0, proxy.size.height - PanelState.compactLowHeight)
+                    let reveal = min(available / PanelState.compactLowHeight, 1)
+                    let mediumHeight = portraitHeight * PanelState.compactMediumFraction
+                    let solid = min(max((proxy.size.height - mediumHeight) / max(1, portraitHeight - mediumHeight), 0), 1)
+                    VStack(spacing: 0) {
+                        sheetHeader
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxHeight: available, alignment: .top)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .clipped()
+                            .opacity(reveal)
+                            .allowsHitTesting(reveal == 1)
+                            .accessibilityHidden(reveal < 1)
+                        collapsibleTabs(reveal: reveal)
+                            .ignoresSafeArea(.container, edges: .bottom)
+                    }
+                    .background {
+                        Rectangle().fill(.thinMaterial)
+                            .overlay {
+                                sheetSolidBackground
+                                    .opacity(solid)
+                            }
+                            .opacity(reveal)
+                            .ignoresSafeArea()
+                    }
+                }
             } else {
                 VStack(spacing: 0) {
                     sheetHeader
@@ -205,15 +252,34 @@ struct ContentView: View {
 
     /// Bridge `PanelState` to the system sheet's `PresentationDetent` binding
     /// so the compact-width sheet keeps its native drag-to-resize behavior.
-    private func detentBinding(sideStrip: Bool) -> Binding<PresentationDetent> {
+    private func detentBinding(layout: PanelState.SheetLayout) -> Binding<PresentationDetent> {
         Binding(
-            get: { panelState.presentationDetent(sideStrip: sideStrip) },
+            get: { panelState.presentationDetent(layout: layout) },
             set: { panelState = PanelState.from(detent: $0) }
         )
     }
 
+    private func collapsibleSheet(portraitHeight: CGFloat) -> some View {
+        panelBody(sideStrip: false, portraitHeight: portraitHeight)
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.height
+            } action: { height in
+                compactPanelHeight = height
+            }
+            .presentationDetents(PanelState.detents(layout: .collapsible), selection: detentBinding(layout: .collapsible))
+            .presentationBackgroundInteraction(.enabled(upThrough: PanelState.medium.presentationDetent(layout: .collapsible)))
+            .presentationDragIndicator(.visible)
+            .interactiveDismissDisabled()
+            .presentationBackground(.clear)
+            .background(ClearSheetBackgroundEffect(isEnabled: true))
+    }
+
     var body: some View {
         GeometryReader { proxy in
+            let sideStrip = hasSideStrip(proxy)
+            let isCollapsible = usesCollapsibleSheet(proxy)
+            let legacyLayout: PanelState.SheetLayout = sideStrip ? .sideStrip : .standard
+
             CountryMapView(onGeometryLoaded: { isMapLoading = false })
                 .ignoresSafeArea()
                 .overlay(alignment: .top) {
@@ -232,10 +298,16 @@ struct ContentView: View {
                 }
                 .overlay(alignment: .bottom) {
                     if !isRegularWidth,
+                       !isCollapsible || panelState != .high,
                        let code = appState.selectedCountryCode,
                        let country = appState.country(for: code) {
                         countryDetailCard(code: code, country: country)
-                            .padding(.bottom, hasSideStrip(proxy) ? PanelState.sideStripLowHeight + 20 : 294)
+                            .padding(
+                                .bottom,
+                                isCollapsible
+                                    ? max(compactPanelHeight, PanelState.compactLowHeight) + 12
+                                    : (sideStrip ? PanelState.sideStripLowHeight + 20 : 294)
+                            )
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                 }
@@ -249,22 +321,29 @@ struct ContentView: View {
                 }
                 // Visibility is derived from layout, not UIKit's dismissal write-back
                 // when a fold transition replaces the sheet with the floating panel.
-                .sheet(isPresented: .constant(!isRegularWidth)) {
-                    let sideStrip = hasSideStrip(proxy)
-                    panelContent(sideStrip: sideStrip)
-                        .presentationDetents(PanelState.detents(sideStrip: sideStrip), selection: detentBinding(sideStrip: sideStrip))
-                        .presentationBackgroundInteraction(
-                            .enabled(upThrough: PanelState.medium.presentationDetent(sideStrip: sideStrip)))
-                        .presentationCornerRadius(sheetCornerRadius)
-                        .presentationDragIndicator(sideStrip ? .hidden : .visible)
-                        .interactiveDismissDisabled()
-                        .presentationBackground(sideStrip ? Color.clear : sheetSolidBackground)
-                        .background(ClearSheetBackgroundEffect(isEnabled: sideStrip))
+                .sheet(isPresented: .constant(!isRegularWidth && didConfigurePanel)) {
+                    if isCollapsible {
+                        collapsibleSheet(portraitHeight: proxy.size.height)
+                    } else {
+                        panelContent(sideStrip: sideStrip)
+                            .presentationDetents(PanelState.detents(layout: legacyLayout), selection: detentBinding(layout: legacyLayout))
+                            .presentationBackgroundInteraction(
+                                .enabled(upThrough: PanelState.medium.presentationDetent(layout: legacyLayout)))
+                            .presentationCornerRadius(sheetCornerRadius)
+                            .presentationDragIndicator(sideStrip ? .hidden : .visible)
+                            .interactiveDismissDisabled()
+                            .presentationBackground(sideStrip ? Color.clear : sheetSolidBackground)
+                            .background(ClearSheetBackgroundEffect(isEnabled: sideStrip))
+                    }
                 }
-        }
-        .onAppear {
-            appState.refreshVisaValidity()
-            showIncomingCard(friendStore.incomingCardURL)
+                .onAppear {
+                    if !didConfigurePanel {
+                        if isCollapsible { panelState = .medium }
+                        didConfigurePanel = true
+                    }
+                    appState.refreshVisaValidity()
+                    showIncomingCard(friendStore.incomingCardURL)
+                }
         }
         .onChange(of: friendStore.incomingCardURL) { _, url in
             showIncomingCard(url)
@@ -288,10 +367,10 @@ struct ContentView: View {
         )
     }
 
-    /// Opens the Travels tab so the Friends screen can handle an opened card file.
+    /// Opens Friends so the received card can be reviewed.
     private func showIncomingCard(_ url: URL?) {
         guard url != nil else { return }
-        selectedTab = .myTravels
+        selectedTab = .friends
         appState.selectedCountryCode = nil
         withAnimation(.smooth(duration: 0.25)) { panelState = .high }
     }
