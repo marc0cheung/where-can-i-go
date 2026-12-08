@@ -76,7 +76,7 @@ struct MyTravelsTab: View {
         }
         .cardListStyle()
         .recordDeletionConfirmation($pendingDeletion)
-        .sheet(isPresented: $showSummary) { TravelSummaryView() }
+        .sheet(isPresented: $showSummary) { TravelSummaryView(stats: TravelStats(appState: appState)) }
         .sheet(isPresented: $showAddTrip) {
             TripEditorSheet(existingVisit: nil, initialCountry: addTripInitialCountry)
         }
@@ -282,7 +282,6 @@ enum TravelCardPalette {
 
 struct TravelSummaryCard: View {
     let stats: TravelStats
-    var showsChevron = true
 
     var body: some View {
         TravelCompactCard(
@@ -292,7 +291,7 @@ struct TravelSummaryCard: View {
             tripCount: stats.tripCount,
             tripLabel: stats.tripCount == 1 ? "trip" : "trips",
             flags: stats.flags, continentCount: stats.continentCount,
-            days: stats.totalDays.formatted(), daysLabel: "Days", showsChevron: showsChevron,
+            days: stats.totalDays.formatted(), daysLabel: "Days", showsChevron: true,
             colors: TravelCardPalette.colors
         )
     }
@@ -395,7 +394,8 @@ struct TravelCompactCard: View {
 // MARK: - Full-Page Summary + Share
 
 struct TravelSummaryView: View {
-    @EnvironmentObject var appState: AppState
+    let stats: TravelStats
+    var title: LocalizedStringKey = "Where I've Been"
     @Environment(\.dismiss) private var dismiss
     @Environment(\.displayScale) private var displayScale
 
@@ -404,11 +404,10 @@ struct TravelSummaryView: View {
     @State private var showEasterEgg = false
 
     var body: some View {
-        let stats = TravelStats(appState: appState)
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
-                    TravelPassportCard(stats: stats)
+                    TravelPassportCard(stats: stats, title: title)
                         .frame(maxWidth: 400)
                         .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
                         .onTapGesture(perform: registerCardTap)
@@ -419,14 +418,14 @@ struct TravelSummaryView: View {
             .fullScreenCover(isPresented: $showEasterEgg) {
                 OpenWorldEasterEggView()
             }
-            .navigationTitle("Where I've Been")
+            .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    if let image = shareImage(stats: stats) {
+                    if let image = shareImage() {
                         ShareLink(
                             item: image,
-                            preview: SharePreview("Where I've Been", image: image)
+                            preview: SharePreview(Text(title), image: image)
                         ) {
                             Image(systemName: "square.and.arrow.up")
                         }
@@ -451,9 +450,9 @@ struct TravelSummaryView: View {
     }
 
     /// Renders the passport card off-screen to a shareable image.
-    private func shareImage(stats: TravelStats) -> Image? {
+    private func shareImage() -> Image? {
         let renderer = ImageRenderer(
-            content: TravelPassportCard(stats: stats)
+            content: TravelPassportCard(stats: stats, title: title)
                 .frame(width: 380)
                 .padding(20)
                 .background(Color(.systemBackground))
@@ -468,6 +467,7 @@ struct TravelSummaryView: View {
 
 struct TravelPassportCard: View {
     let stats: TravelStats
+    let title: LocalizedStringKey
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -476,7 +476,8 @@ struct TravelPassportCard: View {
                 .padding(.top, 4)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text("WHERE I'VE BEEN")
+                Text(title)
+                    .textCase(.uppercase)
                     .font(.caption.weight(.bold))
                     .foregroundStyle(.white.opacity(0.7))
                 HStack(alignment: .top, spacing: 16) {

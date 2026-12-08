@@ -9864,6 +9864,22 @@
         }
       }
     },
+    "Where %@ has Been" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@去过的地方"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@去過的地方"
+          }
+        }
+      }
+    },
     "Where Can I Go?" : {
       "localizations" : {
         "zh-Hans" : {
@@ -9913,6 +9929,7 @@
       }
     },
     "WHERE I'VE BEEN" : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {

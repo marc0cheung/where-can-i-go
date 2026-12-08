@@ -9,6 +9,7 @@ struct FriendDetailSheet: View {
     let friendID: String
 
     @State private var segment: TravelsSegment = .been
+    @State private var showSummary = false
     @State private var path: [FriendCountryRoute] = []
     @State private var editingNickname = false
     @State private var nicknameDraft = ""
@@ -122,7 +123,7 @@ struct FriendDetailSheet: View {
             if segment == .wishlist {
                 wishlistContent(friend.card)
             } else {
-                beenContent(friend.card)
+                beenContent(friend)
             }
         }
         .cardListStyle()
@@ -131,22 +132,30 @@ struct FriendDetailSheet: View {
     // MARK: Been
 
     @ViewBuilder
-    private func beenContent(_ card: TravelCardPayload) -> some View {
+    private func beenContent(_ friend: Friend) -> some View {
+        let card = friend.card
         if let visits = card.been {
             if visits.isEmpty {
                 placeholder(systemImage: "airplane.departure",
                             title: "No trips on this card",
                             message: "\(card.displayName) shares Been records and hasn't logged any yet.")
             } else {
-                TravelSummaryCard(
-                    stats: TravelStats(
-                        records: visits.map {
-                            TravelStats.Record(countryCode: $0.countryCode, days: $0.dayCount, startDate: $0.start)
-                        },
-                        countries: appState.countries),
-                    showsChevron: false)
-                    .frame(minHeight: 200)
-                    .cardListRow()
+                let stats = TravelStats(
+                    records: visits.map {
+                        TravelStats.Record(countryCode: $0.countryCode, days: $0.dayCount, startDate: $0.start)
+                    },
+                    countries: appState.countries)
+                Button {
+                    showSummary = true
+                } label: {
+                    TravelSummaryCard(stats: stats)
+                        .frame(minHeight: 200)
+                }
+                .buttonStyle(.plain)
+                .cardListRow()
+                .sheet(isPresented: $showSummary) {
+                    TravelSummaryView(stats: stats, title: "Where \(friend.name) has Been")
+                }
                 countryRows(codes: visits.map(\.countryCode), wishlist: false)
             }
         } else {
