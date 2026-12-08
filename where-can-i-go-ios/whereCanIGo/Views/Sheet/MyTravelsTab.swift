@@ -3,12 +3,11 @@ import SwiftUI
 // MARK: - My Travels Tab
 
 enum TravelsSegment: Hashable {
-    case been, wishlist, friends
+    case been, wishlist
 }
 
 struct MyTravelsTab: View {
     @EnvironmentObject var appState: AppState
-    @EnvironmentObject private var friendStore: FriendStore
 
     @State private var showSummary = false
     @State private var showAddTrip = false
@@ -38,36 +37,32 @@ struct MyTravelsTab: View {
                 Picker("Travel view", selection: $segment) {
                     Text("Been").tag(TravelsSegment.been)
                     Text("Wishlist").tag(TravelsSegment.wishlist)
-                    Text("Friends").tag(TravelsSegment.friends)
                 }
                 .pickerStyle(.segmented)
 
-                if segment != .friends {
-                    Text(showingWishlist ? "Where I Want to Go" : "Where I've Been")
-                        .font(.headline)
+                Text(showingWishlist ? "Where I Want to Go" : "Where I've Been")
+                    .font(.headline)
 
-                    ZStack {
-                        Button {
-                            showSummary = true
-                        } label: {
-                            TravelSummaryCard(stats: TravelStats(appState: appState))
-                        }
-                        .buttonStyle(.plain)
-                        .opacity(showingWishlist ? 0 : 1)
-                        .allowsHitTesting(!showingWishlist)
-                        .accessibilityHidden(showingWishlist)
-
-                        WishlistSummaryCard(
-                            stats: WishlistStats(
-                                trips: appState.data.plannedTrips,
-                                countries: appState.countries)
-                        )
-                        .opacity(showingWishlist ? 1 : 0)
-                        .allowsHitTesting(showingWishlist)
-                        .accessibilityHidden(!showingWishlist)
+                ZStack {
+                    Button {
+                        showSummary = true
+                    } label: {
+                        TravelSummaryCard(stats: TravelStats(appState: appState))
                     }
-                }
+                    .buttonStyle(.plain)
+                    .opacity(showingWishlist ? 0 : 1)
+                    .allowsHitTesting(!showingWishlist)
+                    .accessibilityHidden(showingWishlist)
 
+                    WishlistSummaryCard(
+                        stats: WishlistStats(
+                            trips: appState.data.plannedTrips,
+                            countries: appState.countries)
+                    )
+                    .opacity(showingWishlist ? 1 : 0)
+                    .allowsHitTesting(showingWishlist)
+                    .accessibilityHidden(!showingWishlist)
+                }
             }
             .padding(.vertical, 8)
             .cardListRow()
@@ -77,8 +72,6 @@ struct MyTravelsTab: View {
                 visitedContent
             case .wishlist:
                 WishlistSection(pendingDeletion: $pendingDeletion)
-            case .friends:
-                FriendsSection()
             }
         }
         .cardListStyle()
@@ -99,13 +92,9 @@ struct MyTravelsTab: View {
         .onChange(of: appState.pendingAddWishlistCountryCode) { _, newCode in
             handlePendingWishlist(newCode)
         }
-        .onChange(of: friendStore.incomingCardURL) { _, url in
-            if url != nil { segment = .friends }
-        }
         .onAppear {
             handlePendingVisit(appState.pendingAddVisitCountryCode)
             handlePendingWishlist(appState.pendingAddWishlistCountryCode)
-            if friendStore.incomingCardURL != nil { segment = .friends }
         }
     }
 
@@ -119,11 +108,7 @@ struct MyTravelsTab: View {
                 showAddTrip = true
             } label: {
                 Label("Log a Visit", systemImage: "plus.circle.fill")
-                    .font(.headline)
-                    .foregroundStyle(.primary)
-                    .frame(maxWidth: .infinity)
-                    .padding()
-                    .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                    .cardActionLabel()
             }
             .buttonStyle(.plain)
             .cardListRow()

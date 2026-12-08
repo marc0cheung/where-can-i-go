@@ -1,6 +1,15 @@
 import SwiftUI
 
 extension View {
+    func cardActionLabel() -> some View {
+        self
+            .font(.headline)
+            .foregroundStyle(.primary)
+            .frame(maxWidth: .infinity)
+            .padding()
+            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+    }
+
     func cardListStyle() -> some View {
         self
             .listStyle(.plain)

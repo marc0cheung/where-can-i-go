@@ -61,12 +61,8 @@ struct MyVisasTab: View {
 
                 // MARK: Add Visa Button
                 Button(action: addVisa) {
-                    Text("ADD VISA")
-                        .font(.headline).foregroundStyle(.white)
-                        .frame(maxWidth: .infinity).padding()
-                        .background(
-                            canAdd ? Color.black : Color.gray.opacity(0.6),
-                            in: RoundedRectangle(cornerRadius: 10))
+                    Label("Add Visa", systemImage: "plus.circle.fill")
+                        .cardActionLabel()
                 }
                 .buttonStyle(.plain)
 
@@ -216,13 +212,6 @@ struct MyVisasTab: View {
     }
 
     // MARK: - Logic
-
-    private var canAdd: Bool {
-        country != nil && !visaType.isEmpty && !duration.isEmpty &&
-        DateInputPolicy.isValidVisaPeriod(
-            expiryDate: expiry, effectiveDate: effectiveDate, requiresEffectiveDate: effectiveDate != nil
-        )
-    }
 
     private func addVisa() {
         // Per-field validation messages

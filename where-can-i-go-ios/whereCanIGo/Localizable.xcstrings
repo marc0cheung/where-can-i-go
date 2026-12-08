@@ -983,6 +983,7 @@
       }
     },
     "ADD VISA" : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {

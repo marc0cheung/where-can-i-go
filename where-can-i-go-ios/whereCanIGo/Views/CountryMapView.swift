@@ -7,6 +7,7 @@ import OSLog
 struct CountryMapView: UIViewRepresentable {
     @EnvironmentObject var appState: AppState
     var onGeometryLoaded: () -> Void = {}
+    var onCountryTapped: () -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(appState: appState, onGeometryLoaded: onGeometryLoaded)
@@ -49,6 +50,7 @@ struct CountryMapView: UIViewRepresentable {
     func updateUIView(_ uiView: MKMapView, context: Context) {
         context.coordinator.appState = appState
         context.coordinator.onGeometryLoaded = onGeometryLoaded
+        context.coordinator.onCountryTapped = onCountryTapped
         context.coordinator.refreshOverlayColors(on: uiView)
         context.coordinator.handleDiceSpinTargetIfNeeded(appState.diceSpinTarget, in: uiView)
     }
@@ -64,6 +66,7 @@ struct CountryMapView: UIViewRepresentable {
         private static let logger = Logger(subsystem: "com.marcocheung.whereCanIGo", category: "CountryMap")
         var appState: AppState
         var onGeometryLoaded: () -> Void
+        var onCountryTapped: () -> Void = {}
         private var geometryTask: Task<Void, Never>?
         private var isLoadingGeometry = true
 
@@ -298,6 +301,7 @@ struct CountryMapView: UIViewRepresentable {
 
             Task { @MainActor in
                 appState.selectCountry(code: tappedISO == appState.selectedCountryCode ? nil : tappedISO)
+                if appState.selectedCountryCode != nil { onCountryTapped() }
                 refreshOverlayColors(on: mapView)
             }
         }

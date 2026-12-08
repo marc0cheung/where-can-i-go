@@ -1,13 +1,14 @@
 import SwiftUI
 
 enum PanelTab: Hashable {
-    case overview, myVisas, myTravels, manageData
+    case overview, myVisas, myTravels, friends, manageData
 
     var localizedTitle: String {
         switch self {
         case .overview: String(localized: "Overview")
         case .myVisas: String(localized: "My Visas")
         case .myTravels: String(localized: "Travels")
+        case .friends: String(localized: "Friends")
         case .manageData: String(localized: "Manage Data")
         }
     }
@@ -17,9 +18,11 @@ enum PanelTab: Hashable {
         case .overview: "globe.asia.australia.fill"
         case .myVisas: "person.text.rectangle.fill"
         case .myTravels: "airplane"
+        case .friends: "person.2.fill"
         case .manageData: "slider.horizontal.3"
         }
     }
+
 }
 
 /// Height state shared by the compact-width system sheet (iPhone / narrow iPad
@@ -30,28 +33,43 @@ enum PanelState: Hashable, CaseIterable {
     case medium
     case high
 
-    /// Detent used when the compact-width `.sheet` is presented.
+    enum SheetLayout {
+        case collapsible
+        case standard
+        case sideStrip
+    }
+
     /// With a trailing side strip (iPhone Duo outer display) the screen is
     /// short, so `.low` sits lower to keep most of the globe visible and
     /// `.medium` sits clearly above it so a small drag doesn't jump detents.
-    func presentationDetent(sideStrip: Bool = false) -> PresentationDetent {
-        switch self {
-        case .low:    return sideStrip ? .height(Self.sideStripLowHeight) : .height(274)
-        case .medium: return sideStrip ? Self.sideStripMediumDetent : .medium
-        case .high:   return .large
+    func presentationDetent(layout: SheetLayout) -> PresentationDetent {
+        switch (self, layout) {
+        case (.low, .collapsible): .height(Self.compactLowHeight)
+        case (.low, .standard): .height(274)
+        case (.low, .sideStrip): .height(Self.sideStripLowHeight)
+        case (.medium, .collapsible): Self.compactMediumDetent
+        case (.medium, .sideStrip): Self.sideStripMediumDetent
+        case (.medium, _): .medium
+        case (.high, _): .large
         }
     }
 
-    static func detents(sideStrip: Bool = false) -> Set<PresentationDetent> {
-        Set(allCases.map { $0.presentationDetent(sideStrip: sideStrip) })
+    static func detents(layout: SheetLayout) -> Set<PresentationDetent> {
+        Set(allCases.map { $0.presentationDetent(layout: layout) })
     }
 
-    /// Height of the side-strip `.low` detent: the header plus the top of the tab content.
-    static let sideStripLowHeight: CGFloat = 200
+    // Keep the system grabber above the tab bar's glass and hit targets.
+    static let compactLowHeight: CGFloat = 92
+    static let compactMediumHeight: CGFloat = 265
+    private static let compactMediumDetent = PresentationDetent.height(compactMediumHeight)
+
+    /// Keep the top of the four-item native side bar inside the collapsed sheet.
+    static let sideStripLowHeight: CGFloat = 288
+    static let sideStripPreviewHeight: CGFloat = 200
     private static let sideStripMediumDetent = PresentationDetent.fraction(0.6)
 
     static func from(detent: PresentationDetent) -> PanelState {
-        if detent == .medium || detent == sideStripMediumDetent { return .medium }
+        if detent == .medium || detent == compactMediumDetent || detent == sideStripMediumDetent { return .medium }
         if detent == .large  { return .high }
         return .low
     }
@@ -72,7 +90,7 @@ enum PanelState: Hashable, CaseIterable {
 /// Persistent sheet header shown above the TabView across all tabs.
 struct SheetHeader: View {
     @EnvironmentObject var appState: AppState
-    @Binding var panelState: PanelState
+    let onDiceRoll: () -> Void
     @Binding var selectedDiceContinents: Set<Continent>
     @Binding var selectedDiceAirlines: Set<String>
     @Binding var diceIncludesAllEntryRequirements: Bool
@@ -388,6 +406,6 @@ struct SheetHeader: View {
         }
         appState.selectedCountryCode = nil
         appState.diceSpinTarget = picked.code
-        withAnimation(.smooth(duration: 0.25)) { panelState = .low }
+        onDiceRoll()
     }
 }
