@@ -30,7 +30,7 @@ struct OverviewTab: View {
     }
 
     var body: some View {
-        GeometryReader { proxy in
+        Group {
             let counts = self.counts
             let countries = filteredCountries
             let plannedCountryCodes = Set(appState.data.plannedTrips.map(\.countryCode))
@@ -48,7 +48,6 @@ struct OverviewTab: View {
                             .padding(.horizontal)
                             .padding(.vertical, 8)
                         }
-                        .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
                     } else {
                         VStack(spacing: 10) {
                             HStack(spacing: 10) {
@@ -65,7 +64,6 @@ struct OverviewTab: View {
                             }
                         }
                         .padding(.horizontal)
-                        .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
                     }
 
                     CapsuleSearchField(text: $search)
@@ -169,13 +167,11 @@ struct OverviewTab: View {
                 }
             }
             .cardListStyle()
-            .onAppear {
-                isCompactHeight = proxy.size.height < 430
-            }
-            .onChange(of: proxy.size.height) { _, newHeight in
-                withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
-                    isCompactHeight = newHeight < 430
-                }
+            .animation(nil, value: isCompactHeight)
+            .onGeometryChange(for: Bool.self) { proxy in
+                proxy.size.height < 430
+            } action: { compact in
+                isCompactHeight = compact
             }
             .sheet(item: $countryBeingEdited) { country in
                 EntryPolicySheet(

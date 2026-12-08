@@ -177,8 +177,8 @@ When the camera changes, the coordinator picks the coarsest level whose error is
 ## UI structure
 
 - `ContentView` shows the map with a bottom panel.
-  - Standard iPhone portrait: the system sheet provides three drag stops. Its visible height drives the header, content and background continuously: clear when collapsed, thin material at 49%, then a solid system background at full height. The collapsed detent leaves space for the system grabber above the glass tab bar. Selecting any tab while collapsed reopens the panel at medium. Tab symbols and titles use the system label color when inactive (black in light mode, white in dark mode) and system blue when selected.
-  - Other compact-width layouts (e.g. narrow iPad windows and the Duo side strip) retain their original sheet detents and tab layout.
+  - Standard iPhone portrait: the system sheet provides three drag stops. A regular Liquid Glass capsule backs both the grabber and the native tab bar when collapsed. As the sheet rises, its visible height drives the header, content and background continuously, fading into thin material at the 260 pt statistics preview and a solid system background at full height. Selecting any tab while collapsed reopens the panel at medium. Tab symbols and titles use the system label color when inactive (black in light mode, white in dark mode) and system blue when selected.
+  - The portrait sheet uses the same 55 pt radius on all four corners. Other compact-width layouts retain the native tab layout. On the Duo outer display, the low detent reserves 288 pt for the four-item vertical tab bar, while the visible card uses only 200 pt for the header and statistics. The card uses thin material at low and medium and a solid system background at full height; the side strip stays clear.
   - Regular width: a custom floating panel, 390 pt wide, with its own drag handle and the same three states (`PanelState`).
   - All layouts share `SheetHeader` (passport, dice, profile) and the same SwiftUI tab content. The collapsible iPhone sheet uses one `UITabBarController` across all detents so the system handles Liquid Glass and press-and-drag selection. Its controller and tab hosts have clear backgrounds so the sheet material remains visible behind the content. The other layouts keep their SwiftUI `TabView`.
   - Compact-sheet visibility is derived from the size class so folding back from the regular-width panel cannot leave it dismissed. The floating panel uses tighter header spacing and clips tab content above the native tab bar.
@@ -186,6 +186,7 @@ When the camera changes, the coordinator picks the coarsest level whose error is
   - Side-strip background probes reapply transparency during layout as well as attachment/update, including detent effects recreated during a fold transition. They never touch `backgroundEffect` unless the side strip is (or was) active: on normal iPhones SwiftUI's `presentationBackground` owns it, and overwriting it on every layout pass made detent drags flicker.
   - Known limitation: the Duo simulator can still rotate the outer screen after folding despite the requested portrait mask. Inner-screen rotation and side-strip transparency were confirmed interactively; further outer-screen rotation investigation is deferred.
 - Tabs (`PanelTab`): Overview, My Visas, Travels and [Friends](#friends). A Manage Data tab exists behind `showsManageDataTab` (currently `false`); its features are reached from the Overview tab.
+  - Overview switches between the horizontal statistics strip and the two-row grid only when its content height crosses 430 pt. The switch is not animated separately from the native sheet drag, so both layouts never crossfade over each other.
 - **Travels** (`MyTravelsTab`) has a segmented control for Been and Wishlist. Been uses `TravelSummaryCard`, `TravelCountryRow`, `CountryTripsSheet` and `TripEditorSheet`. Wishlist uses `WishlistSection`, `CountryPlansSheet` and `PlannedTripEditorSheet`.
 - **Settings** (`SettingsView`, inside `UserProfileView.swift`) holds the search engine choice (`@AppStorage("searchEngine")`), Sharing settings for travel cards, backup export/import, and Flighty CSV import.
 - **Excel import** is not included in the release branch. The unfinished prototype and its feature-toggle strings are preserved on `feature/excel-import`.
@@ -200,6 +201,8 @@ When the camera changes, the coordinator picks the coarsest level whose error is
 - It is accessible, unless *Include All Entry Requirements* is on.
 
 Continent and airline choices last for the current app session only.
+
+A successful roll leaves the sheet at its statistics preview (medium on a collapsible iPhone sheet, low on the Duo outer display). Finishing the map spin does not collapse it again.
 
 ## Backup format and import
 

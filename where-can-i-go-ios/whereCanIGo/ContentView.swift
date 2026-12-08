@@ -71,17 +71,25 @@ struct ContentView: View {
     /// Side-strip layout: the sheet itself is clear, and its body draws its
     /// background only inside the safe area, left of the strip.
     private var sideStripPanel: some View {
-        panelBody(sideStrip: true)
-            .background {
-                RoundedRectangle(cornerRadius: sheetCornerRadius, style: .continuous)
-                    .fill(sheetSolidBackground)
-                    .ignoresSafeArea(.container, edges: .bottom)
-            }
-            .overlay(alignment: .top) { sideStripDragIndicator }
-            .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.trailing } action: {
-                sideStripWidth = $0
-            }
-            .environment(\.sideStripWidth, sideStripWidth)
+        GeometryReader { proxy in
+            // Shorten the card, not the native TabView: the rail needs the
+            // full presentation height even when the map shows above the card.
+            let reserve = PanelState.sideStripLowHeight - PanelState.sideStripPreviewHeight
+            let inset = max(0, reserve - max(0, proxy.size.height - PanelState.sideStripLowHeight))
+            panelBody(sideStrip: true, sideStripTopInset: inset)
+                .background {
+                    let card = RoundedRectangle(cornerRadius: sheetCornerRadius, style: .continuous)
+                    card.fill(.thinMaterial)
+                        .overlay { card.fill(sheetSolidBackground).opacity(panelState == .high ? 1 : 0) }
+                        .padding(.top, inset)
+                        .ignoresSafeArea(.container, edges: .bottom)
+                }
+                .overlay(alignment: .top) { sideStripDragIndicator.padding(.top, inset) }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.trailing } action: {
+            sideStripWidth = $0
+        }
+        .environment(\.sideStripWidth, sideStripWidth)
     }
 
     /// Replaces the system indicator, which centres on the full sheet width.
@@ -139,9 +147,9 @@ struct ContentView: View {
         }
     }
 
-    private var sheetHeader: some View {
+    private func sheetHeader(dicePreview: PanelState = .low) -> some View {
         SheetHeader(
-            panelState: $panelState,
+            onDiceRoll: { withAnimation(.smooth(duration: 0.25)) { panelState = dicePreview } },
             selectedDiceContinents: $selectedDiceContinents,
             selectedDiceAirlines: $selectedDiceAirlines,
             diceIncludesAllEntryRequirements: $diceIncludesAllEntryRequirements,
@@ -188,7 +196,7 @@ struct ContentView: View {
     }
 
     @ViewBuilder
-    private func panelBody(sideStrip: Bool, portraitHeight: CGFloat? = nil) -> some View {
+    private func panelBody(sideStrip: Bool, portraitHeight: CGFloat? = nil, sideStripTopInset: CGFloat = 0) -> some View {
         Group {
             if sideStrip {
                 // The TabView spans the full sheet height so the vertical tab bar
@@ -196,7 +204,8 @@ struct ContentView: View {
                 // the tab content starts below the overlaid header.
                 panelTabs(sideStrip: true)
                     .overlay(alignment: .top) {
-                        sheetHeader
+                        sheetHeader()
+                            .padding(.top, sideStripTopInset)
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
                                 sideStripHeaderHeight = $0
                             }
@@ -207,10 +216,10 @@ struct ContentView: View {
                     // the selected detent before or after the visible movement.
                     let available = max(0, proxy.size.height - PanelState.compactLowHeight)
                     let reveal = min(available / PanelState.compactLowHeight, 1)
-                    let mediumHeight = portraitHeight * PanelState.compactMediumFraction
+                    let mediumHeight = PanelState.compactMediumHeight
                     let solid = min(max((proxy.size.height - mediumHeight) / max(1, portraitHeight - mediumHeight), 0), 1)
                     VStack(spacing: 0) {
-                        sheetHeader
+                        sheetHeader(dicePreview: .medium)
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxHeight: available, alignment: .top)
                             .fixedSize(horizontal: false, vertical: true)
@@ -236,7 +245,7 @@ struct ContentView: View {
                 }
             } else {
                 VStack(spacing: 0) {
-                    sheetHeader
+                    sheetHeader()
                     panelTabs(sideStrip: false)
                 }
             }
@@ -264,12 +273,13 @@ struct ContentView: View {
 
     private func collapsibleSheet(portraitHeight: CGFloat) -> some View {
         panelBody(sideStrip: false, portraitHeight: portraitHeight)
-            .onGeometryChange(for: CGFloat.self) { proxy in
-                proxy.size.height
+            .onGeometryChange(for: CGFloat?.self) { [tracksCountryCard = appState.selectedCountryCode != nil] proxy in
+                tracksCountryCard ? proxy.size.height : nil
             } action: { height in
-                compactPanelHeight = height
+                if let height { compactPanelHeight = height }
             }
             .presentationDetents(PanelState.detents(layout: .collapsible), selection: detentBinding(layout: .collapsible))
+            .presentationCornerRadius(sheetCornerRadius)
             .presentationBackgroundInteraction(.enabled(upThrough: PanelState.medium.presentationDetent(layout: .collapsible)))
             .presentationDragIndicator(.visible)
             .interactiveDismissDisabled()
@@ -283,7 +293,9 @@ struct ContentView: View {
             let isCollapsible = usesCollapsibleSheet(proxy)
             let legacyLayout: PanelState.SheetLayout = sideStrip ? .sideStrip : .standard
 
-            CountryMapView(onGeometryLoaded: { isMapLoading = false })
+            CountryMapView(onGeometryLoaded: { isMapLoading = false }, onCountryTapped: {
+                withAnimation(.smooth(duration: 0.25)) { panelState = .low }
+            })
                 .ignoresSafeArea()
                 .overlay(alignment: .top) {
                     if isMapLoading {
@@ -309,19 +321,12 @@ struct ContentView: View {
                                 .bottom,
                                 isCollapsible
                                     ? max(compactPanelHeight, PanelState.compactLowHeight) + 12
-                                    : (sideStrip ? PanelState.sideStripLowHeight + 20 : 294)
+                                    : (sideStrip ? PanelState.sideStripPreviewHeight + 20 : 294)
                             )
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                 }
                 .animation(.smooth(duration: 0.25), value: appState.selectedCountryCode)
-                .onChange(of: appState.selectedCountryCode) { _, newCode in
-                    if newCode != nil {
-                        // Collapsing to `.low` on either platform gives the
-                        // CountryDetailCard room to appear above the panel.
-                        withAnimation(.smooth(duration: 0.25)) { panelState = .low }
-                    }
-                }
                 // Visibility is derived from layout, not UIKit's dismissal write-back
                 // when a fold transition replaces the sheet with the floating panel.
                 .sheet(isPresented: .constant(!isRegularWidth && didConfigurePanel)) {

@@ -60,11 +60,12 @@ enum PanelState: Hashable, CaseIterable {
 
     // Keep the system grabber above the tab bar's glass and hit targets.
     static let compactLowHeight: CGFloat = 92
-    static let compactMediumFraction: CGFloat = 0.49
-    private static let compactMediumDetent = PresentationDetent.fraction(compactMediumFraction)
+    static let compactMediumHeight: CGFloat = 265
+    private static let compactMediumDetent = PresentationDetent.height(compactMediumHeight)
 
-    /// Height of the side-strip `.low` detent: the header plus the top of the tab content.
-    static let sideStripLowHeight: CGFloat = 200
+    /// Keep the top of the four-item native side bar inside the collapsed sheet.
+    static let sideStripLowHeight: CGFloat = 288
+    static let sideStripPreviewHeight: CGFloat = 200
     private static let sideStripMediumDetent = PresentationDetent.fraction(0.6)
 
     static func from(detent: PresentationDetent) -> PanelState {
@@ -89,7 +90,7 @@ enum PanelState: Hashable, CaseIterable {
 /// Persistent sheet header shown above the TabView across all tabs.
 struct SheetHeader: View {
     @EnvironmentObject var appState: AppState
-    @Binding var panelState: PanelState
+    let onDiceRoll: () -> Void
     @Binding var selectedDiceContinents: Set<Continent>
     @Binding var selectedDiceAirlines: Set<String>
     @Binding var diceIncludesAllEntryRequirements: Bool
@@ -405,6 +406,6 @@ struct SheetHeader: View {
         }
         appState.selectedCountryCode = nil
         appState.diceSpinTarget = picked.code
-        withAnimation(.smooth(duration: 0.25)) { panelState = .low }
+        onDiceRoll()
     }
 }

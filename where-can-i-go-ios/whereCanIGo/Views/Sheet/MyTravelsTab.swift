@@ -108,11 +108,7 @@ struct MyTravelsTab: View {
                 showAddTrip = true
             } label: {
                 Label("Log a Visit", systemImage: "plus.circle.fill")
-                    .font(.headline)
-                    .foregroundStyle(.primary)
-                    .frame(maxWidth: .infinity)
-                    .padding()
-                    .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                    .cardActionLabel()
             }
             .buttonStyle(.plain)
             .cardListRow()
