@@ -6,6 +6,9 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -364,13 +367,14 @@ internal object SharingIdentity {
     }
 
     @Synchronized
-    fun install(context: Context, record: JSONObject?) {
+    fun install(context: Context, record: JSONObject?, replace: Boolean = true) {
         if (record == null) return
         val raw = Base64.decode(record.getString("privateKey"), Base64.DEFAULT)
         require(raw.size == 32)
         val privateKey = KeyFactory.getInstance("EC").generatePrivate(ECPrivateKeySpec(BigInteger(1, raw), curveParams()))
         require(record.getLong("lastRevision") >= 0)
         val current = read(context)
+        if (!replace && current != null && !MessageDigest.isEqual(current.privateKeyBytes(), raw)) return
         val revision = maxOf(record.getLong("lastRevision"), current?.lastRevision ?: 0)
         save(context, SigningIdentity(privateKey, TravelCardCrypto.publicKeyFromPrivate(raw), revision))
     }
@@ -484,9 +488,9 @@ internal object TravelCardBuilder {
 
 internal class FriendStore(context: Context) {
     private val file = File(context.filesDir, "friends.json")
-    var friends: List<TravelCardFriend> = emptyList()
+    var friends: List<TravelCardFriend> by mutableStateOf(emptyList())
         private set
-    var loadFailed: Boolean = false
+    var loadFailed: Boolean by mutableStateOf(false)
         private set
 
     init { load() }
@@ -562,6 +566,7 @@ internal class FriendStore(context: Context) {
     }
 
     private fun persist(value: List<TravelCardFriend>) {
+        check(!loadFailed) { "Saved friends could not be read; refusing to overwrite them" }
         require(value.map(TravelCardFriend::sharerID).distinct().size == value.size)
         writeAtomic(file, JSONObject().put("schemaVersion", 1)
             .put("friends", JSONArray(value.map(TravelCardFriend::toJson))).toString())

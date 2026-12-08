@@ -2,6 +2,16 @@ package com.marcocheung.wherecanigo.ui
 
 import android.content.Intent
 import android.graphics.Bitmap
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -42,24 +52,15 @@ import java.time.LocalDate
 @Composable
 fun TravelsTab(state: AppState) {
     var wishlist by rememberSaveable { mutableStateOf(false) }
-    var friends by rememberSaveable { mutableStateOf(false) }
     var editorKey by rememberSaveable { mutableStateOf<String?>(null) }
     var initialCountry by rememberSaveable { mutableStateOf<String?>(null) }
     var detailCountry by rememberSaveable { mutableStateOf<String?>(null) }
     var summary by rememberSaveable { mutableStateOf(false) }
     var deleteCountry by rememberSaveable { mutableStateOf<String?>(null) }
     val locale = currentLocale()
-    LaunchedEffect(state.incomingTravelCard) {
-        if (state.incomingTravelCard != null) friends = true
-    }
-    if (friends) {
-        FriendsTab(state) {
-            if (it == null) friends = true else { friends = false; wishlist = it }
-        }
-        return
-    }
     val visits = state.data.visitRecords
     val plans = state.data.plannedTripRecords
+    val stats = if (wishlist) TravelStats.plans(plans) else TravelStats.visits(visits)
     LaunchedEffect(state.pendingAddVisitCountryCode, state.pendingAddWishlistCountryCode, state.pendingReviewWishlistCountryCode) {
         state.pendingAddVisitCountryCode?.let {
             wishlist = false; initialCountry = it; editorKey = PersonalVisa.newId(); state.pendingAddVisitCountryCode = null
@@ -81,50 +82,65 @@ fun TravelsTab(state: AppState) {
     LazyColumn(Modifier.fillMaxSize().testTag("content-Travels"),
         contentPadding = PaddingValues(top = 8.dp, bottom = LocalSheetBottomPadding.current + 16.dp),
         verticalArrangement = Arrangement.spacedBy(GroupedListGap)) {
-        item {
+        item(key = "header") {
             Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                TravelSegments(wishlist, friends) {
-                    if (it == null) friends = true else { friends = false; wishlist = it }
-                }
-                Text(stringResource(if (wishlist) R.string.where_want else R.string.where_been),
-                    style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                TravelSummaryCard(state, wishlist, Modifier.testTag("travel-summary")
-                    .then(if (!wishlist) Modifier.clickable { summary = true } else Modifier))
-                Button(onClick = { initialCountry = null; editorKey = PersonalVisa.newId() },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("travel-add")) {
-                    AppIcon(R.drawable.ic_add, Modifier.size(20.dp))
-                    Text(stringResource(if (wishlist) R.string.add_wishlist else R.string.log_visit), Modifier.padding(start = 8.dp))
+                TravelSegments(wishlist) { wishlist = it }
+                AnimatedContent(
+                    targetState = wishlist,
+                    transitionSpec = {
+                        val dir = if (targetState) 1 else -1
+                        (slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { dir * it / 8 } +
+                            fadeIn(tween(180, delayMillis = 40, easing = LinearOutSlowInEasing))) togetherWith
+                            (slideOutHorizontally(tween(200, easing = FastOutLinearInEasing)) { -dir * it / 8 } +
+                                fadeOut(tween(100, easing = FastOutLinearInEasing)))
+                    },
+                    label = "travel-segment-content",
+                ) { isWishlist ->
+                    val currentStats = if (isWishlist) TravelStats.plans(plans) else TravelStats.visits(visits)
+                    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        Text(stringResource(if (isWishlist) R.string.where_want else R.string.where_been),
+                            style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        TravelSummaryCard(state, currentStats, isWishlist, Modifier.testTag("travel-summary")
+                            .then(if (!isWishlist) Modifier.clickable { summary = true } else Modifier))
+                        Button(onClick = { initialCountry = null; editorKey = PersonalVisa.newId() },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("travel-add")) {
+                            AppIcon(R.drawable.ic_add, Modifier.size(20.dp))
+                            Text(stringResource(if (isWishlist) R.string.add_wishlist else R.string.log_visit), Modifier.padding(start = 8.dp))
+                        }
+                    }
                 }
                 if (countries.isNotEmpty()) Text(stringResource(R.string.travel_countries),
                     style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(start = 4.dp, top = 8.dp))
             }
         }
-        itemsIndexed(countries, key = { _, country -> country.code }) { index, country ->
-            SwipeAction(MaterialTheme.colorScheme.error, R.drawable.ic_delete,
-                stringResource(if (wishlist) R.string.delete_all_plans else R.string.delete_all_visits),
-                { deleteCountry = country.code }, groupedShape(index, countries.size)) {
-                Surface(onClick = { detailCountry = country.code }, color = listItemColor(),
-                    modifier = Modifier.fillMaxWidth().testTag("travel-country-${country.code}")) {
-                    Row(Modifier.heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        Text(country.flag, fontSize = 20.sp)
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(country.localizedName(locale), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-                            Text(stringResource(if (wishlist) R.string.planned_count else R.string.trips_count, grouped.getValue(country.code)),
-                                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        itemsIndexed(countries, key = { _, country -> "${wishlist}-${country.code}" }) { index, country ->
+            Box(Modifier.animateItem()) {
+                SwipeAction(MaterialTheme.colorScheme.error, R.drawable.ic_delete,
+                    stringResource(if (wishlist) R.string.delete_all_plans else R.string.delete_all_visits),
+                    { deleteCountry = country.code }, groupedShape(index, countries.size)) {
+                    Surface(onClick = { detailCountry = country.code }, color = listItemColor(),
+                        modifier = Modifier.fillMaxWidth().testTag("travel-country-${country.code}")) {
+                        Row(Modifier.heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                            Text(country.flag, fontSize = 20.sp)
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(country.localizedName(locale), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                                Text(stringResource(if (wishlist) R.string.planned_count else R.string.trips_count, grouped.getValue(country.code)),
+                                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            if (wishlist && country.code in state.data.visitedCountryCodes) Icon(painterResource(R.drawable.ic_check),
+                                stringResource(R.string.visited_before), tint = MaterialTheme.colorScheme.primary)
+                            AppIcon(R.drawable.ic_chevron_right, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        if (wishlist && country.code in state.data.visitedCountryCodes) Icon(painterResource(R.drawable.ic_check),
-                            stringResource(R.string.visited_before), tint = MaterialTheme.colorScheme.primary)
-                        AppIcon(R.drawable.ic_chevron_right, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
         }
-        if (countries.isEmpty()) item {
+        if (countries.isEmpty()) item(key = "empty-$wishlist") {
             EmptyState(R.drawable.ic_travel, stringResource(if (wishlist) R.string.empty_wishlist else R.string.no_visits),
-                if (!wishlist) stringResource(R.string.no_visits_hint) else null, Modifier.testTag("travel-empty"))
+                if (!wishlist) stringResource(R.string.no_visits_hint) else null, Modifier.animateItem().testTag("travel-empty"))
         }
     }
     editorKey?.let { id ->
@@ -137,35 +153,34 @@ fun TravelsTab(state: AppState) {
     deleteCountry?.let { code ->
         DeleteTravelCountryDialog(state, code, wishlist) { deleteCountry = null }
     }
-    if (summary) TravelSummarySheet(state) { summary = false }
+    if (summary) TravelSummarySheet(state, stats, stringResource(R.string.where_been)) { summary = false }
 }
 
-/** Been | Wishlist | Friends, in the same order as iOS. `onSelect(null)` selects Friends. */
+/** Been | Wishlist segments for Travels. */
 @Composable
-internal fun TravelSegments(wishlist: Boolean, friends: Boolean, onSelect: (Boolean?) -> Unit) {
-    val options = listOf(false to R.string.been, true to R.string.wishlist, null to R.string.friends)
+internal fun TravelSegments(wishlist: Boolean, onSelect: (Boolean) -> Unit) {
+    val options = listOf(false to R.string.been, true to R.string.wishlist)
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
         options.forEachIndexed { index, (value, label) ->
             SegmentedButton(
-                selected = if (value == null) friends else !friends && wishlist == value,
+                selected = wishlist == value,
                 onClick = { onSelect(value) },
                 shape = SegmentedButtonDefaults.itemShape(index, options.size),
-                modifier = Modifier.testTag("segment-${value?.let { if (it) "Wishlist" else "Been" } ?: "Friends"}"),
+                modifier = Modifier.testTag("segment-${if (value) "Wishlist" else "Been"}"),
             ) { Text(stringResource(label), maxLines = 1) }
         }
     }
 }
 
 @Composable
-private fun TravelSummaryCard(state: AppState, wishlist: Boolean, modifier: Modifier = Modifier, detailed: Boolean = false,
+internal fun TravelSummaryCard(state: AppState, stats: TravelStats, wishlist: Boolean, modifier: Modifier = Modifier, title: String? = null, detailed: Boolean = false,
     onMapReady: () -> Unit = {}, onPassportCardTap: () -> Unit = {}) {
-    val stats = if (wishlist) TravelStats.plans(state.data.plannedTripRecords) else TravelStats.visits(state.data.visitRecords)
     Surface(modifier.fillMaxWidth().then(if (detailed) Modifier.clickable(onClick = onPassportCardTap) else Modifier),
         shape = MaterialTheme.shapes.extraLarge,
         color = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             if (detailed) TravelMiniMap(stats.countryCodes, Modifier.fillMaxWidth().height(160.dp), onMapReady)
-            if (detailed) Text(stringResource(if (wishlist) R.string.wishlist else R.string.where_been), fontWeight = FontWeight.SemiBold)
+            if (title != null) Text(title, fontWeight = FontWeight.SemiBold)
             Row(Modifier.fillMaxWidth()) {
                 SummaryNumber(stats.countryCodes.size.toString(), stringResource(R.string.travel_countries), Modifier.weight(1f))
                 SummaryNumber(stats.tripCount.toString(), stringResource(R.string.travel_trips), Modifier.weight(1f))
@@ -196,7 +211,7 @@ private fun SummaryNumber(value: String, label: String, modifier: Modifier) {
 }
 
 @Composable
-private fun TravelSummarySheet(state: AppState, onDismiss: () -> Unit) {
+internal fun TravelSummarySheet(state: AppState, stats: TravelStats, title: String, onDismiss: () -> Unit) {
     val layer = rememberGraphicsLayer()
     val scope = rememberCoroutineScope()
     var sharing by remember { mutableStateOf(false) }
@@ -204,13 +219,13 @@ private fun TravelSummarySheet(state: AppState, onDismiss: () -> Unit) {
     var cardTaps by remember { mutableIntStateOf(0) }
     var lastCardTap by remember { mutableLongStateOf(0L) }
     var showEasterEgg by remember { mutableStateOf(false) }
-    FullScreenSheet(stringResource(R.string.where_been), onDismiss, null, testTag = "travel-summary-sheet") {
+    FullScreenSheet(title, onDismiss, null, testTag = "travel-summary-sheet") {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            TravelSummaryCard(state, false, Modifier.widthIn(max = 400.dp).drawWithContent {
+            TravelSummaryCard(state, stats, false, Modifier.widthIn(max = 400.dp).drawWithContent {
                 layer.record { this@drawWithContent.drawContent() }
                 drawLayer(layer)
-            }, detailed = true, onMapReady = { mapReady = true }, onPassportCardTap = {
+            }, title = title, detailed = true, onMapReady = { mapReady = true }, onPassportCardTap = {
                 val now = android.os.SystemClock.elapsedRealtime()
                 cardTaps = if (now - lastCardTap < 1_500L) cardTaps + 1 else 1
                 lastCardTap = now
@@ -235,7 +250,7 @@ private fun TravelSummarySheet(state: AppState, onDismiss: () -> Unit) {
                         val uri = FileProvider.getUriForFile(state.appContext, "${state.appContext.packageName}.files", file)
                         state.appContext.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
                             type = "image/png"; putExtra(Intent.EXTRA_STREAM, uri)
-                            clipData = android.content.ClipData.newRawUri("Travel summary", uri)
+                            clipData = android.content.ClipData.newRawUri(title, uri)
                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         }, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -263,27 +278,31 @@ fun CountryTravelSheet(state: AppState, code: String, wishlist: Boolean, onDismi
     val count = if (wishlist) plans.size else visits.size
     FullScreenSheet(country.localizedName(currentLocale()), onDismiss, onDismiss, testTag = "country-travel-sheet") {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            verticalArrangement = Arrangement.spacedBy(GroupedListGap)) {
             item {
-                Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("${country.flag} ${country.localizedName(currentLocale())}", style = MaterialTheme.typography.headlineSmall)
-                    Text(stringResource(if (wishlist) R.string.planned_count else R.string.trips_count, count) +
-                        if (!wishlist) " · ${stringResource(R.string.days_count, visits.sumOf { it.dayCount ?: 0 })}" else "")
-                    Button(onClick = { addingId = PersonalVisa.newId() }, modifier = Modifier.fillMaxWidth()) {
-                        Text(stringResource(if (wishlist) R.string.add_plan else R.string.add_visit))
+                FormCard(Modifier.padding(horizontal = 16.dp).padding(bottom = 10.dp)) {
+                    Column(Modifier.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("${country.flag} ${country.localizedName(currentLocale())}", style = MaterialTheme.typography.headlineSmall)
+                        Text(stringResource(if (wishlist) R.string.planned_count else R.string.trips_count, count) +
+                            if (!wishlist) " · ${stringResource(R.string.days_count, visits.sumOf { it.dayCount ?: 0 })}" else "",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Button(onClick = { addingId = PersonalVisa.newId() }, modifier = Modifier.fillMaxWidth()) {
+                            Text(stringResource(if (wishlist) R.string.add_plan else R.string.add_visit))
+                        }
                     }
                 }
             }
-            if (wishlist) items(plans, key = { it.id }) { plan ->
+            if (wishlist) itemsIndexed(plans, key = { _, plan -> plan.id }) { index, plan ->
                 TravelRecordRow(plan.id, plan.location ?: country.localizedName(currentLocale()), planDuration(plan), plan.purpose, plan.notes,
+                    index, count,
                     onEdit = { editingId = plan.id }, onDelete = {
                         if (state.removePlans(setOf(plan.id)) && count == 1) onDismiss()
                     }, onComplete = { completingId = plan.id })
-            } else items(visits, key = { it.id }) { visit ->
+            } else itemsIndexed(visits, key = { _, visit -> visit.id }) { index, visit ->
                 TravelRecordRow(visit.id, visit.location ?: tripDateRange(visit.startDate, visit.endDate),
                     if (visit.location != null) tripDateRange(visit.startDate, visit.endDate) else
                         visit.dayCount?.let { stringResource(R.string.days_count, it) }.orEmpty(),
-                    visit.purpose, visit.notes, onEdit = { editingId = visit.id }, onDelete = {
+                    visit.purpose, visit.notes, index, count, onEdit = { editingId = visit.id }, onDelete = {
                         if (state.removeVisits(setOf(visit.id)) && count == 1) onDismiss()
                     })
             }
@@ -317,17 +336,18 @@ fun CountryTravelSheet(state: AppState, code: String, wishlist: Boolean, onDismi
     if (deleteAll) DeleteTravelCountryDialog(state, code, wishlist, onDeleted = onDismiss) { deleteAll = false }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TravelRecordRow(id: String, title: String, subtitle: String, purpose: VisitPurpose, notes: String?,
-    onEdit: () -> Unit, onDelete: () -> Unit, onComplete: (() -> Unit)? = null) {
-    SwipeAction(MaterialTheme.colorScheme.error, R.drawable.ic_delete, stringResource(R.string.delete), onDelete) {
-        Surface(onClick = onEdit, modifier = Modifier.fillMaxWidth().testTag("trip-$id"), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+    index: Int, count: Int, onEdit: () -> Unit, onDelete: () -> Unit, onComplete: (() -> Unit)? = null) {
+    SwipeAction(MaterialTheme.colorScheme.error, R.drawable.ic_delete, stringResource(R.string.delete), onDelete, groupedShape(index, count)) {
+        Surface(onClick = onEdit, modifier = Modifier.fillMaxWidth().testTag("trip-$id"), color = listItemColor()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(title, fontWeight = FontWeight.SemiBold)
                 if (subtitle.isNotBlank()) Text(subtitle, style = MaterialTheme.typography.bodySmall)
                 Text(stringResource(purpose.label), style = MaterialTheme.typography.labelMedium)
                 notes?.takeIf(String::isNotBlank)?.let { Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 2) }
-                Row {
+                FlowRow {
                     if (onComplete != null) TextButton(onClick = onComplete) { Text(stringResource(R.string.mark_completed)) }
                     TextButton(onClick = onDelete) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) }
                 }
@@ -351,6 +371,7 @@ private fun DeleteTravelCountryDialog(state: AppState, code: String, wishlist: B
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } })
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TravelEditorSheet(state: AppState, wishlist: Boolean, initial: TravelDraft, existing: Boolean = false,
     completingPlanId: String? = null, onDismiss: () -> Unit) {
@@ -382,7 +403,7 @@ fun TravelEditorSheet(state: AppState, wishlist: Boolean, initial: TravelDraft, 
             }
             Column {
                 SectionLabel(stringResource(R.string.purpose))
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     VisitPurpose.entries.forEach { purpose ->
                         FilterChip(selected = draft.purpose == purpose, onClick = { draft = draft.copy(purpose = purpose) },
                             label = { Text(stringResource(purpose.label)) }, modifier = Modifier.testTag("purpose-${purpose.name}"))
@@ -391,7 +412,7 @@ fun TravelEditorSheet(state: AppState, wishlist: Boolean, initial: TravelDraft, 
             }
             if (wishlist) {
                 SectionLabel(stringResource(R.string.trip_duration))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     PlannedDurationMode.entries.forEach { mode ->
                         FilterChip(selected = draft.durationMode == mode, onClick = {
                             if (draft.durationMode != mode) draft = draft.copy(durationMode = mode,
@@ -418,12 +439,19 @@ fun TravelEditorSheet(state: AppState, wishlist: Boolean, initial: TravelDraft, 
                 }
             }
             if (!wishlist || draft.durationMode == PlannedDurationMode.dates) {
-                FormCard {
-                    DateInputRow(stringResource(R.string.start_date), draft.startDate, { draft = draft.copy(startDate = it) },
-                        stringResource(R.string.clear_start), maxDate = draft.endDate, testTag = "trip-start")
-                    DateInputRow(stringResource(R.string.end_date), draft.endDate, { draft = draft.copy(endDate = it) },
-                        stringResource(R.string.clear_end), minDate = draft.startDate,
-                        defaultDate = draft.startDate ?: LocalDate.now(), testTag = "trip-end")
+                Column {
+                    SectionLabel(stringResource(R.string.share_dates))
+                    Column(verticalArrangement = Arrangement.spacedBy(GroupedListGap)) {
+                        FormCard(index = 0, count = 2) {
+                            DateInputRow(stringResource(R.string.start_date), draft.startDate, { draft = draft.copy(startDate = it) },
+                                stringResource(R.string.clear_start), maxDate = draft.endDate, testTag = "trip-start")
+                        }
+                        FormCard(index = 1, count = 2) {
+                            DateInputRow(stringResource(R.string.end_date), draft.endDate, { draft = draft.copy(endDate = it) },
+                                stringResource(R.string.clear_end), minDate = draft.startDate,
+                                defaultDate = draft.startDate ?: LocalDate.now(), testTag = "trip-end")
+                        }
+                    }
                 }
                 if (!draft.validDates) ErrorText(stringResource(R.string.date_order_error))
                 else if (wishlist && draft.countryCode != null) draft.plan().plannedDayCount?.let {
@@ -457,7 +485,7 @@ fun TravelCountryField(state: AppState, code: String?, onClick: () -> Unit) {
     Column {
         SectionLabel(stringResource(R.string.country_caps))
         Surface(onClick = onClick, modifier = Modifier.fillMaxWidth().testTag("trip-country"),
-            shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+            shape = groupedShape(0, 1), color = listItemColor()) {
             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(state.countriesByCode[code]?.let { "${it.flag} ${it.localizedName(currentLocale())}" }
                     ?: code ?: stringResource(R.string.select_a_country), Modifier.weight(1f))

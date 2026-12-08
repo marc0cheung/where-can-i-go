@@ -7,6 +7,8 @@ import com.marcocheung.wherecanigo.ui.AppData
 import com.marcocheung.wherecanigo.ui.BundledRepository
 import com.marcocheung.wherecanigo.ui.DefaultVisaEntry
 import com.marcocheung.wherecanigo.ui.PersonalVisa
+import com.marcocheung.wherecanigo.ui.Visit
+import com.marcocheung.wherecanigo.ui.PlannedTrip
 import com.marcocheung.wherecanigo.ui.SupportedPassports
 import com.marcocheung.wherecanigo.ui.VisaAttachmentStore
 import com.marcocheung.wherecanigo.ui.VisaCategory
@@ -18,6 +20,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import java.io.File
 import java.time.LocalDate
@@ -70,8 +73,8 @@ class VisaLogicTest {
     fun jsonRoundTripPreservesVisaAndDeferredTravelData() {
         val personal = visa(effective = today)
         val data = AppData("HKG", emptyList(), listOf(personal),
-            JSONArray().put(JSONObject().put("countryCode", "JPN").put("notes", "Keep me")),
-            JSONArray().put(JSONObject().put("countryCode", "ITA").put("futureField", "Keep me too")))
+            JSONArray().put(Visit(countryCode = "JPN", notes = "Keep me").toJson()),
+            JSONArray().put(PlannedTrip(countryCode = "ITA").toJson().put("futureField", "Keep me too")))
         val restored = AppData.fromJson(JSONObject(data.toJson().toString()))
         assertEquals(personal, restored.personalVisas.single())
         assertEquals(setOf("JPN"), restored.visitedCountryCodes)
@@ -79,6 +82,9 @@ class VisaLogicTest {
         assertEquals(data.plannedTrips.toString(), restored.plannedTrips.toString())
         assertEquals(setOf("passportCode", "defaultVisas", "personalVisas", "visits", "plannedTrips"),
             data.toJson().keys().asSequence().toSet())
+        assertThrows(org.json.JSONException::class.java) {
+            AppData.fromJson(data.toJson().put("visits", JSONObject()))
+        }
     }
 
     @Test
@@ -110,11 +116,17 @@ class VisaLogicTest {
     fun bundledPoliciesUseTheSharedIosSchema() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val countries = BundledRepository.loadCountries(context, Locale.ENGLISH).map { it.code }.toSet()
+        val territories = Locale.getISOCountries().map { Locale.Builder().setRegion(it).build().getISO3Country() }.toSet()
         SupportedPassports.forEach { code ->
             val policy = BundledRepository.loadPolicy(context, code)
             assertTrue(policy.entries.isNotEmpty())
             assertEquals(policy.entries.size, policy.entries.map { it.countryCode }.toSet().size)
-            assertTrue(policy.entries.all { it.countryCode in countries })
+            // Policy files include overseas territories which are not standalone picker countries.
+            val raw = context.assets.open("default_visas_$code.json").bufferedReader().use { JSONObject(it.readText()) }
+            val entries = raw.getJSONArray("entries")
+            assertEquals(List(entries.length()) { entries.getJSONObject(it).getString("countryCode") },
+                policy.entries.map { it.countryCode })
+            assertTrue(policy.entries.all { it.countryCode in countries || it.countryCode in territories })
         }
         assertTrue(BundledRepository.loadAirlines(context).isNotEmpty())
     }

@@ -1,8 +1,16 @@
 package com.marcocheung.wherecanigo.ui
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -20,7 +28,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -135,6 +142,11 @@ private fun DiceButton(state: AppState, dice: DiceOptions, menu: Boolean, onMenu
         val picked = eligible.randomOrNull() ?: run { noMatch = true; return }
         onPicked(picked.code)
     }
+    val diceTint by animateColorAsState(
+        if (dice.includeAll) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+        animationSpec = tween(200),
+        label = "dice-tint",
+    )
     Box {
         Surface(
             shape = CircleShape,
@@ -148,17 +160,27 @@ private fun DiceButton(state: AppState, dice: DiceOptions, menu: Boolean, onMenu
                 AppIcon(
                     R.drawable.ic_dice,
                     Modifier.size(28.dp),
-                    tint = if (dice.includeAll) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    tint = diceTint,
                 )
             }
         }
-        if (badge > 0) {
+        AnimatedVisibility(
+            visible = badge > 0,
+            enter = scaleIn(tween(180)) + fadeIn(tween(180)),
+            exit = scaleOut(tween(140)) + fadeOut(tween(140)),
+            modifier = Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-4).dp),
+        ) {
             Box(
-                Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-4).dp).size(18.dp)
-                    .clip(CircleShape).background(MaterialTheme.colorScheme.primary),
+                Modifier.size(18.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary),
                 contentAlignment = Alignment.Center,
             ) {
-                Text("$badge", color = MaterialTheme.colorScheme.onPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                AnimatedContent(
+                    targetState = badge,
+                    transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(100)) },
+                    label = "dice-badge",
+                ) { count ->
+                    Text("$count", color = MaterialTheme.colorScheme.onPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
             }
         }
         AppDropdownMenu(expanded = menu, onDismissRequest = { onMenuChange(false) }, modifier = Modifier.testTag("dice-menu")) {
@@ -258,11 +280,7 @@ private fun DiceSection(text: String, icon: Int, expanded: Boolean, tag: String,
 
 @Composable
 private fun Check(text: String, checked: Boolean, onClick: () -> Unit) {
-    DropdownMenuItem(
-        text = { Text(text) },
-        onClick = onClick,
-        leadingIcon = { Checkbox(checked = checked, onCheckedChange = null) },
-    )
+    SelectableMenuItem(text = text, selected = checked, onClick = onClick)
 }
 
 @Composable

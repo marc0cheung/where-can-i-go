@@ -58,8 +58,51 @@ class InterfaceTest {
         compose.onNodeWithTag("content-Visas").assertIsDisplayed()
         compose.onNodeWithTag("tab-Travels").performClick().assertIsSelected()
         compose.onNodeWithTag("content-Travels").assertIsDisplayed()
+        compose.onNodeWithTag("tab-Friends").performClick().assertIsSelected()
+        compose.onNodeWithTag("content-Friends").assertIsDisplayed()
         compose.onNodeWithTag("tab-Overview").performClick().assertIsSelected()
         compose.onNodeWithTag("content-Overview").assertIsDisplayed()
+    }
+
+    @Test
+    fun wideSheetAnchorsOnTheLeftOverFullMap() {
+        assumeTrue(compose.onAllNodes(hasTestTag("wide-layout")).fetchSemanticsNodes().isNotEmpty())
+        val map = compose.onNodeWithTag("world-map").fetchSemanticsNode().boundsInRoot
+        val sheet = compose.onNodeWithTag("sheet-panel").fetchSemanticsNode().boundsInRoot
+        assertTrue(sheet.width < map.width * 0.6f)
+        assertTrue(sheet.left < map.center.x)
+        assertTrue(sheet.right <= map.center.x + 80f)
+    }
+
+    @Test
+    fun compactNavigationShowsOnlyTheSelectedLabel() {
+        assumeTrue(compose.onAllNodes(hasTestTag("compact-layout")).fetchSemanticsNodes().isNotEmpty())
+        val tab = compose.onNodeWithTag("tab-Visas")
+        tab.performClick().assertTextContains(compose.activity.getString(R.string.my_visas))
+        val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        tab.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val text = layouts.single()
+        assertTrue("Selected label is truncated: ${text.layoutInput.text}, size ${text.size}",
+            text.lineCount == 1 && !text.isLineEllipsized(0) && text.getLineEnd(0) == text.layoutInput.text.length)
+        listOf(
+            "Overview" to R.string.overview,
+            "Travels" to R.string.travels,
+            "Friends" to R.string.friends,
+        ).forEach { (name, title) ->
+            val semantics = compose.onNodeWithTag("tab-$name").fetchSemanticsNode().config
+            assertTrue(SemanticsProperties.Text !in semantics)
+            assertTrue(compose.activity.getString(title) in semantics[SemanticsProperties.ContentDescription])
+        }
+    }
+
+    @Test
+    fun peekKeepsFirstRowAboveNavigation() {
+        assumeTrue(compose.onAllNodes(hasTestTag("compact-layout")).fetchSemanticsNodes().isNotEmpty())
+        val bar = compose.onNodeWithTag("tab-Overview").fetchSemanticsNode().boundsInRoot
+        listOf(R.string.visa_free, R.string.visa_on_arrival, R.string.eta).forEach {
+            val card = compose.onNodeWithTag("stat-$it").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertTrue(card.bottom <= bar.top)
+        }
     }
 
     @Test

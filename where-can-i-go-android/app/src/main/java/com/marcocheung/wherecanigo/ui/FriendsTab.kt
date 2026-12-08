@@ -1,8 +1,13 @@
 package com.marcocheung.wherecanigo.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -11,19 +16,21 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -32,12 +39,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.marcocheung.wherecanigo.R
@@ -48,51 +59,36 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 
 @Composable
-internal fun FriendsTab(state: AppState, onSelectSegment: (Boolean?) -> Unit) {
-    BackHandler(onBack = { onSelectSegment(false) })
+internal fun FriendsTab(state: AppState) {
     val context = LocalContext.current
+    val invalidCard = stringResource(R.string.travel_card_invalid)
     val scope = rememberCoroutineScope()
     var sharing by remember { mutableStateOf(false) }
     var identity by remember { mutableStateOf(false) }
     var incoming by remember { mutableStateOf<Pair<VerifiedTravelCard, String?>?>(null) }
     var detail by remember { mutableStateOf<TravelCardFriend?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            scope.launch {
-                try {
-                    val bytes = withContext(Dispatchers.IO) {
-                        context.contentResolver.openInputStream(uri)?.use(::readTravelCard)
-                            ?: throw IOException("Cannot read travel card")
-                    }
-                    val card = TravelCardCrypto.decodeAndVerify(bytes)
-                    val ownID = SharingIdentity.current(context)?.let { TravelCardCrypto.sharerID(it.publicKey) }
-                    incoming = card to ownID
-                } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                    throw cancelled
-                } catch (failure: Exception) {
-                    error = failure.localizedMessage ?: context.getString(R.string.travel_card_invalid)
-                }
-            }
-        }
-    }
-
-    LaunchedEffect(state.incomingTravelCard) {
-        val uri = state.incomingTravelCard ?: return@LaunchedEffect
-        state.incomingTravelCard = null
+    suspend fun receive(uri: android.net.Uri) {
         try {
-            val bytes = withContext(Dispatchers.IO) {
-                context.contentResolver.openInputStream(uri)?.use(::readTravelCard)
+            incoming = withContext(Dispatchers.IO) {
+                val bytes = context.contentResolver.openInputStream(uri)?.use(::readTravelCard)
                     ?: throw IOException("Cannot read travel card")
+                val card = TravelCardCrypto.decodeAndVerify(bytes)
+                card to SharingIdentity.current(context)?.let { TravelCardCrypto.sharerID(it.publicKey) }
             }
-            val card = TravelCardCrypto.decodeAndVerify(bytes)
-            val ownID = SharingIdentity.current(context)?.let { TravelCardCrypto.sharerID(it.publicKey) }
-            incoming = card to ownID
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            error = failure.localizedMessage ?: context.getString(R.string.travel_card_invalid)
+            error = failure.localizedMessage ?: invalidCard
         }
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch { receive(uri) }
+    }
+    LaunchedEffect(state.incomingTravelCard) {
+        val uri = state.incomingTravelCard ?: return@LaunchedEffect
+        receive(uri)
+        if (state.incomingTravelCard == uri) state.incomingTravelCard = null
     }
 
     LazyColumn(
@@ -104,7 +100,6 @@ internal fun FriendsTab(state: AppState, onSelectSegment: (Boolean?) -> Unit) {
     ) {
         item {
             Column(Modifier.padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                TravelSegments(wishlist = false, friends = true, onSelect = onSelectSegment)
                 Text(stringResource(R.string.friends), style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -142,15 +137,17 @@ internal fun FriendsTab(state: AppState, onSelectSegment: (Boolean?) -> Unit) {
                     onClick = { detail = friend },
                     shape = groupedShape(index, friends.size),
                     color = listItemColor(),
-                    modifier = Modifier.fillMaxWidth().testTag("friend-${friend.sharerID}"),
+                    modifier = Modifier.animateItem().fillMaxWidth().testTag("friend-${friend.sharerID}"),
                 ) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(friend.name, fontWeight = FontWeight.SemiBold)
-                        Text(stringResource(R.string.friend_updated, friend.lastReceivedAt.toString()),
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(stringResource(R.string.friend_card_counts,
-                            friend.card.been?.size ?: 0, friend.card.wishlist?.size ?: 0),
-                            style = MaterialTheme.typography.bodySmall)
+                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        FriendAvatar(friend.card.photo)
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(friend.name, fontWeight = FontWeight.SemiBold)
+                            Text(stringResource(R.string.friend_updated, formatDate(friend.lastReceivedAt
+                                .atZone(java.time.ZoneId.systemDefault()).toLocalDate())),
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 }
             }
@@ -160,7 +157,8 @@ internal fun FriendsTab(state: AppState, onSelectSegment: (Boolean?) -> Unit) {
     if (sharing) TravelCardOptionsDialog(state, { sharing = false })
     if (identity) SharingIdentityDialog(state, onDismiss = { identity = false })
     incoming?.let { (card, ownID) ->
-        ReceiveTravelCardDialog(state, card, ownID, onDismiss = { incoming = null }, onError = { error = it })
+        ReceiveTravelCardDialog(state, card, ownID, onDismiss = { incoming = null },
+            onShareBack = { incoming = null; sharing = true }, onError = { error = it })
     }
     detail?.let { friend ->
         FriendDetailsDialog(state, friend, onDismiss = { detail = null }, onError = { error = it })
@@ -174,6 +172,7 @@ internal fun FriendsTab(state: AppState, onSelectSegment: (Boolean?) -> Unit) {
 @Composable
 private fun TravelCardOptionsDialog(state: AppState, onDismiss: () -> Unit) {
     val context = LocalContext.current
+    val createError = stringResource(R.string.travel_card_create_error)
     var options by remember { mutableStateOf(SharingOptions.load(context)) }
     var rememberAsDefault by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -205,7 +204,7 @@ private fun TravelCardOptionsDialog(state: AppState, onDismiss: () -> Unit) {
                     context.startActivity(TravelCardBuilder.shareIntent(context, file))
                     onDismiss()
                 } catch (failure: Exception) {
-                    error = failure.localizedMessage ?: context.getString(R.string.travel_card_create_error)
+                    error = failure.localizedMessage ?: createError
                 }
             }, enabled = options.displayName.trim().isNotEmpty() || state.profile.name.isNotBlank()) {
                 Text(stringResource(R.string.share))
@@ -217,9 +216,18 @@ private fun TravelCardOptionsDialog(state: AppState, onDismiss: () -> Unit) {
 
 @Composable
 private fun ShareOption(label: String, checked: Boolean, enabled: Boolean = true, onChecked: (Boolean) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(checked, onCheckedChange = onChecked, enabled = enabled)
-        Text(label, Modifier.padding(start = 4.dp))
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChecked),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            label,
+            Modifier.weight(1f).padding(end = 12.dp),
+            color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+        )
+        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }
 
@@ -233,22 +241,24 @@ private fun ShareCategory(
 ) {
     Column {
         ShareOption(title, checked, onChecked = onChecked)
-        if (checked) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            listOf(
-                R.string.share_dates to fields.dates,
-                R.string.share_length to fields.length,
-                R.string.share_location to fields.location,
-                R.string.share_purpose to fields.purpose,
-            ).forEach { (label, value) ->
-                FilterChip(value, onClick = {
-                    val next = when (label) {
-                        R.string.share_dates -> fields.copy(dates = !value)
-                        R.string.share_length -> fields.copy(length = !value)
-                        R.string.share_location -> fields.copy(location = !value)
-                        else -> fields.copy(purpose = !value)
-                    }
-                    onFields(next)
-                }, label = { Text(stringResource(label), style = MaterialTheme.typography.labelSmall) })
+        AnimatedVisibility(checked, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf(
+                    R.string.share_dates to fields.dates,
+                    R.string.share_length to fields.length,
+                    R.string.share_location to fields.location,
+                    R.string.share_purpose to fields.purpose,
+                ).forEach { (label, value) ->
+                    FilterChip(value, onClick = {
+                        val next = when (label) {
+                            R.string.share_dates -> fields.copy(dates = !value)
+                            R.string.share_length -> fields.copy(length = !value)
+                            R.string.share_location -> fields.copy(location = !value)
+                            else -> fields.copy(purpose = !value)
+                        }
+                        onFields(next)
+                    }, label = { Text(stringResource(label), style = MaterialTheme.typography.labelSmall) })
+                }
             }
         }
     }
@@ -260,6 +270,7 @@ private fun ReceiveTravelCardDialog(
     card: VerifiedTravelCard,
     ownID: String?,
     onDismiss: () -> Unit,
+    onShareBack: () -> Unit,
     onError: (String) -> Unit,
 ) {
     val receipt = remember(card, ownID) { state.friendStore.receipt(card, ownID) }
@@ -273,7 +284,18 @@ private fun ReceiveTravelCardDialog(
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.safety_code, TravelCardCrypto.safetyCode(card.publicKey)))
                 Text(stringResource(R.string.travel_card_created, card.payload.createdAt))
-                Text(stringResource(R.string.friend_card_counts, card.payload.been?.size ?: 0, card.payload.wishlist?.size ?: 0))
+                val previous = (receipt as? TravelCardReceipt.Update)?.existing?.card
+                ReceiptField(R.string.display_name, card.payload.displayName, previous?.displayName)
+                val notShared = stringResource(R.string.friend_not_shared)
+                ReceiptField(R.string.been, card.payload.been?.size?.toString() ?: notShared,
+                    previous?.let { it.been?.size?.toString() ?: notShared })
+                ReceiptField(R.string.wishlist, card.payload.wishlist?.size?.toString() ?: notShared,
+                    previous?.let { it.wishlist?.size?.toString() ?: notShared })
+                if (card.payload.photo != null) Avatar(48, card.payload.photo)
+                if (saved != null || receipt is TravelCardReceipt.Unchanged) {
+                    OutlinedButton(onClick = onShareBack) { Text(stringResource(R.string.share_my_travel_card)) }
+                }
+                if (saved != null) return@Column
                 when (receipt) {
                     TravelCardReceipt.OwnCard -> Text(stringResource(R.string.own_travel_card))
                     is TravelCardReceipt.Unchanged -> Text(stringResource(R.string.card_unchanged, receipt.existing.name))
@@ -329,9 +351,43 @@ private fun ReceiveTravelCardDialog(
 }
 
 @Composable
+private fun ReceiptField(label: Int, value: String, old: String?) {
+    Text("${stringResource(label)}: " + if (old != null && old != value) "$old → $value" else value)
+}
+
+@Composable
+private fun FriendAvatar(photo: ByteArray?) {
+    val bitmap = remember(photo) { photo?.let { runCatching { decodeProfilePhoto(it, 128) }.getOrNull() } }
+    if (bitmap == null) Avatar(48) else androidx.compose.foundation.Image(bitmap.asImageBitmap(), null,
+        Modifier.size(48.dp).clip(androidx.compose.foundation.shape.CircleShape),
+        contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+}
+
+@Composable
 private fun FriendDetailsDialog(state: AppState, friend: TravelCardFriend, onDismiss: () -> Unit, onError: (String) -> Unit) {
-    var nickname by remember(friend.sharerID) { mutableStateOf(friend.nickname.orEmpty()) }
+    var nickname by rememberSaveable(friend.sharerID) { mutableStateOf(friend.nickname.orEmpty()) }
     var confirmRemove by remember { mutableStateOf(false) }
+    var wishlist by rememberSaveable(friend.sharerID) { mutableStateOf(false) }
+    var countryCode by rememberSaveable(friend.sharerID) { mutableStateOf<String?>(null) }
+    var showSummary by rememberSaveable(friend.sharerID) { mutableStateOf(false) }
+    val records = if (wishlist) friend.card.wishlist else friend.card.been
+    val stats = remember(records, wishlist) { records?.let { TravelStats.shared(it, wishlist) } }
+    val summaryTitle = stringResource(R.string.friend_where_been, friend.name)
+    if (showSummary && stats != null) {
+        TravelSummarySheet(state, stats, summaryTitle) { showSummary = false }
+        return
+    }
+    val locale = currentLocale()
+    countryCode?.let { code ->
+        AlertDialog(onDismissRequest = { countryCode = null },
+            title = { Text(state.countriesByCode[code]?.localizedName(locale) ?: code) },
+            text = { LazyColumn { items(records.orEmpty().filter { it.countryCode == code }.let { rows ->
+                if (wishlist) rows.sortedWith(compareBy(nullsLast()) { it.startDate })
+                else rows.sortedByDescending { it.startDate }
+            }) { TravelCardRecordRow(state, it) } } },
+            confirmButton = { TextButton(onClick = { countryCode = null }) { Text(stringResource(R.string.done)) } })
+        return
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(friend.name) },
@@ -349,13 +405,28 @@ private fun FriendDetailsDialog(state: AppState, friend: TravelCardFriend, onDis
                         Text(stringResource(R.string.friend_data_offline))
                     }
                 }
-                friend.card.been?.let { records ->
-                    item { Text(stringResource(R.string.share_been), style = MaterialTheme.typography.titleMedium) }
-                    items(records) { record -> TravelCardRecordRow(state, record) }
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(!wishlist, { wishlist = false }, label = { Text(stringResource(R.string.been)) })
+                        FilterChip(wishlist, { wishlist = true }, label = { Text(stringResource(R.string.wishlist)) })
+                    }
                 }
-                friend.card.wishlist?.let { records ->
-                    item { Text(stringResource(R.string.share_wishlist), style = MaterialTheme.typography.titleMedium) }
-                    items(records) { record -> TravelCardRecordRow(state, record) }
+                if (records.isNullOrEmpty() || stats == null) {
+                    item { Text(stringResource(if (records == null) R.string.friend_not_shared else R.string.friend_no_trips)) }
+                } else {
+                    item {
+                        TravelSummaryCard(state, stats, wishlist, if (wishlist) Modifier else
+                            Modifier.clickable { showSummary = true }.testTag("friend-travel-summary"),
+                            title = if (wishlist) null else summaryTitle)
+                    }
+                    val counts = records.groupingBy { it.countryCode }.eachCount()
+                    items(counts.keys.sortedBy { state.countriesByCode[it]?.localizedName(locale) ?: it }) { code ->
+                        Column(Modifier.fillMaxWidth().clickable { countryCode = code }.padding(vertical = 8.dp)) {
+                            Text(state.countriesByCode[code]?.localizedName(locale) ?: code, fontWeight = FontWeight.SemiBold)
+                            Text(stringResource(R.string.trips_count, counts.getValue(code)))
+                            if (wishlist && code in state.data.visitedCountryCodes) Text(stringResource(R.string.visited_before))
+                        }
+                    }
                 }
             }
         },

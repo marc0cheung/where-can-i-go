@@ -46,7 +46,7 @@ abstract class PrepareMapAssets : DefaultTask() {
     fun copyAssets() {
         fileSystem.sync {
             from(sourceDirectory) {
-                include("world-countries.geojson", "countries.json", "default_visas_*.json", "airline_destinations.json")
+                include("world-countries.geojson", "countries.json", "default_visas_*.json", "airline_destinations.json", "airports_iata.json")
             }
             into(outputDirectory)
         }
@@ -63,6 +63,7 @@ androidComponents.onVariants { variant ->
 }
 
 dependencies {
+    implementation(libs.androidx.window)
     implementation(libs.maplibre.android)
     implementation(libs.androidx.activity.compose)
     implementation(platform(libs.androidx.compose.bom))

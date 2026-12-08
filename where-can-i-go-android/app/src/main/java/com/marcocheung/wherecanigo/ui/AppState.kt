@@ -19,7 +19,7 @@ import java.time.LocalDate
 import java.util.Locale
 
 /** Port of iOS `AppState`; one instance per process so it survives configuration changes. */
-class AppState private constructor(private val context: Context) {
+class AppState internal constructor(private val context: Context) {
     val appContext: Context get() = context
     var data by mutableStateOf(AppData("HKG", emptyList(), emptyList()))
         private set
@@ -163,6 +163,8 @@ class AppState private constructor(private val context: Context) {
     fun addPersonalVisa(visa: PersonalVisa) = update(data.copy(personalVisas = data.personalVisas + visa))
 
     fun saveVisit(visit: Visit) = update(data.copy(visits = data.visits.upserting(visit.id, visit.toJson())))
+    internal fun addFlightyVisits(visits: List<Visit>) = update(data.copy(
+        visits = org.json.JSONArray(data.visits.objects() + visits.map { it.toJson() })))
     fun savePlannedTrip(trip: PlannedTrip) = update(data.copy(plannedTrips = data.plannedTrips.upserting(trip.id, trip.toJson())))
     fun removeVisits(ids: Set<String>) = update(data.copy(visits = data.visits.removingIds(ids)))
     fun removePlans(ids: Set<String>) = update(data.copy(plannedTrips = data.plannedTrips.removingIds(ids)))

@@ -27,6 +27,9 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -41,6 +44,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -65,6 +70,7 @@ private enum class SettingsSection(val depth: Int, val title: Int) {
     Sharing(1, R.string.sharing),
     Export(1, R.string.export_data),
     Import(1, R.string.import_preview),
+    Flighty(1, R.string.flighty_settings_entry),
     Faq(1, R.string.faq),
     Feedback(1, R.string.send_feedback),
     About(1, R.string.about),
@@ -158,7 +164,7 @@ fun AppSettingsPage(state: AppState, onBack: () -> Unit) {
         try {
             plan = withContext(Dispatchers.IO) {
                 UserDataBackup.plan(context, backup, state.data, state.profile,
-                    replacing, state.friendStore.friends, identityAvailable)
+                    replacing, state.friendStore.friends)
             }
         }
         catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
@@ -176,7 +182,7 @@ fun AppSettingsPage(state: AppState, onBack: () -> Unit) {
             LargeTopAppBar(
                 title = {
                     AnimatedContent(section.title, transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(120)) },
-                        label = "settings-title") { Text(stringResource(it), maxLines = 1) }
+                        label = "settings-title") { Text(stringResource(it), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
                 },
                 navigationIcon = {
                     IconButton(onClick = back, enabled = !busy, modifier = Modifier.testTag("page-back")) {
@@ -206,7 +212,7 @@ fun AppSettingsPage(state: AppState, onBack: () -> Unit) {
             label = "settings-section",
         ) { current ->
             Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                Modifier.fillMaxSize().wrapContentWidth().widthIn(max = FormContentWidth).fillMaxWidth().verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp).padding(bottom = 32.dp),
                 verticalArrangement = Arrangement.spacedBy(24.dp),
             ) {
@@ -217,6 +223,7 @@ fun AppSettingsPage(state: AppState, onBack: () -> Unit) {
                         onImport = { import.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) },
                     )
                     SettingsSection.Sharing -> SharingSettings(state)
+                    SettingsSection.Flighty -> FlightyGuide(state) { section = SettingsSection.Main }
                     SettingsSection.Export -> ExportSettings(
                         state, busy, identityAvailable,
                         includePhoto, { includePhoto = it }, includeAttachments, { includeAttachments = it },
@@ -270,39 +277,43 @@ private fun MainSettings(
     val context = LocalContext.current
     SettingsGroup(stringResource(R.string.general)) {
         var menu by remember { mutableStateOf(false) }
-        Box {
-            SettingsRow(
-                R.drawable.ic_search, stringResource(R.string.search_engine), groupedShape(0, 1),
-                tag = "settings-search-engine", enabled = !busy, onClick = { menu = true },
-                trailing = {
-                    Text(state.searchEngine.displayName, style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium)
-                    AppIcon(R.drawable.ic_dropdown, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
-                },
-            )
-            AppDropdownMenu(expanded = menu, onDismissRequest = { menu = false }, modifier = Modifier.align(Alignment.TopEnd)) {
-                SearchEngine.entries.forEach { engine ->
-                    val selected = state.searchEngine == engine
-                    DropdownMenuItem(
-                        text = { Text(engine.displayName, fontWeight = if (selected) FontWeight.SemiBold else null) },
-                        leadingIcon = { RadioButton(selected = selected, onClick = null) },
-                        onClick = { state.chooseSearchEngine(engine); menu = false },
-                        modifier = Modifier.testTag("search-engine-${engine.name}"),
-                    )
+        SettingsRow(
+            R.drawable.ic_search, stringResource(R.string.search_engine), groupedShape(0, 1),
+            tag = "settings-search-engine", enabled = !busy, onClick = { menu = true },
+            trailing = {
+                Box {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(state.searchEngine.displayName, style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium)
+                        AppIcon(R.drawable.ic_dropdown, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                    }
+                    AppDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        SearchEngine.entries.forEach { engine ->
+                            val selected = state.searchEngine == engine
+                            SelectableMenuItem(
+                                text = engine.displayName,
+                                selected = selected,
+                                onClick = { state.chooseSearchEngine(engine); menu = false },
+                                modifier = Modifier.testTag("search-engine-${engine.name}"),
+                            )
+                        }
+                    }
                 }
-            }
-        }
+            },
+        )
     }
     SettingsGroup(stringResource(R.string.friends), footer = stringResource(R.string.sharing_footer)) {
         SettingsRow(R.drawable.ic_group, stringResource(R.string.sharing), groupedShape(0, 1),
             tag = "settings-sharing", enabled = !busy, chevron = true) { onNavigate(SettingsSection.Sharing) }
     }
     SettingsGroup(stringResource(R.string.manage_data), footer = result, footerTag = "backup-result") {
-        SettingsRow(R.drawable.ic_upload, stringResource(R.string.export_data), groupedShape(0, 2),
+        SettingsRow(R.drawable.ic_upload, stringResource(R.string.export_data), groupedShape(0, 3),
             tag = "settings-backup", enabled = !busy && !state.profileLoadFailed, chevron = true) { onNavigate(SettingsSection.Export) }
-        SettingsRow(R.drawable.ic_download, stringResource(R.string.import_data), groupedShape(1, 2),
+        SettingsRow(R.drawable.ic_download, stringResource(R.string.import_data), groupedShape(1, 3),
             tag = "backup-import", enabled = !busy && !state.profileLoadFailed, onClick = onImport,
             trailing = if (reading) ({ CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) }) else null)
+        SettingsRow(R.drawable.ic_send, stringResource(R.string.flighty_settings_entry), groupedShape(2, 3),
+            tag = "settings-flighty", enabled = !busy, chevron = true) { onNavigate(SettingsSection.Flighty) }
     }
     SettingsGroup(stringResource(R.string.support)) {
         SettingsRow(R.drawable.ic_help, stringResource(R.string.faq), groupedShape(0, 2),
@@ -459,17 +470,19 @@ private fun ExportSettings(
             onChecked = onFriends)
         SwitchRow(R.drawable.ic_key, stringResource(R.string.include_sharing_identity), includeIdentity, groupedShape(1, 2),
             enabled = !busy && identityAvailable, onChecked = onIdentity)
-        if (includeFriends) WarningText(stringResource(R.string.backup_friends_warning), error = false)
-        if (includeIdentity) WarningText(stringResource(R.string.backup_identity_warning), error = true)
+        AnimatedVisibility(includeFriends, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+            WarningText(stringResource(R.string.backup_friends_warning), error = false)
+        }
+        AnimatedVisibility(includeIdentity, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+            WarningText(stringResource(R.string.backup_identity_warning), error = true)
+        }
     }
     Button(onClick = onExport, enabled = !busy && !state.profileLoadFailed,
         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("backup-export")) {
         if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = LocalContentColor.current)
-        else {
-            AppIcon(R.drawable.ic_upload, Modifier.size(ButtonDefaults.IconSize))
-            Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-            Text(stringResource(R.string.export_data))
-        }
+        else AppIcon(R.drawable.ic_upload, Modifier.size(ButtonDefaults.IconSize))
+        Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+        Text(stringResource(R.string.export_data))
     }
 }
 
@@ -483,8 +496,23 @@ private fun ImportSettings(
     onRestore: () -> Unit,
 ) {
     SettingsGroup(null, footer = stringResource(if (replacing) R.string.replace_explanation else R.string.merge_explanation)) {
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            listOf(false to R.string.merge_data, true to R.string.replace_data).forEachIndexed { index, (value, label) ->
+        val modes = listOf(false to R.string.merge_data, true to R.string.replace_data)
+        if (LocalDensity.current.fontScale >= 1.3f && LocalConfiguration.current.screenWidthDp < 600) {
+            Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(GroupedListGap)) {
+                modes.forEachIndexed { index, (value, label) ->
+                    Surface(shape = groupedShape(index, modes.size), color = listItemColor()) {
+                        Row(Modifier.fillMaxWidth().testTag(if (value) "backup-replace" else "backup-merge")
+                            .selectable(replacing == value, enabled = !busy, role = Role.RadioButton) { onReplacing(value) }
+                            .heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            RadioButton(selected = replacing == value, onClick = null, enabled = !busy)
+                            Text(stringResource(label))
+                        }
+                    }
+                }
+            }
+        } else SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            modes.forEachIndexed { index, (value, label) ->
                 SegmentedButton(
                     selected = replacing == value,
                     onClick = { onReplacing(value) },
@@ -577,9 +605,20 @@ private fun AboutSettings(openLink: (String) -> Unit, onSources: () -> Unit) {
     val info = remember { context.packageManager.getPackageInfo(context.packageName, 0) }
     Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Box(Modifier.size(88.dp).clip(RoundedCornerShape(28.dp)).background(MaterialTheme.colorScheme.primaryContainer),
-            contentAlignment = Alignment.Center) {
-            AppIcon(R.drawable.ic_globe, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+        Box(
+            Modifier.size(88.dp).clip(RoundedCornerShape(24.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            androidx.compose.foundation.Image(
+                painterResource(R.drawable.ic_launcher_background),
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+            )
+            androidx.compose.foundation.Image(
+                painterResource(R.drawable.ic_launcher_foreground),
+                contentDescription = null,
+                modifier = Modifier.requiredSize(132.dp),
+            )
         }
         Spacer(Modifier.height(4.dp))
         Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
@@ -641,11 +680,13 @@ private fun SourcesSettings(openLink: (String) -> Unit) {
         }
     }
     SettingsGroup(stringResource(R.string.third_party_licenses)) {
-        SettingsRow(R.drawable.ic_globe, stringResource(R.string.country_boundaries), groupedShape(0, 2),
+        SettingsRow(R.drawable.ic_globe, stringResource(R.string.country_boundaries), groupedShape(0, 3),
             supporting = "Natural Earth / datasets/geo-countries · PDDL 1.0", tag = "source-map", external = true) {
             openLink("https://github.com/datasets/geo-countries")
         }
-        SettingsRow(R.drawable.ic_code, stringResource(R.string.maplibre_license), groupedShape(1, 2),
+        SettingsRow(R.drawable.ic_travel, stringResource(R.string.airport_data_credit), groupedShape(1, 3),
+            supporting = "OurAirports", tag = "source-airports", external = true) { openLink("https://ourairports.com/data/") }
+        SettingsRow(R.drawable.ic_code, stringResource(R.string.maplibre_license), groupedShape(2, 3),
             supporting = "MapLibre Native · BSD 2-Clause\nAndroidX / Jetpack Compose · Apache 2.0", tag = "source-maplibre", external = true) {
             openLink("https://github.com/maplibre/maplibre-native/blob/main/LICENSE.md")
         }
@@ -661,10 +702,7 @@ private fun SettingsGroup(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column {
-        title?.let {
-            Text(it, Modifier.padding(start = 16.dp, bottom = 8.dp), style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
-        }
+        title?.let { SectionLabel(it) }
         Column(verticalArrangement = Arrangement.spacedBy(GroupedListGap), content = content)
         footer?.let {
             FooterText(it, Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp)
@@ -688,6 +726,7 @@ private fun SettingsRow(
     onClick: (() -> Unit)? = null,
 ) {
     val modifier = Modifier.fillMaxWidth().then(if (tag != null) Modifier.testTag(tag) else Modifier)
+    val stackTrailing = trailing != null && (LocalDensity.current.fontScale >= 1.3f || LocalConfiguration.current.screenWidthDp < 360)
     val body: @Composable () -> Unit = {
         Row(
             Modifier.heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 12.dp),
@@ -701,8 +740,10 @@ private fun SettingsRow(
                 supporting?.let {
                     Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                if (stackTrailing && trailing != null) Row(verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp), content = trailing)
             }
-            if (trailing != null) Row(verticalAlignment = Alignment.CenterVertically,
+            if (!stackTrailing && trailing != null) Row(verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp), content = trailing)
             if (chevron) AppIcon(R.drawable.ic_chevron_right, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             if (external) AppIcon(R.drawable.ic_open_in_new, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -723,11 +764,12 @@ private fun SwitchRow(
     onChecked: (Boolean) -> Unit,
 ) {
     Surface(
-        checked = checked, onCheckedChange = onChecked, enabled = enabled, shape = shape, color = listItemColor(),
+        shape = shape, color = listItemColor(),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
-            Modifier.heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 12.dp).disabledAlpha(enabled),
+            Modifier.fillMaxWidth().toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChecked)
+                .heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 12.dp).disabledAlpha(enabled),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {

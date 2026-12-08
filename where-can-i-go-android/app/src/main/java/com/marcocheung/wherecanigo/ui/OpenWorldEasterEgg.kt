@@ -3,6 +3,8 @@ package com.marcocheung.wherecanigo.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,6 +35,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -63,6 +67,11 @@ internal fun OpenWorldEasterEgg(onDismiss: () -> Unit) {
             showMessage = true
             return@LaunchedEffect
         }
+        if (!android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            openCodes = countries.mapTo(mutableSetOf()) { it.code }
+            showMessage = true
+            return@LaunchedEffect
+        }
         delay(500)
         val batchSize = (countries.size / 40.0).toInt().coerceAtLeast(1)
         countries.shuffled().chunked(batchSize).forEach { batch ->
@@ -82,12 +91,13 @@ internal fun OpenWorldEasterEgg(onDismiss: () -> Unit) {
             ),
         ) {
             Column(
-                Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 16.dp),
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.SpaceBetween,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    IconButton(onClick = onDismiss) {
+                    val close = stringResource(R.string.close)
+                    IconButton(onClick = onDismiss, modifier = Modifier.semantics { contentDescription = close }) {
                         AppIcon(R.drawable.ic_close, tint = Color.White)
                     }
                 }

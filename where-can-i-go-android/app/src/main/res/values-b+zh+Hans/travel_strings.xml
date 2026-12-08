@@ -3,6 +3,9 @@
     <string name="been">去过</string>
     <string name="wishlist">愿望清单</string>
     <string name="where_been">我去过的地方</string>
+    <string name="friend_where_been">%1$s 去过的地方</string>
+    <string name="friend_not_shared">此名片未分享这些记录</string>
+    <string name="friend_no_trips">此名片没有行程记录</string>
     <string name="where_want">我想去的地方</string>
     <string name="log_visit">记录到访</string>
     <string name="add_wishlist">加入愿望清单</string>

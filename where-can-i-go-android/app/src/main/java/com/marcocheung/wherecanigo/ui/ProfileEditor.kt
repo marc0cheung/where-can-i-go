@@ -11,7 +11,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
@@ -31,8 +30,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -120,12 +120,9 @@ fun ProfileEditorPage(state: AppState, onBack: () -> Unit) {
             else withContext(Dispatchers.IO) { File(requireNotNull(avatarPath)).readBytes() }
     }
     androidx.activity.compose.BackHandler(onBack = onBack)
-    Scaffold(modifier = Modifier.testTag("page-profile"), topBar = {
-        TopAppBar(title = { Text(stringResource(R.string.edit_profile)) },
-            navigationIcon = { IconButton(onClick = onBack, modifier = Modifier.testTag("page-back")) {
-                Icon(painterResource(R.drawable.ic_close), stringResource(R.string.cancel))
-            } },
-            actions = { TextButton(enabled = !busy && !state.profileLoadFailed, onClick = {
+    Scaffold(modifier = Modifier.testTag("page-profile"), containerColor = MaterialTheme.colorScheme.surfaceContainer, topBar = {
+        FormAppBar(stringResource(R.string.edit_profile), onBack, doneEnabled = !busy && !state.profileLoadFailed,
+            doneText = stringResource(R.string.save_profile), cancelTag = "page-back", doneTag = "profile-save", onDone = {
                 busy = true
                 scope.launch {
                     try {
@@ -140,9 +137,10 @@ fun ProfileEditorPage(state: AppState, onBack: () -> Unit) {
                     catch (failure: Exception) { state.reportError(R.string.profile_save_error, failure) }
                     finally { busy = false }
                 }
-            }, modifier = Modifier.testTag("profile-save")) { Text(stringResource(R.string.save_profile)) } })
+            })
     }) { insets ->
-        Column(Modifier.padding(insets).fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        Column(Modifier.padding(insets).imePadding().fillMaxSize().wrapContentWidth()
+            .widthIn(max = FormContentWidth).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(20.dp)) {
             if (state.profileLoadFailed) {
                 ErrorText(stringResource(R.string.profile_load_error))
@@ -157,8 +155,9 @@ fun ProfileEditorPage(state: AppState, onBack: () -> Unit) {
                 }) { Text(stringResource(R.string.retry)) }
             }
             Box {
+                val photoLabel = stringResource(R.string.edit_photo)
                 IconButton(enabled = !busy, onClick = { photoMenu = true },
-                    modifier = Modifier.size(96.dp).testTag("profile-photo")) { Avatar(88, avatar) }
+                    modifier = Modifier.size(96.dp).testTag("profile-photo").semantics { contentDescription = photoLabel }) { Avatar(88, avatar) }
                 AppDropdownMenu(expanded = photoMenu, onDismissRequest = { photoMenu = false }) {
                     if (avatar != null) DropdownMenuItem(text = { Text(stringResource(R.string.edit_photo)) }, onClick = {
                         photoMenu = false
@@ -202,14 +201,21 @@ fun ProfileEditorPage(state: AppState, onBack: () -> Unit) {
                 }
             }
             if (busy) CircularProgressIndicator()
-            OutlinedTextField(name, { name = it }, label = { Text(stringResource(R.string.profile_name)) },
-                singleLine = true, modifier = Modifier.fillMaxWidth().testTag("profile-name"))
-            Surface(onClick = { passportPicker = true }, modifier = Modifier.fillMaxWidth().testTag("change-passport"),
-                shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
-                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.passport), Modifier.weight(1f))
-                    Text(state.countriesByCode[passport]?.let { "${it.flag} ${it.localizedName(currentLocale())}" } ?: passport)
-                    AppIcon(R.drawable.ic_chevron_right, Modifier.padding(start = 8.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(GroupedListGap)) {
+                FormCard(index = 0, count = 2) {
+                    OutlinedTextField(name, { name = it }, label = { Text(stringResource(R.string.profile_name)) },
+                        singleLine = true, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).testTag("profile-name"))
+                }
+                Surface(onClick = { passportPicker = true }, modifier = Modifier.fillMaxWidth().testTag("change-passport"),
+                    shape = groupedShape(1, 2), color = listItemColor()) {
+                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(stringResource(R.string.passport), style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(state.countriesByCode[passport]?.let { "${it.flag} ${it.localizedName(currentLocale())}" } ?: passport)
+                        }
+                        AppIcon(R.drawable.ic_chevron_right, Modifier.padding(start = 8.dp))
+                    }
                 }
             }
         }
@@ -288,8 +294,10 @@ private fun ProfileCropSheet(state: AppState, sourcePath: String, initial: Profi
                 }
                 drawPath(mask, Color.Black.copy(alpha = 0.6f))
             }
-            Text(stringResource(R.string.photo_zoom), color = Color.White)
-            Slider(zoom, { zoom = it; clamp(image) }, valueRange = 1f..6f, modifier = Modifier.testTag("photo-zoom"))
+            val label = stringResource(R.string.photo_zoom)
+            Text(label, color = Color.White)
+            Slider(zoom, { zoom = it; clamp(image) }, valueRange = 1f..6f,
+                modifier = Modifier.testTag("photo-zoom").semantics { contentDescription = label })
         }
     }
 }

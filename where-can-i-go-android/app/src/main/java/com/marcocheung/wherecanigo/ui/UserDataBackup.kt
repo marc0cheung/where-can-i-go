@@ -5,6 +5,7 @@ import android.util.Base64
 import com.marcocheung.wherecanigo.R
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.IOException
 import java.security.MessageDigest
@@ -18,7 +19,7 @@ internal data class BackupDocument(val json: JSONObject, val attachments: Map<St
     val sharingIdentity: JSONObject?)
 internal data class RestorePlan(val data: AppData, val profile: UserProfile,
     val attachments: Map<String, List<BackupFile>>, val skippedRecords: Int, val skippedMedia: Int,
-    val friends: List<TravelCardFriend>?, val sharingIdentity: JSONObject?)
+    val friends: List<TravelCardFriend>?, val sharingIdentity: JSONObject?, val replace: Boolean)
 
 internal object UserDataBackup {
     const val maxBytes = 100 * 1024 * 1024
@@ -92,12 +93,27 @@ internal object UserDataBackup {
     }
 
     fun decode(input: InputStream): BackupDocument {
-        val bytes = input.readNBytes(maxBytes + 1)
-        require(bytes.size <= maxBytes) { "Backup exceeds 100 MiB" }
-        val root = JSONObject(bytes.toString(Charsets.UTF_8))
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        val output = ByteArrayOutputStream()
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            require(output.size() + count <= maxBytes) { "Backup exceeds 100 MiB" }
+            output.write(buffer, 0, count)
+        }
+        val root = JSONObject(output.toString("UTF-8"))
         require(root.getString("format") == "wherecanigo.backup" && root.getInt("schemaVersion") == 1 &&
-            root.getString("kind") == "fullBackup") { "Unsupported backup format, version or kind" }
-        Instant.parse(root.getString("exportedAt"))
+            (root.nullableString("kind") ?: "fullBackup") == "fullBackup") { "Unsupported backup format, version or kind" }
+        root.nullableString("exportedAt")?.let(Instant::parse)
+        fun JSONObject.defaultEmptyArrays(vararg names: String) {
+            names.forEach { if (isNull(it)) put(it, JSONArray()) else getJSONArray(it) }
+        }
+        root.defaultEmptyArrays("personalVisas", "visits", "wishlist")
+        listOf("sharingIdentity", "entryPolicies", "passport", "profile").forEach {
+            if (!root.isNull(it)) root.getJSONObject(it)
+        }
+        if (!root.isNull("friends")) root.getJSONArray("friends")
+        root.optJSONObject("entryPolicies")?.defaultEmptyArrays("overrides", "removedCountryCodes")
         val identity = root.optJSONObject("sharingIdentity")?.also {
             val privateKey = Base64.decode(it.getString("privateKey"), Base64.DEFAULT)
             require(privateKey.size == 32 && it.getLong("lastRevision") >= 0)
@@ -177,8 +193,7 @@ internal object UserDataBackup {
     }
 
     fun plan(context: Context, backup: BackupDocument, local: AppData, localProfile: UserProfile,
-        replace: Boolean, localFriends: List<TravelCardFriend> = emptyList(),
-        hasLocalIdentity: Boolean = false): RestorePlan {
+        replace: Boolean, localFriends: List<TravelCardFriend> = emptyList()): RestorePlan {
         val root = backup.json
         val passport = if (replace) root.optJSONObject("passport")?.getString("code") ?: local.passportCode else local.passportCode
         var skipped = 0
@@ -229,9 +244,8 @@ internal object UserDataBackup {
         val friends = backup.friends?.let { incoming ->
             if (replace) incoming else mergeFriends(localFriends, incoming)
         }
-        val identity = backup.sharingIdentity?.takeIf { replace || !hasLocalIdentity }
         return RestorePlan(AppData(passport, entries, visas, JSONArray(visits.map { it.toJson() }), JSONArray(plans.map { it.toJson() })),
-            profile, media, skipped, backup.skippedMedia, friends, identity)
+            profile, media, skipped, backup.skippedMedia, friends, backup.sharingIdentity, replace)
     }
 
     fun restore(context: Context, state: AppState, plan: RestorePlan): Boolean {
@@ -252,7 +266,7 @@ internal object UserDataBackup {
             }
             LocalStore.begin(context.filesDir)
             if (changesFriends) state.friendStore.replaceAll(requireNotNull(plan.friends))
-            if (changesIdentity) SharingIdentity.install(context, plan.sharingIdentity)
+            if (changesIdentity) SharingIdentity.install(context, plan.sharingIdentity, replace = plan.replace)
             if (!state.commitRestoredData(plan.data.copy(personalVisas = visas), plan.profile)) {
                 state.friendStore.load()
                 return false

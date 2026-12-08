@@ -1,5 +1,15 @@
 package com.marcocheung.wherecanigo.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -7,8 +17,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -36,7 +44,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -44,7 +51,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -109,18 +115,22 @@ fun OverviewTab(
     var confirmReset by remember { mutableStateOf(false) }
     val data = state.data
     val hasFilters = categories.isNotEmpty() || continents.isNotEmpty() || visitStatus != null
-    val vf = data.defaultVisas.count { it.category == VisaCategory.VisaFree }
-    val voa = data.defaultVisas.count { it.category == VisaCategory.VisaOnArrival }
-    val eta = data.defaultVisas.count { it.category == VisaCategory.Eta }
+    val vf = remember(data.defaultVisas) { data.defaultVisas.count { it.category == VisaCategory.VisaFree } }
+    val voa = remember(data.defaultVisas) { data.defaultVisas.count { it.category == VisaCategory.VisaOnArrival } }
+    val eta = remember(data.defaultVisas) { data.defaultVisas.count { it.category == VisaCategory.Eta } }
     val mine = data.personalVisas.size
     val visited = data.visitedCountryCodes
-    val countries = state.countries.filter { country ->
-        val continent = Continent.of(country.code)
-        country.matches(search.trim(), locale) &&
-            (categories.isEmpty() || state.eligibility(country.code).category in categories) &&
-            (continents.isEmpty() || continent in continents) &&
-            (visitStatus == null ||
-                visitStatus == (if (country.code in visited) VisitStatus.Visited else VisitStatus.NotVisited))
+    val plannedCodes = remember(data.plannedTrips) { data.plannedTripRecords.map { it.countryCode }.toSet() }
+    val countries = remember(state.countries, data, search, locale, categories, continents, visitStatus, visited) {
+        val query = search.trim()
+        state.countries.filter { country ->
+            val continent = Continent.of(country.code)
+            country.matches(query, locale) &&
+                (categories.isEmpty() || state.eligibility(country.code).category in categories) &&
+                (continents.isEmpty() || continent in continents) &&
+                (visitStatus == null ||
+                    visitStatus == (if (country.code in visited) VisitStatus.Visited else VisitStatus.NotVisited))
+        }
     }
     fun toggle(category: VisaCategory) {
         categories = if (category in categories) categories - category else categories + category
@@ -248,7 +258,11 @@ fun OverviewTab(
                             }
                         }
                     }
-                    if (hasFilters || search.isNotEmpty()) {
+                    AnimatedVisibility(
+                        visible = hasFilters || search.isNotEmpty(),
+                        enter = expandVertically(tween(200)) + fadeIn(tween(180)),
+                        exit = shrinkVertically(tween(180)) + fadeOut(tween(120)),
+                    ) {
                         Text(
                             stringResource(R.string.countries_count, countries.size),
                             modifier = Modifier.padding(horizontal = 16.dp).testTag("result-count"),
@@ -259,9 +273,11 @@ fun OverviewTab(
                 }
             }
             itemsIndexed(countries, key = { _, country -> country.code }) { index, country ->
-                LocateSwipe(onLocate = { onLocate(country.code) }, shape = groupedShape(index, countries.size)) {
-                    CountryRow(state, country, Modifier.clickable { onOpenPolicy(country.code) },
-                        { onAddVisit(country.code) }, { onWishlist(country.code) }, { onLocate(country.code) })
+                Box(Modifier.animateItem()) {
+                    LocateSwipe(onLocate = { onLocate(country.code) }, shape = groupedShape(index, countries.size)) {
+                        CountryRow(state, country, country.code in plannedCodes, Modifier.clickable { onOpenPolicy(country.code) },
+                            { onAddVisit(country.code) }, { onWishlist(country.code) }, { onLocate(country.code) })
+                    }
                 }
             }
             if (countries.isEmpty() && state.countries.isNotEmpty()) item(key = "empty") {
@@ -342,13 +358,22 @@ private fun StatCard(
     modifier: Modifier,
     onClick: () -> Unit,
 ) {
-    val container = if (selected) color.copy(alpha = 0.14f).compositeOver(listItemColor()) else listItemColor()
+    val container by animateColorAsState(
+        if (selected) color.copy(alpha = 0.14f).compositeOver(listItemColor()) else listItemColor(),
+        animationSpec = tween(200),
+        label = "stat-card-bg",
+    )
+    val borderColor by animateColorAsState(
+        if (selected) color else Color.Transparent,
+        animationSpec = tween(200),
+        label = "stat-card-border",
+    )
     Surface(
         onClick = onClick,
         modifier = modifier.testTag("stat-$label").semantics { this.selected = selected },
         shape = RoundedCornerShape(20.dp),
         color = container,
-        border = if (selected) BorderStroke(2.dp, color) else null,
+        border = if (borderColor != Color.Transparent) BorderStroke(2.dp, borderColor) else null,
     ) {
         Box {
             Column(
@@ -367,12 +392,17 @@ private fun StatCard(
                     )
                 }
             }
-            if (selected) {
+            AnimatedVisibility(
+                visible = selected,
+                enter = fadeIn(tween(160)) + scaleIn(tween(180), initialScale = 0.6f),
+                exit = fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.6f),
+                modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
+            ) {
                 Icon(
                     painterResource(R.drawable.ic_check),
                     contentDescription = null,
                     tint = color,
-                    modifier = Modifier.align(Alignment.TopEnd).padding(10.dp).size(16.dp),
+                    modifier = Modifier.size(16.dp),
                 )
             }
         }
@@ -395,6 +425,16 @@ private fun FilterMenu(
     val labelWidth = with(LocalDensity.current) {
         rememberTextMeasurer().measure(AnnotatedString(label), style = labelStyle, maxLines = 1).size.width.toDp()
     }
+    val container by animateColorAsState(
+        if (active) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+        animationSpec = tween(200),
+        label = "filter-menu-bg",
+    )
+    val contentColor by animateColorAsState(
+        if (active) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
+        animationSpec = tween(200),
+        label = "filter-menu-fg",
+    )
     BoxWithConstraints(modifier) {
         // The category icon is always kept; when space is tight the trailing arrow yields first.
         val arrowWidth by animateDpAsState(
@@ -405,25 +445,28 @@ private fun FilterMenu(
         Surface(
             onClick = { open = true },
             shape = RoundedCornerShape(16.dp),
-            color = if (active) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+            color = container,
+            contentColor = contentColor,
             border = if (active) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(tag).semantics { selected = active },
         ) {
             Row(
-                Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                AppIcon(icon, Modifier.size(18.dp))
+                AppIcon(icon, Modifier.size(18.dp), tint = contentColor)
                 Spacer(Modifier.width(4.dp))
                 Text(
                     label,
                     Modifier.weight(1f, fill = false),
                     style = labelStyle,
+                    color = contentColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Box(Modifier.width(arrowWidth).height(16.dp), contentAlignment = Alignment.CenterEnd) {
-                    AppIcon(R.drawable.ic_dropdown, Modifier.size(16.dp).alpha(arrowWidth / 20.dp))
+                    AppIcon(R.drawable.ic_dropdown, Modifier.size(16.dp).alpha(arrowWidth / 20.dp), tint = contentColor)
                 }
             }
         }
@@ -433,20 +476,12 @@ private fun FilterMenu(
 
 @Composable
 private fun CheckItem(text: String, checked: Boolean, onClick: () -> Unit) {
-    DropdownMenuItem(
-        text = { Text(text) },
-        onClick = onClick,
-        leadingIcon = { Checkbox(checked = checked, onCheckedChange = null) },
-    )
+    SelectableMenuItem(text = text, selected = checked, onClick = onClick)
 }
 
 @Composable
 private fun RadioItem(text: String, selected: Boolean, onClick: () -> Unit) {
-    DropdownMenuItem(
-        text = { Text(text) },
-        onClick = onClick,
-        leadingIcon = { RadioButton(selected = selected, onClick = null) },
-    )
+    SelectableMenuItem(text = text, selected = selected, onClick = onClick)
 }
 
 /** Trailing swipe action that triggers instead of dismissing, like iOS `swipeActions`. */
@@ -486,10 +521,9 @@ fun SwipeAction(
 }
 
 @Composable
-private fun CountryRow(state: AppState, country: Country, modifier: Modifier, onVisit: () -> Unit, onWishlist: () -> Unit, onLocate: () -> Unit) {
+private fun CountryRow(state: AppState, country: Country, hasPlans: Boolean, modifier: Modifier, onVisit: () -> Unit, onWishlist: () -> Unit, onLocate: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val visitLabel = stringResource(R.string.log_visit)
-    val hasPlans = state.data.plannedTripRecords.any { it.countryCode == country.code }
     val wishlistLabel = stringResource(if (hasPlans) R.string.review_wishlist else R.string.add_wishlist)
     val locale = currentLocale()
     val eligibility = state.eligibility(country.code)
@@ -531,7 +565,7 @@ private fun CountryRow(state: AppState, country: Country, modifier: Modifier, on
                     Text(
                         subtitle,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = source?.expiryColor() ?: MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = source?.expiryColor(state.referenceDate) ?: MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )

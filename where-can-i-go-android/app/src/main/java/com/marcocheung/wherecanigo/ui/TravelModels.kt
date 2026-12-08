@@ -139,6 +139,16 @@ data class TravelStats(val countryCodes: Set<String>, val tripCount: Int, val to
         fun visits(visits: List<Visit>) = build(visits.map { it.countryCode }, visits.map { it.dayCount }, visits.mapNotNull { it.startDate })
         fun plans(plans: List<PlannedTrip>) = build(plans.map { it.countryCode },
             plans.map { if (it.durationMode == PlannedDurationMode.dates) it.plannedDayCount else null }, emptyList())
+        internal fun shared(records: List<TravelCardRecord>, wishlist: Boolean = false) = build(
+            records.map { it.countryCode }, records.map { record ->
+                if (!wishlist && record.days != null) record.days.toLong()
+                else {
+                    val start = record.startDate?.let(LocalDate::parse)
+                    val end = record.endDate?.let(LocalDate::parse)
+                    if (start != null && end != null && (!wishlist || !end.isBefore(start)))
+                        ChronoUnit.DAYS.between(start, end).coerceAtLeast(0) + 1 else null
+                }
+            }, if (wishlist) emptyList() else records.mapNotNull { it.startDate?.let(LocalDate::parse) })
         private fun build(codes: List<String>, days: List<Long?>, starts: List<LocalDate>) = TravelStats(
             codes.toSet(), codes.size, days.filterNotNull().fold(0L) { sum, day -> if (Long.MAX_VALUE - sum < day) Long.MAX_VALUE else sum + day },
             codes.mapNotNull(Continent::of).toSet(), starts.minOrNull(), starts.maxOrNull(), days.count { it != null })

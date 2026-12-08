@@ -3,6 +3,9 @@
     <string name="been">Been</string>
     <string name="wishlist">Wishlist</string>
     <string name="where_been">Where I’ve Been</string>
+    <string name="friend_where_been">Where %1$s Has Been</string>
+    <string name="friend_not_shared">Not shared on this card</string>
+    <string name="friend_no_trips">No trips on this card</string>
     <string name="where_want">Where I Want to Go</string>
     <string name="log_visit">Log a Visit</string>
     <string name="add_wishlist">Add to Wishlist</string>

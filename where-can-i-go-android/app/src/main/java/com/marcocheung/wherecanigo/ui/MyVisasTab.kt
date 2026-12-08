@@ -1,20 +1,28 @@
 package com.marcocheung.wherecanigo.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -84,13 +93,13 @@ fun MyVisasTab(state: AppState, retainDraftOnDispose: () -> Boolean) {
         item(key = "add") {
             Column(Modifier.padding(horizontal = 16.dp).padding(top = 8.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(stringResource(R.string.add_personal_visa), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                val cards: @Composable (Modifier) -> Unit = { cardModifier ->
                     ButtonCard(
                         icon = R.drawable.ic_globe,
                         title = stringResource(R.string.issuing_country),
                         body = country?.let { "${it.flag} ${it.localizedName(locale)}" },
                         tag = "draft-country",
-                        modifier = Modifier.weight(1f),
+                        modifier = cardModifier,
                     ) { editingDraft = true }
                     val details = if (draft.duration.isNotBlank() && draft.expiryDate != null) {
                         "${draft.duration}\n${formatDate(draft.expiryDate!!)}"
@@ -100,10 +109,33 @@ fun MyVisasTab(state: AppState, retainDraftOnDispose: () -> Boolean) {
                         title = stringResource(R.string.visa_details),
                         body = details,
                         tag = "draft-details",
-                        modifier = Modifier.weight(1f),
+                        modifier = cardModifier,
                     ) { editingDraft = true }
                 }
-                visibleError?.let { ErrorText(stringResource(it)) }
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    if (maxWidth / LocalDensity.current.fontScale < 236.dp) {
+                        Column(verticalArrangement = Arrangement.spacedBy(GroupedListGap)) { cards(Modifier.fillMaxWidth()) }
+                    } else Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        cards(Modifier.weight(1f))
+                    }
+                }
+                AnimatedVisibility(
+                    visible = visibleError != null,
+                    enter = expandVertically(tween(200)) + fadeIn(tween(180)),
+                    exit = shrinkVertically(tween(180)) + fadeOut(tween(120)),
+                ) {
+                    visibleError?.let { ErrorText(stringResource(it)) }
+                }
+                val addContainer by animateColorAsState(
+                    if (canAdd) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer,
+                    animationSpec = tween(200),
+                    label = "add-visa-bg",
+                )
+                val addContent by animateColorAsState(
+                    if (canAdd) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondaryContainer,
+                    animationSpec = tween(200),
+                    label = "add-visa-fg",
+                )
                 Button(
                     onClick = {
                         val problem = validation()
@@ -118,10 +150,10 @@ fun MyVisasTab(state: AppState, retainDraftOnDispose: () -> Boolean) {
                             }
                         }
                     },
-                    modifier = Modifier.fillMaxWidth().height(52.dp).testTag("add-visa"),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("add-visa"),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (canAdd) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = if (canAdd) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondaryContainer,
+                        containerColor = addContainer,
+                        contentColor = addContent,
                     ),
                 ) {
                     AppIcon(R.drawable.ic_add, Modifier.size(20.dp))
@@ -140,9 +172,11 @@ fun MyVisasTab(state: AppState, retainDraftOnDispose: () -> Boolean) {
         }
         val visas = state.data.personalVisas
         itemsIndexed(visas, key = { _, visa -> visa.id }) { index, visa ->
-            SwipeAction(MaterialTheme.colorScheme.error, R.drawable.ic_delete, stringResource(R.string.delete), { deletingId = visa.id },
-                groupedShape(index, visas.size)) {
-                SavedVisaRow(state, visa, onDelete = { deletingId = visa.id }) { editingId = visa.id }
+            Box(Modifier.animateItem()) {
+                SwipeAction(MaterialTheme.colorScheme.error, R.drawable.ic_delete, stringResource(R.string.delete), { deletingId = visa.id },
+                    groupedShape(index, visas.size)) {
+                    SavedVisaRow(state, visa, onDelete = { deletingId = visa.id }) { editingId = visa.id }
+                }
             }
         }
     }
@@ -220,20 +254,20 @@ private fun SavedVisaRow(state: AppState, visa: PersonalVisa, onDelete: () -> Un
                 }
             }
             if (visa.coverage == VisaCoverage.SchengenArea) {
-                Text(stringResource(R.string.schengen_area), style = MaterialTheme.typography.bodySmall, color = LocateBlue)
+                Text(stringResource(R.string.schengen_area), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
             }
             Text("${visa.visaType} · ${visa.duration}", style = MaterialTheme.typography.bodySmall, color = secondary)
             visa.effectiveDate?.let {
                 Text(
                     stringResource(R.string.valid_from, formatDate(it)),
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (it.isAfter(LocalDate.now())) WarningOrange else secondary,
+                    color = if (it.isAfter(state.referenceDate)) WarningOrange else secondary,
                 )
             }
             Text(
                 stringResource(R.string.expires, formatDate(visa.expiryDate)),
                 style = MaterialTheme.typography.bodySmall,
-                color = visa.expiryColor(),
+                color = visa.expiryColor(state.referenceDate),
             )
             visa.notes?.takeIf { it.isNotBlank() }?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = secondary, maxLines = 3, overflow = TextOverflow.Ellipsis)
@@ -272,8 +306,8 @@ private fun VisaDetailsSheet(
                 SectionLabel(stringResource(R.string.issuing_country).uppercase(locale))
                 Surface(
                     onClick = { picking = true },
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = groupedShape(0, 1),
+                    color = listItemColor(),
                     modifier = Modifier.testTag("visa-country"),
                 ) {
                     Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -284,9 +318,10 @@ private fun VisaDetailsSheet(
                         )
                         if (country != null) {
                             androidx.compose.material3.IconButton(onClick = { draft = draft.copy(countryCode = null, coverage = VisaCoverage.IssuingCountry) }) {
-                                AppIcon(R.drawable.ic_clear, Modifier.size(18.dp))
+                                androidx.compose.material3.Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_clear),
+                                    "${stringResource(R.string.delete)}: ${stringResource(R.string.issuing_country)}", Modifier.size(18.dp))
                             }
-                        }
+                        } else AppIcon(R.drawable.ic_chevron_right, Modifier.padding(end = 16.dp))
                     }
                 }
             }

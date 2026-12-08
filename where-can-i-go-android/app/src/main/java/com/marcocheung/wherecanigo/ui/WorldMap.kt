@@ -3,15 +3,20 @@ package com.marcocheung.wherecanigo.ui
 import android.content.ComponentCallbacks2
 import android.content.res.Configuration
 import android.util.Log
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.layout.Arrangement
-import android.util.JsonReader
-import android.util.JsonToken
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -75,76 +80,6 @@ data class MapCountry(val code: String, val name: String)
 /** A one-shot camera request; `id` makes repeated requests for the same country distinct. */
 data class FlyRequest(val code: String, val id: Long = System.nanoTime())
 
-private object CountryBounds {
-    private var cache: Map<String, LatLngBounds>? = null
-
-    /** Streams the GeoJSON so only four numbers per country stay in memory. */
-    fun load(context: android.content.Context): Map<String, LatLngBounds> = cache ?: synchronized(this) {
-        cache ?: buildMap {
-            JsonReader(context.assets.open("world-countries.geojson").bufferedReader()).use { reader ->
-                reader.beginObject()
-                while (reader.hasNext()) {
-                    if (reader.nextName() != "features") { reader.skipValue(); continue }
-                    reader.beginArray()
-                    while (reader.hasNext()) readFeature(reader)?.let { put(it.first, it.second) }
-                    reader.endArray()
-                }
-                reader.endObject()
-            }
-        }.also { cache = it }
-    }
-
-    private fun readFeature(reader: JsonReader): Pair<String, LatLngBounds>? {
-        var code: String? = null
-        val box = DoubleArray(6) { if (it % 2 == 0) Double.MAX_VALUE else -Double.MAX_VALUE }
-        reader.beginObject()
-        while (reader.hasNext()) {
-            when (reader.nextName()) {
-                "properties" -> {
-                    reader.beginObject()
-                    while (reader.hasNext()) {
-                        if (reader.nextName() == COUNTRY_CODE && reader.peek() == JsonToken.STRING) {
-                            code = reader.nextString()
-                        } else reader.skipValue()
-                    }
-                    reader.endObject()
-                }
-                "geometry" -> {
-                    if (reader.peek() == JsonToken.NULL) { reader.nextNull(); continue }
-                    reader.beginObject()
-                    while (reader.hasNext()) {
-                        if (reader.nextName() == "coordinates") readCoordinates(reader, box) else reader.skipValue()
-                    }
-                    reader.endObject()
-                }
-                else -> reader.skipValue()
-            }
-        }
-        reader.endObject()
-        if (code == null || box[0] == Double.MAX_VALUE) return null
-        // box: minLat, maxLat, minLon, maxLon, minShiftedLon, maxShiftedLon (0..360, unwrapped for antimeridian countries)
-        val (west, east) = if (box[3] - box[2] <= box[5] - box[4]) box[2] to box[3]
-        else box[4] to box[5]
-        return code to LatLngBounds.from(box[1], east, box[0], west)
-    }
-
-    private fun readCoordinates(reader: JsonReader, box: DoubleArray) {
-        reader.beginArray()
-        if (reader.peek() == JsonToken.NUMBER) {
-            val lon = reader.nextDouble()
-            val lat = reader.nextDouble()
-            while (reader.hasNext()) reader.skipValue()
-            val shifted = if (lon < 0) lon + 360 else lon
-            box[0] = minOf(box[0], lat); box[1] = maxOf(box[1], lat)
-            box[2] = minOf(box[2], lon); box[3] = maxOf(box[3], lon)
-            box[4] = minOf(box[4], shifted); box[5] = maxOf(box[5], shifted)
-        } else {
-            while (reader.hasNext()) readCoordinates(reader, box)
-        }
-        reader.endArray()
-    }
-}
-
 class MapCamera {
     var latitude by mutableDoubleStateOf(20.0)
     var longitude by mutableDoubleStateOf(15.0)
@@ -166,15 +101,19 @@ class MapCamera {
     }
 }
 
-private const val COUNTRY_CODE = "ISO3166-1-Alpha-3"
+private const val COUNTRY_CODE = MAP_ISO3
 
-internal fun countryCodeFilter(codes: Set<String>): Expression =
-    if (codes.isEmpty()) {
+internal fun countryCodeFilter(codes: Set<String>): Expression {
+    val byCode = if (codes.isEmpty()) {
         Expression.eq(Expression.get(COUNTRY_CODE), Expression.literal(""))
     } else {
         // The JNI bridge accepts literal arrays, not Kotlin/Java collections.
         Expression.`in`(Expression.get(COUNTRY_CODE), Expression.literal(codes.toTypedArray()))
     }
+    val names = mapCodeByName.filterValues { it in codes }.keys
+    return if (names.isEmpty()) byCode else Expression.any(byCode,
+        Expression.`in`(Expression.get("name"), Expression.literal(names.toTypedArray())))
+}
 
 private const val STYLE = """{
   "version": 8,
@@ -359,12 +298,12 @@ fun WorldMap(
             }
             map.addOnMapClickListener { point ->
                 val features = map.queryRenderedFeatures(map.projection.toScreenLocation(point), "visited-markers", "land")
-                val country = features.firstOrNull {
-                    it.hasProperty(COUNTRY_CODE) &&
-                        countryNames?.containsKey(it.getStringProperty(COUNTRY_CODE)) == true
+                val code = features.firstNotNullOfOrNull { feature ->
+                    mapCountryCode(feature.properties()?.get(COUNTRY_CODE)?.asString,
+                        feature.properties()?.get("name")?.asString)
+                        ?.takeIf { countryNames?.containsKey(it) == true }
                 }
-                if (country != null) {
-                    val code = country.getStringProperty(COUNTRY_CODE)
+                if (code != null) {
                     countryNames?.get(code)?.let { onSelected(MapCountry(code, it)) }
                     true
                 } else false
@@ -395,7 +334,7 @@ fun WorldMap(
             style.getLayerAs<LineLayer>("borders")?.setProperties(PropertyFactory.lineColor(border))
             style.getLayerAs<LineLayer>("selected")?.apply {
                 setProperties(PropertyFactory.lineColor(highlight))
-                setFilter(Expression.eq(Expression.get(COUNTRY_CODE), Expression.literal(selection ?: "")))
+                setFilter(countryCodeFilter(setOfNotNull(selection)))
             }
         }
     }
@@ -431,9 +370,12 @@ fun WorldMap(
         val request = flyRequest ?: return@LaunchedEffect
         val map = nativeMap ?: return@LaunchedEffect
         if (loading) return@LaunchedEffect
-        val bounds = runCatching { withContext(Dispatchers.IO) { CountryBounds.load(context) } }
-            .onFailure { Log.e("WorldMap", "Cannot compute country bounds", it) }
-            .getOrNull()?.get(request.code) ?: return@LaunchedEffect
+        val mainland = try {
+            withContext(Dispatchers.IO) { MiniMapOutlines.load(context).firstOrNull { it.code == request.code }?.mainland }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (failure: Exception) { Log.e("WorldMap", "Cannot compute country bounds", failure); null }
+            ?: return@LaunchedEffect
+        val bounds = LatLngBounds.from(mainland.north, mainland.east, mainland.south, mainland.west)
         val density = context.resources.displayMetrics.density
         val padding = (48 * density).toInt()
         val bottom = (padding + cameraBottomPadding.value * density).toInt()
@@ -449,10 +391,14 @@ fun WorldMap(
         key(mapView) {
             AndroidView(factory = { mapView }, modifier = Modifier.fillMaxSize())
         }
-        if (!loading && rendered && error == null) {
+        AnimatedVisibility(
+            visible = !loading && rendered && error == null,
+            enter = fadeIn(tween(220)) + scaleIn(tween(220), initialScale = 0.9f),
+            exit = fadeOut(tween(150)) + scaleOut(tween(150), targetScale = 0.9f),
+            modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 12.dp, end = 12.dp),
+        ) {
             Surface(
-                modifier = Modifier.align(Alignment.TopEnd).padding(top = 12.dp, end = 12.dp)
-                    .testTag("map-controls"),
+                modifier = Modifier.testTag("map-controls"),
                 shape = RoundedCornerShape(16.dp),
             ) {
                 Column {
@@ -485,9 +431,13 @@ fun WorldMap(
             }
         }
         overlay()
-        if (loading || error != null) {
+        AnimatedVisibility(
+            visible = loading || error != null,
+            enter = fadeIn(tween(200)),
+            exit = fadeOut(tween(180)),
+            modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 12.dp, start = 16.dp, end = 16.dp),
+        ) {
             Surface(
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp, start = 16.dp, end = 16.dp),
                 shape = RoundedCornerShape(20.dp),
             ) {
                 Column(

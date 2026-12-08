@@ -16,7 +16,9 @@ import com.marcocheung.wherecanigo.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal data class MapOutline(val code: String, val path: Path, val marker: Pair<Double, Double>?)
+internal data class MainlandBounds(val north: Double, val east: Double, val south: Double, val west: Double)
+internal data class MapOutline(val code: String, val path: Path, val marker: Pair<Double, Double>?,
+    val mainland: MainlandBounds?)
 internal object MiniMapOutlines {
     private var cached: List<MapOutline>? = null
     @Synchronized
@@ -29,20 +31,13 @@ internal object MiniMapOutlines {
                 if (reader.nextName() != "features") { reader.skipValue(); continue }
                 reader.beginArray()
                 while (reader.hasNext()) {
-                    var code = ""
+                    var code: String? = null
                     val path = Path()
                     var mainRing = emptyList<Pair<Float, Float>>()
                     var largestArea = 0.0
                     reader.beginObject()
                     while (reader.hasNext()) when (reader.nextName()) {
-                        "properties" -> {
-                            reader.beginObject()
-                            while (reader.hasNext()) {
-                                if (reader.nextName() == "ISO3166-1-Alpha-3" && reader.peek() == JsonToken.STRING) code = reader.nextString()
-                                else reader.skipValue()
-                            }
-                            reader.endObject()
-                        }
+                        "properties" -> code = readMapCountryCode(reader)
                         "geometry" -> {
                             if (reader.peek() == JsonToken.NULL) { reader.skipValue(); continue }
                             reader.beginObject()
@@ -60,7 +55,12 @@ internal object MiniMapOutlines {
                         else -> reader.skipValue()
                     }
                     reader.endObject()
-                    if (code.isNotEmpty()) outlines.add(MapOutline(code, path, representativePoint(mainRing)))
+                    code?.let {
+                        val bounds = if (mainRing.isEmpty()) null else MainlandBounds(
+                            mainRing.maxOf { p -> p.second }.toDouble(), mainRing.maxOf { p -> p.first }.toDouble(),
+                            mainRing.minOf { p -> p.second }.toDouble(), mainRing.minOf { p -> p.first }.toDouble())
+                        outlines.add(MapOutline(it, path, representativePoint(mainRing), bounds))
+                    }
                 }
                 reader.endArray()
             }

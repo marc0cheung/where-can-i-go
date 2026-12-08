@@ -237,8 +237,8 @@ data class AppData(
                 passportCode = json.getString("passportCode"),
                 defaultVisas = List(defaults.length()) { DefaultVisaEntry.fromJson(defaults.getJSONObject(it)) },
                 personalVisas = List(personal.length()) { PersonalVisa.fromJson(personal.getJSONObject(it)) },
-                visits = json.optJSONArray("visits") ?: JSONArray(),
-                plannedTrips = json.optJSONArray("plannedTrips") ?: JSONArray(),
+                visits = if (json.isNull("visits")) JSONArray() else json.getJSONArray("visits"),
+                plannedTrips = if (json.isNull("plannedTrips")) JSONArray() else json.getJSONArray("plannedTrips"),
             ).also { it.visitRecords; it.plannedTripRecords }
         }
     }

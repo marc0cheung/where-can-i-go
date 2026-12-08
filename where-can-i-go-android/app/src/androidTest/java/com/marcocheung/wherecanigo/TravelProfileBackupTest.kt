@@ -80,9 +80,70 @@ class TravelProfileBackupTest {
         val outlines = MiniMapOutlines.load(context)
         assertTrue(outlines.size > 150)
         assertFalse(outlines.first { it.code == "JPN" }.path.isEmpty)
+        assertFalse(outlines.first { it.code == "BOL" }.path.isEmpty)
+        assertTrue(outlines.none { it.code == "-99" })
+        assertTrue(listOf("NOR", "XKX").all { code -> outlines.any { it.code == code } })
         assertFalse(outlines.first { it.code == "FRA" }.path.isEmpty)
         val france = requireNotNull(outlines.first { it.code == "FRA" }.marker)
         assertTrue(france.first in -6.0..10.0 && france.second in 40.0..52.0)
+        val mainland = requireNotNull(outlines.first { it.code == "FRA" }.mainland)
+        assertTrue(mainland.west > -6 && mainland.east < 10 && mainland.north < 52 && mainland.south > 40)
+    }
+
+    @Test
+    fun friendSummaryUsesOnlySharedLengthsAndDates() {
+        val records = listOf(TravelCardRecord("FRA", days = 7), TravelCardRecord("JPN"),
+            TravelCardRecord("JPN", startDate = "2026-04-01", endDate = "2026-04-03"))
+        val been = TravelStats.shared(records)
+        assertEquals(10L, been.totalDays)
+        assertEquals(3, been.tripCount)
+        assertEquals(setOf("JPN", "FRA"), been.countryCodes)
+        assertEquals(day, been.firstTrip)
+        assertEquals(day, been.lastTrip)
+        assertEquals(3L, TravelStats.shared(records, wishlist = true).totalDays)
+    }
+
+    @Test
+    fun sparseIosBackupDefaultsMissingSectionsWithoutAcceptingWrongTypes() {
+        val root = JSONObject().put("format", "wherecanigo.backup").put("schemaVersion", 1)
+            .put("entryPolicies", JSONObject()).put("profile", JSONObject().put("displayName", "Sam"))
+        val document = UserDataBackup.decode(root.toString().byteInputStream())
+        val result = UserDataBackup.plan(context, document, local(), UserProfile(), true)
+        assertEquals("Sam", result.profile.name)
+        assertEquals(local().defaultVisas, result.data.defaultVisas)
+        assertTrue(result.data.visitRecords.isEmpty())
+        assertNull(result.friends)
+        root.put("visits", JSONObject())
+        assertThrows(Exception::class.java) { UserDataBackup.decode(root.toString().byteInputStream()) }
+    }
+
+    @Test
+    fun unreadableFriendsCannotBeOverwrittenBeforeRetry() = isolated { wrapped, folder ->
+        val file = File(folder, "friends.json").apply { writeText("broken") }
+        val store = FriendStore(wrapped)
+        assertTrue(store.loadFailed)
+        assertThrows(IllegalStateException::class.java) { store.replaceAll(emptyList()) }
+        assertEquals("broken", file.readText())
+        file.writeText("""{"schemaVersion":1,"friends":[]}""")
+        store.load()
+        assertFalse(store.loadFailed)
+        store.replaceAll(emptyList())
+    }
+
+    @Test
+    fun identityMergeAdvancesSameKeyRevisionButDoesNotReplaceDifferentKey() = isolated { wrapped, _ ->
+        val own = SharingIdentity.loadOrCreate(wrapped)
+        val same = requireNotNull(SharingIdentity.export(wrapped)).put("lastRevision", 100)
+        SharingIdentity.install(wrapped, same, replace = false)
+        assertEquals(100L, requireNotNull(SharingIdentity.current(wrapped)).lastRevision)
+        isolated { other, _ ->
+            SharingIdentity.loadOrCreate(other)
+            val different = requireNotNull(SharingIdentity.export(other)).put("lastRevision", 200)
+            SharingIdentity.install(wrapped, different, replace = false)
+            val kept = requireNotNull(SharingIdentity.current(wrapped))
+            assertArrayEquals(own.publicKey, kept.publicKey)
+            assertEquals(100L, kept.lastRevision)
+        }
     }
 
     @Test

@@ -15,13 +15,20 @@ class MapFilterTest {
         for (codes in cases) {
             val filter = countryCodeFilter(codes)
             val json = JSONArray(filter.toString())
-            assertEquals(if (codes.isEmpty()) "==" else "in", json.getString(0))
-            assertEquals("get", json.getJSONArray(1).getString(0))
-            assertEquals("ISO3166-1-Alpha-3", json.getJSONArray(1).getString(1))
+            val iso = if ("FRA" in codes) {
+                assertEquals("any", json.getString(0))
+                val names = json.getJSONArray(2)
+                assertEquals("name", names.getJSONArray(1).getString(1))
+                assertEquals("France", names.getJSONArray(2).getJSONArray(1).getString(0))
+                json.getJSONArray(1)
+            } else json
+            assertEquals(if (codes.isEmpty()) "==" else "in", iso.getString(0))
+            assertEquals("get", iso.getJSONArray(1).getString(0))
+            assertEquals("ISO3166-1-Alpha-3", iso.getJSONArray(1).getString(1))
             if (codes.isEmpty()) {
-                assertEquals("", json.getString(2))
+                assertEquals("", iso.getString(2))
             } else {
-                val literal = json.getJSONArray(2)
+                val literal = iso.getJSONArray(2)
                 assertEquals("literal", literal.getString(0))
                 val values = literal.getJSONArray(1)
                 assertEquals(codes.toList(), (0 until values.length()).map(values::getString))

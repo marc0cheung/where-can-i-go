@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -35,9 +36,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -65,6 +66,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
@@ -157,15 +159,8 @@ fun PersonalVisaFields(draft: VisaDraft, visaId: String, onChange: (VisaDraft) -
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         if (draft.countryCode in VisaCoverage.schengenCountryCodes) {
             FormCard {
-                Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.schengen_toggle), Modifier.weight(1f))
-                    Switch(
-                        checked = draft.coverage == VisaCoverage.SchengenArea,
-                        onCheckedChange = {
-                            onChange(draft.copy(coverage = if (it) VisaCoverage.SchengenArea else VisaCoverage.IssuingCountry))
-                        },
-                        modifier = Modifier.testTag("schengen-toggle"),
-                    )
+                VisaSwitchRow(stringResource(R.string.schengen_toggle), draft.coverage == VisaCoverage.SchengenArea, "schengen-toggle") {
+                    onChange(draft.copy(coverage = if (it) VisaCoverage.SchengenArea else VisaCoverage.IssuingCountry))
                 }
             }
         }
@@ -185,7 +180,7 @@ fun PersonalVisaFields(draft: VisaDraft, visaId: String, onChange: (VisaDraft) -
         }
         Column {
             SectionLabel(stringResource(R.string.validity_dates))
-            FormCard { ValidityFields(draft, onChange) }
+            ValidityFields(draft, onChange)
         }
         Column {
             SectionLabel(stringResource(R.string.notes_optional))
@@ -194,7 +189,6 @@ fun PersonalVisaFields(draft: VisaDraft, visaId: String, onChange: (VisaDraft) -
                     stringResource(R.string.remark_hint), Modifier.testTag("visa-notes"), singleLine = false)
             }
         }
-        HorizontalDivider()
         Column {
             SectionLabel(stringResource(R.string.attachments_optional))
             AttachmentsSection(visaId, draft.attachments) { onChange(draft.copy(attachments = it)) }
@@ -202,19 +196,26 @@ fun PersonalVisaFields(draft: VisaDraft, visaId: String, onChange: (VisaDraft) -
     }
 }
 
+@Composable
+private fun VisaSwitchRow(label: String, checked: Boolean, tag: String, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().testTag(tag).toggleable(checked, role = Role.Switch, onValueChange = onChange)
+        .heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(label, Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = null)
+    }
+}
+
 /** Port of iOS `VisaValidityFields`. */
 @Composable
 private fun ValidityFields(draft: VisaDraft, onChange: (VisaDraft) -> Unit) {
-    Column {
-        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.has_effective_date), Modifier.weight(1f))
-            Switch(
-                checked = draft.hasEffectiveDate,
-                onCheckedChange = { onChange(draft.copy(hasEffectiveDate = it, effectiveDate = if (it) draft.effectiveDate else null)) },
-                modifier = Modifier.testTag("has-effective-date"),
-            )
+    val count = if (draft.hasEffectiveDate) 3 else 2
+    Column(verticalArrangement = Arrangement.spacedBy(GroupedListGap)) {
+        FormCard(index = 0, count = count) {
+            VisaSwitchRow(stringResource(R.string.has_effective_date), draft.hasEffectiveDate, "has-effective-date") {
+                onChange(draft.copy(hasEffectiveDate = it, effectiveDate = if (it) draft.effectiveDate else null))
+            }
         }
-        if (draft.hasEffectiveDate) {
+        if (draft.hasEffectiveDate) FormCard(index = 1, count = count) {
             DateInputRow(
                 label = stringResource(R.string.effective_date),
                 date = draft.effectiveDate,
@@ -224,15 +225,17 @@ private fun ValidityFields(draft: VisaDraft, onChange: (VisaDraft) -> Unit) {
                 testTag = "effective-date",
             )
         }
-        DateInputRow(
-            label = stringResource(R.string.expiry_date),
-            date = draft.expiryDate,
-            onDateChange = { onChange(draft.copy(expiryDate = it)) },
-            clearDescription = stringResource(R.string.clear_expiry_date),
-            defaultDate = LocalDate.now().plusYears(1),
-            minDate = if (draft.hasEffectiveDate) draft.effectiveDate else null,
-            testTag = "expiry-date",
-        )
+        FormCard(index = count - 1, count = count) {
+            DateInputRow(
+                label = stringResource(R.string.expiry_date),
+                date = draft.expiryDate,
+                onDateChange = { onChange(draft.copy(expiryDate = it)) },
+                clearDescription = stringResource(R.string.clear_expiry_date),
+                defaultDate = LocalDate.now().plusYears(1),
+                minDate = if (draft.hasEffectiveDate) draft.effectiveDate else null,
+                testTag = "expiry-date",
+            )
+        }
     }
 }
 
@@ -293,8 +296,8 @@ fun AttachmentsSection(visaId: String, names: List<String>, onChange: (List<Stri
             Surface(
                 onClick = { menu = true },
                 enabled = !saving,
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = groupedShape(0, 1),
+                color = listItemColor(),
                 modifier = Modifier.fillMaxWidth().testTag("add-attachment"),
             ) {
                 Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -367,7 +370,7 @@ private fun AttachmentThumbnail(visaId: String, name: String, onTap: () -> Unit,
     Box(Modifier.padding(top = 6.dp, end = 6.dp).testTag("attachment-$name")) {
         Box(
             Modifier.size(80.dp).clip(RoundedCornerShape(8.dp))
-                .border(1.dp, Color.Gray.copy(alpha = 0.3f), RoundedCornerShape(8.dp))
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                 .clickable(onClick = onTap).semantics { contentDescription = name },
             contentAlignment = Alignment.Center,
@@ -375,7 +378,7 @@ private fun AttachmentThumbnail(visaId: String, name: String, onTap: () -> Unit,
             val image = bitmap
             when {
                 isPdf -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    AppIcon(R.drawable.ic_doc, Modifier.size(28.dp), tint = Color(0xFFFF3B30))
+                    AppIcon(R.drawable.ic_doc, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.error)
                     Text("PDF", style = MaterialTheme.typography.labelSmall)
                 }
                 image != null -> Image(image.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
