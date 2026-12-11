@@ -21,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -151,9 +152,9 @@ private fun FlightyReviewSheet(state: AppState, review: FlightyReview, onCancel:
                         FlightyStat("+${selection.selected.map { it.country }.toSet().minus(visited).size}", R.string.flighty_summary_new_countries)
                     }
                     val ignored = listOfNotNull(
-                        review.log.future.takeIf { it > 0 }?.let { stringResource(R.string.flighty_ignored_future, it) },
-                        review.log.canceled.takeIf { it > 0 }?.let { stringResource(R.string.flighty_ignored_canceled, it) },
-                        review.log.duplicates.takeIf { it > 0 }?.let { stringResource(R.string.flighty_ignored_duplicates, it) },
+                        review.log.future.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.flighty_ignored_future, it, it) },
+                        review.log.canceled.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.flighty_ignored_canceled, it, it) },
+                        review.log.duplicates.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.flighty_ignored_duplicates, it, it) },
                     )
                     if (ignored.isNotEmpty()) FlightyHint(ignored.joinToString(" · "))
                 }
@@ -182,7 +183,7 @@ private fun FlightyReviewSheet(state: AppState, review: FlightyReview, onCancel:
                     item { SectionLabel(stringResource(R.string.flighty_unknown_header)); FlightyHint(stringResource(R.string.flighty_unknown_footer)) }
                     items(review.analysis.unknown, key = { "airport-${it.iata}" }) { unknown ->
                         OutlinedButton(enabled = !busy, onClick = { airportPicker = unknown.iata }) {
-                            Text("${unknown.iata} · ${unknown.route} · ${stringResource(R.string.flighty_unknown_flight_count, unknown.count)}\n" +
+                            Text("${unknown.iata} · ${unknown.route} · ${pluralStringResource(R.plurals.flighty_unknown_flight_count, unknown.count, unknown.count)}\n" +
                                 stringResource(R.string.flighty_unknown_assign))
                         }
                     }
@@ -206,7 +207,14 @@ private fun FlightyReviewSheet(state: AppState, review: FlightyReview, onCancel:
                             Column(Modifier.padding(start = 12.dp)) {
                                 Text(label(code) + if (code !in visited) " · ${stringResource(R.string.flighty_badge_new)}" else "",
                                     style = MaterialTheme.typography.titleMedium)
-                                FlightyHint(stringResource(R.string.flighty_group_subtitle, group.size, group.sumOf { it.days }))
+                                val totalDays = group.sumOf { it.days }
+                                FlightyHint(
+                                    stringResource(
+                                        R.string.flighty_group_subtitle,
+                                        pluralStringResource(R.plurals.flighty_group_trips, group.size, group.size),
+                                        pluralStringResource(R.plurals.days_count, totalDays.toInt(), totalDays),
+                                    ),
+                                )
                             }
                         }
                     }

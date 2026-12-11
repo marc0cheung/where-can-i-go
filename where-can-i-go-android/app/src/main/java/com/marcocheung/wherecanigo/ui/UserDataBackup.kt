@@ -248,7 +248,7 @@ internal object UserDataBackup {
             profile, media, skipped, backup.skippedMedia, friends, backup.sharingIdentity, replace)
     }
 
-    fun restore(context: Context, state: AppState, plan: RestorePlan): Boolean {
+    fun restore(context: Context, state: AppState, plan: RestorePlan): Boolean = synchronized(state.storeLock) {
         val staged = mutableListOf<Pair<String, String>>()
         if ((plan.friends != null || plan.sharingIdentity != null) && state.friendStore.loadFailed)
             throw IOException("Saved friends could not be read; refusing to overwrite them")
@@ -269,13 +269,13 @@ internal object UserDataBackup {
             if (changesIdentity) SharingIdentity.install(context, plan.sharingIdentity, replace = plan.replace)
             if (!state.commitRestoredData(plan.data.copy(personalVisas = visas), plan.profile)) {
                 state.friendStore.load()
-                return false
+                return@synchronized false
             }
             staged.clear()
             (originalIds + visas.map { it.id }).forEach { id ->
                 state.pruneAttachments(id, visas.firstOrNull { it.id == id }?.attachmentFileNames.orEmpty())
             }
-            return true
+            true
         } catch (failure: Exception) {
             try {
                 LocalStore.recover(context.filesDir)
@@ -290,6 +290,88 @@ internal object UserDataBackup {
                 catch (failure: IOException) { state.reportError(R.string.attachment_delete_error, failure) }
             }
         }
+    }
+
+    suspend fun restoreAsync(context: Context, state: AppState, plan: RestorePlan): Boolean {
+        data class Outcome(
+            val nextData: AppData,
+            val nextProfile: UserProfile,
+            val bundled: BundledEntryPolicy?,
+            val updatedFriends: List<TravelCardFriend>?,
+            val attachmentCleanupError: Throwable?,
+        )
+        val originalIds = state.data.personalVisas.map { it.id }.toSet()
+        val outcome = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable + kotlinx.coroutines.Dispatchers.IO) {
+            synchronized(state.storeLock) {
+                val staged = mutableListOf<Pair<String, String>>()
+                if ((plan.friends != null || plan.sharingIdentity != null) && state.friendStore.loadFailed)
+                    throw IOException("Saved friends could not be read; refusing to overwrite them")
+                val changesFriends = plan.friends != null
+                val changesIdentity = plan.sharingIdentity != null
+                var cleanupError: Throwable? = null
+                try {
+                    val visas = plan.data.personalVisas.map { visa ->
+                        val files = plan.attachments[visa.id] ?: return@map visa
+                        val names = files.map { file ->
+                            VisaAttachmentStore.save(context, file.bytes, file.name.substringAfterLast('.').lowercase(), visa.id)
+                                .also { staged.add(visa.id to it) }
+                        }
+                        visa.copy(attachmentFileNames = names)
+                    }
+                    LocalStore.begin(context.filesDir)
+                    if (changesFriends) state.friendStore.persistAll(requireNotNull(plan.friends))
+                    if (changesIdentity) SharingIdentity.install(context, plan.sharingIdentity, replace = plan.replace)
+                    val nextData = plan.data.copy(personalVisas = visas)
+                    val bundled = state.persistRestoredFiles(nextData, plan.profile)
+                    staged.clear()
+                    (originalIds + visas.map { it.id }).forEach { id ->
+                        runCatching {
+                            VisaAttachmentStore.prune(context, id, visas.firstOrNull { it.id == id }?.attachmentFileNames.orEmpty().toSet())
+                        }.onFailure { if (cleanupError == null) cleanupError = it }
+                    }
+                    Outcome(nextData, plan.profile, bundled, if (changesFriends) plan.friends else null, cleanupError)
+                } catch (failure: Exception) {
+                    val recoveredFriends = try {
+                        LocalStore.recover(context.filesDir)
+                        Result.success(state.friendStore.readFriendsFromDisk())
+                    } catch (rollback: Exception) {
+                        failure.addSuppressed(rollback)
+                        Result.failure(rollback)
+                    }
+                    staged.forEach { (id, name) ->
+                        try { VisaAttachmentStore.delete(context, name, id) }
+                        catch (cleanup: IOException) { failure.addSuppressed(cleanup) }
+                    }
+                    throw RestoreRollbackException(failure, recoveredFriends, java.io.File(context.filesDir, "data_transaction.json").exists())
+                }
+            }
+        }
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable + kotlinx.coroutines.Dispatchers.Main.immediate) {
+            outcome.updatedFriends?.let { state.friendStore.applyLoaded(it, false) }
+            state.applyRestoredState(outcome.nextData, outcome.nextProfile, outcome.bundled)
+            outcome.attachmentCleanupError?.let { state.reportError(R.string.attachment_delete_error, it) }
+            true
+        }
+    }
+
+    private class RestoreRollbackException(
+        override val cause: Exception,
+        val recoveredFriends: Result<List<TravelCardFriend>>,
+        val transactionRemaining: Boolean,
+    ) : Exception(cause)
+
+    internal suspend fun applyRestoreFailureOnMain(state: AppState, failure: Exception): Exception {
+        if (failure is RestoreRollbackException) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable + kotlinx.coroutines.Dispatchers.Main.immediate) {
+                failure.recoveredFriends.fold(
+                    onSuccess = { state.friendStore.applyLoaded(it, false) },
+                    onFailure = { state.friendStore.applyLoaded(state.friendStore.friends, true) },
+                )
+                if (failure.transactionRemaining) state.markDataLoadFailed()
+            }
+            return failure.cause
+        }
+        return failure
     }
 
     private fun mergeFriends(local: List<TravelCardFriend>, incoming: List<TravelCardFriend>): List<TravelCardFriend> {

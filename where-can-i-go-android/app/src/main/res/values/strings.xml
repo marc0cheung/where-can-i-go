@@ -200,5 +200,8 @@ Use them for planning only. Always confirm the current rules with related author
     <string name="restore_friend_count">Friends in backup: %1$d</string>
     <string name="restore_identity_included">The backup contains a sharing identity.</string>
     <string name="identity_access_error">The sharing identity could not be accessed.</string>
-    <string name="shared_days">%1$d days</string>
+    <plurals name="shared_days">
+        <item quantity="one">%1$d day</item>
+        <item quantity="other">%1$d days</item>
+    </plurals>
 </resources>

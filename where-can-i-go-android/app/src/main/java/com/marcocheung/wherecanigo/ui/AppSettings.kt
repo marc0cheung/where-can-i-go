@@ -48,6 +48,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
@@ -92,7 +93,7 @@ fun AppSettingsPage(state: AppState, onBack: () -> Unit) {
     var document by remember { mutableStateOf<BackupDocument?>(null) }
     var plan by remember { mutableStateOf<RestorePlan?>(null) }
     var replacing by rememberSaveable { mutableStateOf(false) }
-    var confirm by remember { mutableStateOf(false) }
+    var confirm by rememberSaveable { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var result by rememberSaveable { mutableStateOf<String?>(null) }
     val identityAvailable = remember {
@@ -102,7 +103,7 @@ fun AppSettingsPage(state: AppState, onBack: () -> Unit) {
             false
         }
     }
-    fun clearImport() { importUri = null; document = null; plan = null }
+    fun clearImport() { importUri = null; document = null; plan = null; state.cachedBackupImport = null }
     val back = {
         if (!busy) when (section) {
             SettingsSection.Main -> onBack()
@@ -147,12 +148,20 @@ fun AppSettingsPage(state: AppState, onBack: () -> Unit) {
     }
     LaunchedEffect(importUri) {
         val uri = importUri ?: return@LaunchedEffect
+        val cached = state.cachedBackupImport?.takeIf { it.first == uri }?.second
+        if (cached != null) {
+            document = cached
+            section = SettingsSection.Import
+            return@LaunchedEffect
+        }
         busy = true
         try {
-            document = withContext(Dispatchers.IO) {
+            val decoded = withContext(Dispatchers.IO) {
                 context.contentResolver.openInputStream(Uri.parse(uri))?.use(UserDataBackup::decode)
                     ?: throw IOException("Cannot read backup")
             }
+            state.cachedBackupImport = uri to decoded
+            document = decoded
             section = SettingsSection.Import
         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
         catch (failure: Exception) { state.reportError(R.string.backup_import_error, failure); importUri = null }
@@ -253,12 +262,15 @@ fun AppSettingsPage(state: AppState, onBack: () -> Unit) {
             busy = true
             scope.launch {
                 try {
-                    val success = withContext(NonCancellable + Dispatchers.IO) { UserDataBackup.restore(context, state, ready) }
+                    val success = UserDataBackup.restoreAsync(context, state, ready)
                     if (success) {
                         result = "$restoreResultText\n$skipText: ${ready.skippedMedia + ready.skippedRecords}"
                         clearImport(); confirm = false; section = SettingsSection.Main
                     }
-                } catch (failure: Exception) { state.reportError(R.string.backup_import_error, failure) }
+                } catch (failure: Exception) {
+                    val cause = UserDataBackup.applyRestoreFailureOnMain(state, failure)
+                    state.reportError(R.string.backup_import_error, cause)
+                }
                 finally { busy = false }
             }
         }) { Text(stringResource(R.string.restore_data)) } },
@@ -497,7 +509,8 @@ private fun ImportSettings(
 ) {
     SettingsGroup(null, footer = stringResource(if (replacing) R.string.replace_explanation else R.string.merge_explanation)) {
         val modes = listOf(false to R.string.merge_data, true to R.string.replace_data)
-        if (LocalDensity.current.fontScale >= 1.3f && LocalConfiguration.current.screenWidthDp < 600) {
+        val windowWidthDp = with(LocalDensity.current) { androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width.toDp() }
+        if (LocalDensity.current.fontScale >= 1.3f && windowWidthDp < 600.dp) {
             Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(GroupedListGap)) {
                 modes.forEachIndexed { index, (value, label) ->
                     Surface(shape = groupedShape(index, modes.size), color = listItemColor()) {
@@ -528,8 +541,15 @@ private fun ImportSettings(
         return
     }
     val lines = buildList {
-        add(R.drawable.ic_visa to stringResource(R.string.restore_counts, plan.data.personalVisas.size,
-            plan.data.visitRecords.size, plan.data.plannedTripRecords.size))
+        val visaCount = plan.data.personalVisas.size
+        val visitCount = plan.data.visitRecords.size
+        val planCount = plan.data.plannedTripRecords.size
+        add(R.drawable.ic_visa to stringResource(
+            R.string.restore_counts,
+            pluralStringResource(R.plurals.restore_visas_count, visaCount, visaCount),
+            pluralStringResource(R.plurals.restore_visits_count, visitCount, visitCount),
+            pluralStringResource(R.plurals.restore_plans_count, planCount, planCount),
+        ))
         plan.friends?.let { add(R.drawable.ic_group to stringResource(R.string.restore_friend_count, it.size)) }
         if (plan.sharingIdentity != null) add(R.drawable.ic_key to stringResource(R.string.restore_identity_included))
         add(R.drawable.ic_passport to stringResource(R.string.passport) + ": " + plan.data.passportCode)
@@ -726,7 +746,8 @@ private fun SettingsRow(
     onClick: (() -> Unit)? = null,
 ) {
     val modifier = Modifier.fillMaxWidth().then(if (tag != null) Modifier.testTag(tag) else Modifier)
-    val stackTrailing = trailing != null && (LocalDensity.current.fontScale >= 1.3f || LocalConfiguration.current.screenWidthDp < 360)
+    val windowWidthDp = with(LocalDensity.current) { androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width.toDp() }
+    val stackTrailing = trailing != null && (LocalDensity.current.fontScale >= 1.3f || windowWidthDp < 360.dp)
     val body: @Composable () -> Unit = {
         Row(
             Modifier.heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 12.dp),

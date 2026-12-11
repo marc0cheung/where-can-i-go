@@ -31,7 +31,16 @@
     <string name="replace_explanation">備份記錄優先。取代簽證、Been 及 Wishlist，套用包含的護照及政策修改。同一簽證 ID 未包含在備份中的附件會保留。</string>
     <string name="merge_confirm">將此備份合併至現有資料？</string>
     <string name="replace_confirm">以此備份取代記錄？備份中沒有的記錄會被移除。如日後可能需要現有資料，請先匯出備份。</string>
-    <string name="restore_counts">結果：%1$d 張簽證 · %2$d 次旅程 · %3$d 個 Wishlist 計劃</string>
+    <string name="restore_counts">結果：%1$s · %2$s · %3$s</string>
+    <plurals name="restore_visas_count">
+        <item quantity="other">%1$d 張簽證</item>
+    </plurals>
+    <plurals name="restore_visits_count">
+        <item quantity="other">%1$d 次旅程</item>
+    </plurals>
+    <plurals name="restore_plans_count">
+        <item quantity="other">%1$d 個 Wishlist 計劃</item>
+    </plurals>
     <string name="backup_exported">已匯出備份。</string>
     <string name="backup_restored">已還原備份。</string>
     <string name="backup_skipped">已略過重複記錄或不支援的媒體</string>

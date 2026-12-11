@@ -17,15 +17,28 @@
     <string name="flighty_granularity_all_trips">All Trips</string>
     <string name="flighty_granularity_label">Import Scope</string>
     <string name="flighty_granularity_new_countries">New Countries Only</string>
-    <string name="flighty_group_subtitle">%1$d trips · %2$d days</string>
+    <string name="flighty_group_subtitle">%1$s · %2$s</string>
+    <plurals name="flighty_group_trips">
+        <item quantity="one">%1$d trip</item>
+        <item quantity="other">%1$d trips</item>
+    </plurals>
     <string name="flighty_guide_header">How to Import</string>
     <string name="flighty_guide_select_file">Select .csv file from Flighty</string>
     <string name="flighty_guide_step1">Open Flighty and go to Settings → Account Data → Export Your Flights.</string>
     <string name="flighty_guide_step2">Enter your email address to receive the exported CSV file from Flighty.</string>
     <string name="flighty_guide_step3">Import the CSV file into Where Can I Go? using the button below.</string>
-    <string name="flighty_ignored_canceled">%d canceled skipped</string>
-    <string name="flighty_ignored_duplicates">%d duplicate merged</string>
-    <string name="flighty_ignored_future">%d upcoming skipped</string>
+    <plurals name="flighty_ignored_canceled">
+        <item quantity="one">%d canceled skipped</item>
+        <item quantity="other">%d canceled skipped</item>
+    </plurals>
+    <plurals name="flighty_ignored_duplicates">
+        <item quantity="one">%d duplicate merged</item>
+        <item quantity="other">%d duplicates merged</item>
+    </plurals>
+    <plurals name="flighty_ignored_future">
+        <item quantity="one">%d upcoming skipped</item>
+        <item quantity="other">%d upcoming skipped</item>
+    </plurals>
     <string name="flighty_import_action_count">Import (%d)</string>
     <string name="flighty_open_jaw_badge">Overland exit — verify end date</string>
     <string name="flighty_rules_header">Rules</string>
@@ -47,7 +60,10 @@
     <string name="flighty_trips_footer">Tap a trip to edit, split, or merge it.</string>
     <string name="flighty_trips_header">Trips to Import</string>
     <string name="flighty_unknown_assign">Assign Country</string>
-    <string name="flighty_unknown_flight_count">%d flights</string>
+    <plurals name="flighty_unknown_flight_count">
+        <item quantity="one">%d flight</item>
+        <item quantity="other">%d flights</item>
+    </plurals>
     <string name="flighty_unknown_footer">These airport codes aren\'t in the offline database. Assign a country to include their flights.</string>
     <string name="flighty_unknown_header">Unrecognized Airports</string>
     <string name="flighty_view_mode">View</string>

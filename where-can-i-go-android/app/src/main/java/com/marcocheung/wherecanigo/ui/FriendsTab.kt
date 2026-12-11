@@ -47,6 +47,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -63,14 +64,13 @@ internal fun FriendsTab(state: AppState) {
     val context = LocalContext.current
     val invalidCard = stringResource(R.string.travel_card_invalid)
     val scope = rememberCoroutineScope()
-    var sharing by remember { mutableStateOf(false) }
-    var identity by remember { mutableStateOf(false) }
-    var incoming by remember { mutableStateOf<Pair<VerifiedTravelCard, String?>?>(null) }
-    var detail by remember { mutableStateOf<TravelCardFriend?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var sharing by rememberSaveable { mutableStateOf(false) }
+    var identity by rememberSaveable { mutableStateOf(false) }
+    var detailId by rememberSaveable { mutableStateOf<String?>(null) }
+    var error by rememberSaveable { mutableStateOf<String?>(null) }
     suspend fun receive(uri: android.net.Uri) {
         try {
-            incoming = withContext(Dispatchers.IO) {
+            state.pendingIncomingTravelCard = withContext(Dispatchers.IO) {
                 val bytes = context.contentResolver.openInputStream(uri)?.use(::readTravelCard)
                     ?: throw IOException("Cannot read travel card")
                 val card = TravelCardCrypto.decodeAndVerify(bytes)
@@ -84,11 +84,6 @@ internal fun FriendsTab(state: AppState) {
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch { receive(uri) }
-    }
-    LaunchedEffect(state.incomingTravelCard) {
-        val uri = state.incomingTravelCard ?: return@LaunchedEffect
-        receive(uri)
-        if (state.incomingTravelCard == uri) state.incomingTravelCard = null
     }
 
     LazyColumn(
@@ -128,13 +123,13 @@ internal fun FriendsTab(state: AppState) {
             }
         } else if (state.friendStore.friends.isEmpty()) {
             item {
-                EmptyState(R.drawable.ic_person, stringResource(R.string.no_friends), stringResource(R.string.friends_offline_hint))
+                EmptyState(R.drawable.ic_person, stringResource(R.string.no_friends), body = stringResource(R.string.friends_offline_hint))
             }
         } else {
             val friends = state.friendStore.friends.sortedBy { it.name.lowercase() }
             itemsIndexed(friends, key = { _, friend -> friend.sharerID }) { index, friend ->
                 Surface(
-                    onClick = { detail = friend },
+                    onClick = { detailId = friend.sharerID },
                     shape = groupedShape(index, friends.size),
                     color = listItemColor(),
                     modifier = Modifier.animateItem().fillMaxWidth().testTag("friend-${friend.sharerID}"),
@@ -156,12 +151,9 @@ internal fun FriendsTab(state: AppState) {
 
     if (sharing) TravelCardOptionsDialog(state, { sharing = false })
     if (identity) SharingIdentityDialog(state, onDismiss = { identity = false })
-    incoming?.let { (card, ownID) ->
-        ReceiveTravelCardDialog(state, card, ownID, onDismiss = { incoming = null },
-            onShareBack = { incoming = null; sharing = true }, onError = { error = it })
-    }
+    val detail = detailId?.let { id -> state.friendStore.friends.firstOrNull { it.sharerID == id } }
     detail?.let { friend ->
-        FriendDetailsDialog(state, friend, onDismiss = { detail = null }, onError = { error = it })
+        FriendDetailsDialog(state, friend, onDismiss = { detailId = null }, onError = { error = it })
     }
     error?.let { message ->
         AlertDialog(onDismissRequest = { error = null }, title = { Text(stringResource(R.string.travel_card_error_title)) },
@@ -170,14 +162,16 @@ internal fun FriendsTab(state: AppState) {
 }
 
 @Composable
-private fun TravelCardOptionsDialog(state: AppState, onDismiss: () -> Unit) {
+internal fun TravelCardOptionsDialog(state: AppState, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val createError = stringResource(R.string.travel_card_create_error)
+    val scope = rememberCoroutineScope()
     var options by remember { mutableStateOf(SharingOptions.load(context)) }
-    var rememberAsDefault by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var rememberAsDefault by rememberSaveable { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var error by rememberSaveable { mutableStateOf<String?>(null) }
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!busy) onDismiss() },
         title = { Text(stringResource(R.string.share_my_travel_card)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -198,19 +192,33 @@ private fun TravelCardOptionsDialog(state: AppState, onDismiss: () -> Unit) {
         },
         confirmButton = {
             TextButton(onClick = {
-                try {
-                    if (rememberAsDefault) SharingOptions.save(context, options)
-                    val file = TravelCardBuilder.create(context, options, state.profile, state.data)
-                    context.startActivity(TravelCardBuilder.shareIntent(context, file))
-                    onDismiss()
-                } catch (failure: Exception) {
-                    error = failure.localizedMessage ?: createError
+                busy = true
+                error = null
+                val snapshotOptions = options
+                val snapshotRemember = rememberAsDefault
+                val snapshotProfile = state.profile
+                val snapshotData = state.data
+                scope.launch {
+                    try {
+                        val file = withContext(Dispatchers.IO) {
+                            if (snapshotRemember) SharingOptions.save(context, snapshotOptions)
+                            TravelCardBuilder.create(context, snapshotOptions, snapshotProfile, snapshotData)
+                        }
+                        context.startActivity(TravelCardBuilder.shareIntent(context, file))
+                        onDismiss()
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        error = failure.localizedMessage ?: createError
+                    } finally {
+                        busy = false
+                    }
                 }
-            }, enabled = options.displayName.trim().isNotEmpty() || state.profile.name.isNotBlank()) {
+            }, enabled = !busy && (options.displayName.trim().isNotEmpty() || state.profile.name.isNotBlank())) {
                 Text(stringResource(R.string.share))
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+        dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
     )
 }
 
@@ -265,7 +273,7 @@ private fun ShareCategory(
 }
 
 @Composable
-private fun ReceiveTravelCardDialog(
+internal fun ReceiveTravelCardDialog(
     state: AppState,
     card: VerifiedTravelCard,
     ownID: String?,
@@ -423,7 +431,8 @@ private fun FriendDetailsDialog(state: AppState, friend: TravelCardFriend, onDis
                     items(counts.keys.sortedBy { state.countriesByCode[it]?.localizedName(locale) ?: it }) { code ->
                         Column(Modifier.fillMaxWidth().clickable { countryCode = code }.padding(vertical = 8.dp)) {
                             Text(state.countriesByCode[code]?.localizedName(locale) ?: code, fontWeight = FontWeight.SemiBold)
-                            Text(stringResource(R.string.trips_count, counts.getValue(code)))
+                            val tripCount = counts.getValue(code)
+                            Text(pluralStringResource(R.plurals.trips_count, tripCount, tripCount))
                             if (wishlist && code in state.data.visitedCountryCodes) Text(stringResource(R.string.visited_before))
                         }
                     }
@@ -513,7 +522,7 @@ private fun TravelCardRecordRow(state: AppState, record: TravelCardRecord) {
         Text(country?.localizedName(currentLocale()) ?: record.countryCode, fontWeight = FontWeight.SemiBold)
         val dates = listOfNotNull(record.startDate, record.endDate).distinct()
         if (dates.isNotEmpty()) Text(dates.joinToString(" – "), style = MaterialTheme.typography.bodySmall)
-        record.days?.let { Text(stringResource(R.string.shared_days, it), style = MaterialTheme.typography.bodySmall) }
+        record.days?.let { Text(pluralStringResource(R.plurals.shared_days, it, it), style = MaterialTheme.typography.bodySmall) }
         record.location?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         record.purpose?.let { purpose ->
             VisitPurpose.entries.firstOrNull { it.name == purpose }?.let {
@@ -523,7 +532,7 @@ private fun TravelCardRecordRow(state: AppState, record: TravelCardRecord) {
     }
 }
 
-private fun readTravelCard(input: java.io.InputStream): ByteArray {
+internal fun readTravelCard(input: java.io.InputStream): ByteArray {
     val output = ByteArrayOutputStream()
     val buffer = ByteArray(8192)
     while (true) {

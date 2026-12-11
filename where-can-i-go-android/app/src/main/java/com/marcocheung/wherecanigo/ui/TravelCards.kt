@@ -466,7 +466,9 @@ internal object TravelCardBuilder {
             if (options.includeBeen) options.beenFields else null,
             if (options.includeWishlist) options.wishlistFields else null,
         ).validate()
-        val folder = File(context.cacheDir, "travel-cards/${UUID.randomUUID()}").apply {
+        val root = File(context.cacheDir, "travel-cards")
+        pruneStaleCache(root)
+        val folder = File(root, UUID.randomUUID().toString()).apply {
             if (!mkdirs()) throw IOException("Cannot create travel card")
         }
         val safeName = displayName.replace(Regex("[/\\\\?%*:|\"<>\\p{Cntrl}]"), "").trim().ifEmpty { "Travel Card" }
@@ -488,6 +490,7 @@ internal object TravelCardBuilder {
 
 internal class FriendStore(context: Context) {
     private val file = File(context.filesDir, "friends.json")
+    private val lock = Any()
     var friends: List<TravelCardFriend> by mutableStateOf(emptyList())
         private set
     var loadFailed: Boolean by mutableStateOf(false)
@@ -495,18 +498,36 @@ internal class FriendStore(context: Context) {
 
     init { load() }
 
+    private inline fun updateState(crossinline block: () -> Unit) {
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) block()
+        else androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot { block() }
+    }
+
+    internal fun readFriendsFromDisk(): List<TravelCardFriend> = synchronized(lock) {
+        if (!file.exists()) emptyList() else {
+            val json = JSONObject(file.readText())
+            require(json.getInt("schemaVersion") == 1)
+            json.getJSONArray("friends").objects().map(TravelCardFriend::fromJson)
+                .also { require(it.map(TravelCardFriend::sharerID).distinct().size == it.size) }
+        }
+    }
+
+    internal fun applyLoaded(list: List<TravelCardFriend>, failed: Boolean) {
+        updateState {
+            friends = list
+            loadFailed = failed
+        }
+    }
+
     fun load() {
-        try {
-            friends = if (!file.exists()) emptyList() else {
-                val json = JSONObject(file.readText())
-                require(json.getInt("schemaVersion") == 1)
-                json.getJSONArray("friends").objects().map(TravelCardFriend::fromJson)
-                    .also { require(it.map(TravelCardFriend::sharerID).distinct().size == it.size) }
+        synchronized(lock) {
+            try {
+                val loaded = readFriendsFromDisk()
+                applyLoaded(loaded, false)
+            } catch (failure: Exception) {
+                Log.e("FriendStore", "Cannot read friend cards", failure)
+                updateState { loadFailed = true }
             }
-            loadFailed = false
-        } catch (failure: Exception) {
-            Log.e("FriendStore", "Cannot read friend cards", failure)
-            loadFailed = true
         }
     }
 
@@ -528,7 +549,7 @@ internal class FriendStore(context: Context) {
         return TravelCardReceipt.New(sameName)
     }
 
-    fun save(card: VerifiedTravelCard, replacingID: String? = null): TravelCardFriend {
+    fun save(card: VerifiedTravelCard, replacingID: String? = null): TravelCardFriend = synchronized(lock) {
         val old = friends.firstOrNull { it.sharerID == card.sharerID } ?: friends.firstOrNull { it.sharerID == replacingID }
         if (old?.sharerID == card.sharerID) {
             require(old.publicKey.contentEquals(card.publicKey)) { "Travel card identity collision" }
@@ -537,18 +558,25 @@ internal class FriendStore(context: Context) {
         val now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
         val friend = TravelCardFriend(card.sharerID, card.publicKey, old?.nickname, old?.addedAt ?: now, now, card.payload)
         persist(friends.filterNot { it.sharerID == card.sharerID || it.sharerID == replacingID } + friend)
-        return friend
+        friend
     }
 
-    fun rename(id: String, nickname: String?) {
+    fun rename(id: String, nickname: String?) = synchronized(lock) {
         persist(friends.map { if (it.sharerID == id) it.copy(nickname = nickname?.trim()?.take(60)?.takeIf(String::isNotEmpty)) else it })
     }
 
-    fun remove(id: String) = persist(friends.filterNot { it.sharerID == id })
+    fun remove(id: String) = synchronized(lock) { persist(friends.filterNot { it.sharerID == id }) }
 
-    fun replaceAll(newFriends: List<TravelCardFriend>) = persist(newFriends)
+    fun replaceAll(newFriends: List<TravelCardFriend>) = synchronized(lock) { persist(newFriends) }
 
-    fun merge(incoming: List<TravelCardFriend>): Int {
+    internal fun persistAll(newFriends: List<TravelCardFriend>) = synchronized(lock) {
+        check(!loadFailed) { "Saved friends could not be read; refusing to overwrite them" }
+        require(newFriends.map(TravelCardFriend::sharerID).distinct().size == newFriends.size)
+        writeAtomic(file, JSONObject().put("schemaVersion", 1)
+            .put("friends", JSONArray(newFriends.map(TravelCardFriend::toJson))).toString())
+    }
+
+    fun merge(incoming: List<TravelCardFriend>): Int = synchronized(lock) {
         val merged = friends.associateBy { it.sharerID }.toMutableMap()
         var changed = 0
         incoming.forEach { friend ->
@@ -562,16 +590,22 @@ internal class FriendStore(context: Context) {
             }
         }
         if (changed > 0) persist(merged.values.toList())
-        return changed
+        changed
     }
 
     private fun persist(value: List<TravelCardFriend>) {
-        check(!loadFailed) { "Saved friends could not be read; refusing to overwrite them" }
-        require(value.map(TravelCardFriend::sharerID).distinct().size == value.size)
-        writeAtomic(file, JSONObject().put("schemaVersion", 1)
-            .put("friends", JSONArray(value.map(TravelCardFriend::toJson))).toString())
-        friends = value
-        loadFailed = false
+        persistAll(value)
+        applyLoaded(value, false)
+    }
+}
+
+internal fun pruneStaleCache(root: File, maxAgeMs: Long = 24L * 60 * 60 * 1000) {
+    if (!root.isDirectory) return
+    val cutoff = System.currentTimeMillis() - maxAgeMs
+    root.listFiles()?.forEach { entry ->
+        if (entry.lastModified() < cutoff && !entry.deleteRecursively()) {
+            Log.w("CacheCleanup", "Cannot remove stale cache entry: ${entry.name}")
+        }
     }
 }
 

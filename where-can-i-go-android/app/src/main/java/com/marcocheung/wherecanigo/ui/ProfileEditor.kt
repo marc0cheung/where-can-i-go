@@ -132,7 +132,7 @@ fun ProfileEditorPage(state: AppState, onBack: () -> Unit) {
                                 if (removed) null else sourcePath?.let { File(it).readBytes() } ?: state.profile.photoSourceData,
                                 if (removed) null else if (sourcePath != null) ProfilePhotoCrop(zoom, offsetX, offsetY) else state.profile.photoCrop)
                         }
-                        if (state.saveProfile(draft, passport)) onBack()
+                        if (state.saveProfileAsync(draft, passport)) onBack()
                     } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                     catch (failure: Exception) { state.reportError(R.string.profile_save_error, failure) }
                     finally { busy = false }
@@ -226,13 +226,21 @@ fun ProfileEditorPage(state: AppState, onBack: () -> Unit) {
     photoToCrop?.let { path ->
         ProfileCropSheet(state, path, if (newPhoto) ProfilePhotoCrop() else ProfilePhotoCrop(zoom, offsetX, offsetY),
             onCancel = { photoToCrop = null }) { bytes, crop ->
-            try {
-                val file = File(draftFolder, "${PersonalVisa.newId()}.jpg")
-                file.writeBytes(bytes)
-                avatarPath = file.absolutePath; sourcePath = path; removed = false
-                zoom = crop.zoom; offsetX = crop.offsetX; offsetY = crop.offsetY
-                photoToCrop = null
-            } catch (failure: IOException) { state.reportError(R.string.profile_photo_error, failure) }
+            busy = true
+            scope.launch {
+                try {
+                    val savedPath = withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+                        val folder = File(draftFolder)
+                        if (!folder.isDirectory && !folder.mkdirs()) throw IOException("Cannot create photo draft folder")
+                        File(folder, "${PersonalVisa.newId()}.jpg").apply { writeBytes(bytes) }.absolutePath
+                    }
+                    avatarPath = savedPath; sourcePath = path; removed = false
+                    zoom = crop.zoom; offsetX = crop.offsetX; offsetY = crop.offsetY
+                    photoToCrop = null
+                } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (failure: IOException) { state.reportError(R.string.profile_photo_error, failure) }
+                finally { busy = false }
+            }
         }
     }
 }

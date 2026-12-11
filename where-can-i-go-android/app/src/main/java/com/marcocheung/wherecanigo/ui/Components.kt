@@ -328,10 +328,11 @@ fun DateInputRow(
         val lower = minDate ?: LocalDate.of(minOf(1900, maxDate?.year ?: 1900), 1, 1)
         val upper = maxDate ?: LocalDate.of(maxOf(2100, minDate?.year ?: 2100), 12, 31)
         val initial = (date ?: defaultDate).coerceIn(lower, upper)
+        val windowWidthDp = with(LocalDensity.current) { androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width.toDp() }
         val state = rememberDatePickerState(
             initialSelectedDateMillis = initial.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
             yearRange = lower.year..upper.year,
-            initialDisplayMode = if (LocalConfiguration.current.screenWidthDp < 360 || LocalDensity.current.fontScale >= 1.5f)
+            initialDisplayMode = if (windowWidthDp < 360.dp || LocalDensity.current.fontScale >= 1.5f)
                 DisplayMode.Input else DisplayMode.Picker,
             selectableDates = object : SelectableDates {
                 override fun isSelectableDate(utcTimeMillis: Long): Boolean {

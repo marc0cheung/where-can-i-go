@@ -31,7 +31,16 @@
     <string name="replace_explanation">备份记录优先。替换签证、Been 及 Wishlist，应用包含的护照及政策修改。同一签证 ID 未包含在备份中的附件会保留。</string>
     <string name="merge_confirm">将此备份合并至现有数据？</string>
     <string name="replace_confirm">以此备份替换记录？备份中没有的记录会被移除。如日后可能需要现有数据，请先导出备份。</string>
-    <string name="restore_counts">结果：%1$d 张签证 · %2$d 次旅程 · %3$d 个 Wishlist 计划</string>
+    <string name="restore_counts">结果：%1$s · %2$s · %3$s</string>
+    <plurals name="restore_visas_count">
+        <item quantity="other">%1$d 张签证</item>
+    </plurals>
+    <plurals name="restore_visits_count">
+        <item quantity="other">%1$d 次旅程</item>
+    </plurals>
+    <plurals name="restore_plans_count">
+        <item quantity="other">%1$d 个 Wishlist 计划</item>
+    </plurals>
     <string name="backup_exported">已导出备份。</string>
     <string name="backup_restored">已还原备份。</string>
     <string name="backup_skipped">已跳过重复记录或不支持的媒体</string>

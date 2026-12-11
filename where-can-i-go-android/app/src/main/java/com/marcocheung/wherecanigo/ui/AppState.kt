@@ -3,12 +3,19 @@ package com.marcocheung.wherecanigo.ui
 import android.content.Context
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Looper
 import android.util.AtomicFile
 import android.util.Log
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import com.marcocheung.wherecanigo.R
 import java.io.File
@@ -47,6 +54,22 @@ class AppState internal constructor(private val context: Context) {
         private set
     internal val friendStore: FriendStore by lazy { FriendStore(context) }
     var incomingTravelCard by mutableStateOf<Uri?>(null)
+    internal var pendingIncomingTravelCard by mutableStateOf<Pair<VerifiedTravelCard, String?>?>(null)
+    internal var cachedBackupImport: Pair<String, BackupDocument>? = null
+    private val pendingAttachmentsByVisa = mutableMapOf<String, MutableList<String>>()
+    internal var pendingAttachmentsVersion by mutableIntStateOf(0)
+        private set
+
+    internal fun stashPendingAttachment(visaId: String, fileName: String) {
+        updateUiState {
+            pendingAttachmentsByVisa.getOrPut(visaId) { mutableListOf() }.add(fileName)
+            pendingAttachmentsVersion++
+        }
+    }
+
+    internal fun consumePendingAttachments(visaId: String): List<String> =
+        pendingAttachmentsByVisa.remove(visaId).orEmpty()
+
     var profileLoadFailed by mutableStateOf(false)
         private set
     var searchEngine by mutableStateOf(SearchEngine.google)
@@ -58,6 +81,12 @@ class AppState internal constructor(private val context: Context) {
     private val dataFile = File(context.filesDir, "app_data.json")
     private val storage = AtomicFile(dataFile)
     private var policyCache: Pair<String, BundledEntryPolicy>? = null
+    internal val storeLock = Any()
+
+    private inline fun updateUiState(crossinline block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) block()
+        else Snapshot.withMutableSnapshot { block() }
+    }
 
     init {
         loadSavedData()
@@ -69,35 +98,55 @@ class AppState internal constructor(private val context: Context) {
     }
 
     fun loadSavedData() {
-        try {
-            LocalStore.recover(context.filesDir)
-            if (dataFile.exists() || File(dataFile.path + ".bak").exists()) {
-                data = AppData.fromJson(JSONObject(storage.openRead().bufferedReader().use { it.readText() }))
-                needsPassportSelection = false
-            } else {
-                val bundled = policy("HKG") ?: run { dataLoadFailed = true; return }
-                data = AppData("HKG", bundled.entries, emptyList())
-                needsPassportSelection = true
+        synchronized(storeLock) {
+            try {
+                LocalStore.recover(context.filesDir)
+                if (dataFile.exists() || File(dataFile.path + ".bak").exists()) {
+                    val loaded = AppData.fromJson(JSONObject(storage.openRead().bufferedReader().use { it.readText() }))
+                    val updatedAt = policy(loaded.passportCode)?.updatedAt
+                    updateUiState {
+                        data = loaded
+                        needsPassportSelection = false
+                        bundledUpdatedAt = updatedAt
+                        dataLoadFailed = false
+                    }
+                } else {
+                    val bundled = policy("HKG") ?: run {
+                        updateUiState { dataLoadFailed = true }
+                        return
+                    }
+                    updateUiState {
+                        data = AppData("HKG", bundled.entries, emptyList())
+                        needsPassportSelection = true
+                        bundledUpdatedAt = bundled.updatedAt
+                        dataLoadFailed = false
+                    }
+                }
+            } catch (failure: Exception) {
+                Log.e("AppState", "Cannot read saved data; keeping the file unchanged", failure)
+                updateUiState { dataLoadFailed = true }
             }
-
-            bundledUpdatedAt = policy(data.passportCode)?.updatedAt
-            dataLoadFailed = false
-        } catch (failure: Exception) {
-            Log.e("AppState", "Cannot read saved data; keeping the file unchanged", failure)
-            dataLoadFailed = true
         }
     }
 
     fun loadProfile() {
-        try {
-            val file = File(context.filesDir, "user_profile.json")
-            val loaded = if (file.exists()) UserProfile.fromJson(JSONObject(file.readText())) else UserProfile()
-            loaded.photoData?.let { decodeProfilePhoto(it, 512).recycle() }
-            profile = loaded
-            profileLoadFailed = false
-        } catch (failure: Exception) {
-            profileLoadFailed = true
-            reportError(R.string.profile_load_error, failure)
+        synchronized(storeLock) {
+            try {
+                val file = File(context.filesDir, "user_profile.json")
+                val loaded = if (file.exists()) UserProfile.fromJson(JSONObject(file.readText())) else UserProfile()
+                loaded.photoData?.let { bytes ->
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw IOException("Cannot decode profile photo")
+                }
+                updateUiState {
+                    profile = loaded
+                    profileLoadFailed = false
+                }
+            } catch (failure: Exception) {
+                updateUiState { profileLoadFailed = true }
+                reportError(R.string.profile_load_error, failure)
+            }
         }
     }
 
@@ -110,23 +159,71 @@ class AppState internal constructor(private val context: Context) {
         return commitRestoredData(next, draft.copy(name = draft.name.trim()))
     }
 
+    suspend fun saveProfileAsync(draft: UserProfile, passportCode: String): Boolean {
+        if (profileLoadFailed || dataLoadFailed) {
+            operationError = R.string.profile_load_error
+            return false
+        }
+        val trimmed = draft.copy(name = draft.name.trim())
+        val currentData = data
+        return try {
+            val (next, bundled) = withContext(NonCancellable + Dispatchers.IO) {
+                synchronized(storeLock) {
+                    val updated = if (passportCode != currentData.passportCode) {
+                        val loadedPolicy = policy(passportCode) ?: throw IOException("Cannot load passport policy")
+                        currentData.copy(passportCode = passportCode, defaultVisas = loadedPolicy.entries)
+                    } else currentData
+                    val targetPolicy = persistRestoredFiles(updated, trimmed)
+                    updated to targetPolicy
+                }
+            }
+            withContext(NonCancellable + Dispatchers.Main.immediate) {
+                applyRestoredState(next, trimmed, bundled)
+            }
+            true
+        } catch (failure: Exception) {
+            withContext(NonCancellable + Dispatchers.Main.immediate) {
+                reportError(R.string.save_data_error, failure)
+                if (File(context.filesDir, "data_transaction.json").exists()) dataLoadFailed = true
+            }
+            false
+        }
+    }
+
     fun chooseSearchEngine(engine: SearchEngine) {
-        if (context.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putString("searchEngine", engine.name).commit())
-            searchEngine = engine
-        else operationError = R.string.save_data_error
+        context.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putString("searchEngine", engine.name).apply()
+        searchEngine = engine
+    }
+
+    internal fun persistRestoredFiles(next: AppData, nextProfile: UserProfile): BundledEntryPolicy? {
+        LocalStore.commit(context.filesDir, next.toJson(), nextProfile.toJson())
+        return policy(next.passportCode)
+    }
+
+    internal fun applyRestoredState(next: AppData, nextProfile: UserProfile, bundled: BundledEntryPolicy?) {
+        updateUiState {
+            data = next
+            profile = nextProfile
+            bundledUpdatedAt = bundled?.updatedAt
+            needsPassportSelection = false
+        }
+    }
+
+    internal fun markDataLoadFailed() {
+        updateUiState { dataLoadFailed = true }
     }
 
     fun commitRestoredData(next: AppData, nextProfile: UserProfile): Boolean {
-        try {
-            LocalStore.commit(context.filesDir, next.toJson(), nextProfile.toJson())
-            data = next; profile = nextProfile
-            bundledUpdatedAt = policy(next.passportCode)?.updatedAt
-            needsPassportSelection = false
-            return true
-        } catch (failure: Exception) {
-            reportError(R.string.save_data_error, failure)
-            if (File(context.filesDir, "data_transaction.json").exists()) dataLoadFailed = true
-            return false
+        synchronized(storeLock) {
+            try {
+                val bundled = persistRestoredFiles(next, nextProfile)
+                applyRestoredState(next, nextProfile, bundled)
+                return true
+            } catch (failure: Exception) {
+                reportError(R.string.save_data_error, failure)
+                if (File(context.filesDir, "data_transaction.json").exists()) markDataLoadFailed()
+                return false
+            }
         }
     }
 
@@ -223,24 +320,26 @@ class AppState internal constructor(private val context: Context) {
                 .getOrNull()?.also { policyCache = code to it }
 
     private fun update(newData: AppData): Boolean {
-        if (dataLoadFailed) {
-            operationError = R.string.saved_data_error
-            return false
-        }
-        val temp = File(dataFile.parentFile, "app_data.json.tmp")
-        try {
-            temp.outputStream().use {
-                it.write(newData.toJson().toString(2).toByteArray(Charsets.UTF_8))
-                it.fd.sync()
+        synchronized(storeLock) {
+            if (dataLoadFailed) {
+                updateUiState { operationError = R.string.saved_data_error }
+                return false
             }
-            Files.move(temp.toPath(), dataFile.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        } catch (failure: Exception) {
-            if (temp.exists() && !temp.delete()) Log.e("AppState", "Cannot remove incomplete data file")
-            reportError(R.string.save_data_error, failure)
-            return false
+            val temp = File(dataFile.parentFile, "app_data.json.tmp")
+            try {
+                temp.outputStream().use {
+                    it.write(newData.toJson().toString(2).toByteArray(Charsets.UTF_8))
+                    it.fd.sync()
+                }
+                Files.move(temp.toPath(), dataFile.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } catch (failure: Exception) {
+                if (temp.exists() && !temp.delete()) Log.e("AppState", "Cannot remove incomplete data file")
+                reportError(R.string.save_data_error, failure)
+                return false
+            }
+            updateUiState { data = newData }
+            return true
         }
-        data = newData
-        return true
     }
 
     fun pruneAttachments(visaId: String, retained: List<String>) {
@@ -250,7 +349,7 @@ class AppState internal constructor(private val context: Context) {
 
     fun reportError(message: Int, failure: Throwable) {
         Log.e("AppState", context.getString(message), failure)
-        operationError = message
+        updateUiState { operationError = message }
     }
 
     fun clearError() {

@@ -31,7 +31,19 @@
     <string name="replace_explanation">Backup records win. Replace visas, Been and Wishlist; apply the included passport and policy edits. Media omitted from the file is preserved for matching visa IDs.</string>
     <string name="merge_confirm">Merge this backup into your existing data?</string>
     <string name="replace_confirm">Replace your records with this backup? Records not in the backup will be removed. Export your current data first if you may need it later.</string>
-    <string name="restore_counts">Result: %1$d visas · %2$d visits · %3$d Wishlist plans</string>
+    <string name="restore_counts">Result: %1$s · %2$s · %3$s</string>
+    <plurals name="restore_visas_count">
+        <item quantity="one">%1$d visa</item>
+        <item quantity="other">%1$d visas</item>
+    </plurals>
+    <plurals name="restore_visits_count">
+        <item quantity="one">%1$d visit</item>
+        <item quantity="other">%1$d visits</item>
+    </plurals>
+    <plurals name="restore_plans_count">
+        <item quantity="one">%1$d Wishlist plan</item>
+        <item quantity="other">%1$d Wishlist plans</item>
+    </plurals>
     <string name="backup_exported">Backup exported.</string>
     <string name="backup_restored">Backup restored.</string>
     <string name="backup_skipped">Duplicate records or unsupported media skipped</string>

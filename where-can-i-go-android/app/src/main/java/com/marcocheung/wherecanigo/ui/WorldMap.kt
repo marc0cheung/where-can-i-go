@@ -512,7 +512,7 @@ fun WorldMap(
             ?: return@LaunchedEffect
 
         val bounds = LatLngBounds.from(mainland.north, mainland.east, mainland.south, mainland.west)
-        val densityValue = context.resources.displayMetrics.density
+        val densityValue = density.density
         val padding = (48 * densityValue).toInt()
         val viewportHeight = containerSize.height.takeIf { it > 0 } ?: mapView.height
         val bottom = (padding + cameraBottomPadding.value * densityValue).toInt()

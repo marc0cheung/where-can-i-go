@@ -168,8 +168,25 @@ fun WhereCanIGoApp() {
             onDispose { lifecycle.removeObserver(observer) }
         }
         var page by rememberSaveable { mutableStateOf(Page.Main) }
+        var shareBackTravelCard by rememberSaveable { mutableStateOf(false) }
+        var travelCardError by rememberSaveable { mutableStateOf<String?>(null) }
+        val invalidTravelCard = stringResource(R.string.travel_card_invalid)
         LaunchedEffect(state.incomingTravelCard) {
-            if (state.incomingTravelCard != null) page = Page.Main
+            val uri = state.incomingTravelCard ?: return@LaunchedEffect
+            try {
+                state.pendingIncomingTravelCard = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val bytes = context.contentResolver.openInputStream(uri)?.use(::readTravelCard)
+                        ?: throw java.io.IOException("Cannot read travel card")
+                    val card = TravelCardCrypto.decodeAndVerify(bytes)
+                    card to SharingIdentity.current(context)?.let { TravelCardCrypto.sharerID(it.publicKey) }
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                travelCardError = failure.localizedMessage ?: invalidTravelCard
+            } finally {
+                if (state.incomingTravelCard == uri) state.incomingTravelCard = null
+            }
         }
         when {
             state.dataLoadFailed -> Column(
@@ -195,6 +212,32 @@ fun WhereCanIGoApp() {
                             Page.Main -> Unit
                         }
                     }
+                }
+                state.pendingIncomingTravelCard?.let { (card, ownID) ->
+                    ReceiveTravelCardDialog(
+                        state = state,
+                        card = card,
+                        ownID = ownID,
+                        onDismiss = { state.pendingIncomingTravelCard = null },
+                        onShareBack = {
+                            state.pendingIncomingTravelCard = null
+                            shareBackTravelCard = true
+                        },
+                        onError = { travelCardError = it },
+                    )
+                }
+                if (shareBackTravelCard) {
+                    TravelCardOptionsDialog(state, onDismiss = { shareBackTravelCard = false })
+                }
+                travelCardError?.let { message ->
+                    AlertDialog(
+                        onDismissRequest = { travelCardError = null },
+                        title = { Text(stringResource(R.string.travel_card_error_title)) },
+                        text = { Text(message) },
+                        confirmButton = {
+                            TextButton(onClick = { travelCardError = null }) { Text(stringResource(R.string.ok)) }
+                        },
+                    )
                 }
             }
         }
@@ -246,12 +289,6 @@ private fun MainScreen(state: AppState, onOpenProfile: () -> Unit, onOpenSetting
     fun showTab(tab: Destination) {
         destination = tab
         selectedCode = null
-    }
-    LaunchedEffect(state.incomingTravelCard) {
-        if (state.incomingTravelCard != null) {
-            policyCode = null
-            showTab(Destination.Friends)
-        }
     }
     val categoryByCode by remember(state) {
         derivedStateOf { state.countries.associate { it.code to state.eligibility(it.code).category } }
@@ -387,8 +424,8 @@ private fun PhoneContent(
     flyRequest: FlyRequest?,
     onCountrySelected: (MapCountry) -> Unit,
     onTab: (Destination) -> Unit,
-    sideSheetWidth: androidx.compose.ui.unit.Dp? = null,
     modifier: Modifier = Modifier,
+    sideSheetWidth: androidx.compose.ui.unit.Dp? = null,
 ) {
     val isSideSheet = sideSheetWidth != null
     val sheetStartMargin = if (isSideSheet) 16.dp else 0.dp
@@ -723,8 +760,8 @@ private fun FloatingNavBar(selected: Destination, onSelect: (Destination) -> Uni
 @Composable
 private fun PanelContent(
     actions: MainActions,
-    onLocate: (String) -> Unit = actions.locate,
     modifier: Modifier = Modifier,
+    onLocate: (String) -> Unit = actions.locate,
 ) {
     AnimatedContent(
         targetState = actions.destination,

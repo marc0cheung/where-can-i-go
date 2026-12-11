@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -127,7 +128,8 @@ fun TravelsTab(state: AppState) {
                             Text(country.flag, fontSize = 20.sp)
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(country.localizedName(locale), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-                                Text(stringResource(if (wishlist) R.string.planned_count else R.string.trips_count, grouped.getValue(country.code)),
+                                val countryCount = grouped.getValue(country.code)
+                                Text(pluralStringResource(if (wishlist) R.plurals.planned_count else R.plurals.trips_count, countryCount, countryCount),
                                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             if (wishlist && country.code in state.data.visitedCountryCodes) Icon(painterResource(R.drawable.ic_check),
@@ -139,8 +141,12 @@ fun TravelsTab(state: AppState) {
             }
         }
         if (countries.isEmpty()) item(key = "empty-$wishlist") {
-            EmptyState(R.drawable.ic_travel, stringResource(if (wishlist) R.string.empty_wishlist else R.string.no_visits),
-                if (!wishlist) stringResource(R.string.no_visits_hint) else null, Modifier.animateItem().testTag("travel-empty"))
+            EmptyState(
+                R.drawable.ic_travel,
+                stringResource(if (wishlist) R.string.empty_wishlist else R.string.no_visits),
+                modifier = Modifier.animateItem().testTag("travel-empty"),
+                body = if (!wishlist) stringResource(R.string.no_visits_hint) else null,
+            )
         }
     }
     editorKey?.let { id ->
@@ -243,6 +249,7 @@ internal fun TravelSummarySheet(state: AppState, stats: TravelStats, title: Stri
                             val folder = File(state.appContext.cacheDir, "shares").apply {
                                 if (!isDirectory && !mkdirs()) throw java.io.IOException("Cannot create share folder")
                             }
+                            pruneStaleCache(folder)
                             File(folder, "travel-summary-${PersonalVisa.newId()}.png").apply {
                                 outputStream().use { if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) throw java.io.IOException("Cannot create summary") }
                             }
@@ -283,8 +290,9 @@ fun CountryTravelSheet(state: AppState, code: String, wishlist: Boolean, onDismi
                 FormCard(Modifier.padding(horizontal = 16.dp).padding(bottom = 10.dp)) {
                     Column(Modifier.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("${country.flag} ${country.localizedName(currentLocale())}", style = MaterialTheme.typography.headlineSmall)
-                        Text(stringResource(if (wishlist) R.string.planned_count else R.string.trips_count, count) +
-                            if (!wishlist) " · ${stringResource(R.string.days_count, visits.sumOf { it.dayCount ?: 0 })}" else "",
+                        val totalDays = visits.sumOf { it.dayCount ?: 0 }
+                        Text(pluralStringResource(if (wishlist) R.plurals.planned_count else R.plurals.trips_count, count, count) +
+                            if (!wishlist) " · ${pluralStringResource(R.plurals.days_count, totalDays.toInt(), totalDays)}" else "",
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Button(onClick = { addingId = PersonalVisa.newId() }, modifier = Modifier.fillMaxWidth()) {
                             Text(stringResource(if (wishlist) R.string.add_plan else R.string.add_visit))
@@ -301,7 +309,7 @@ fun CountryTravelSheet(state: AppState, code: String, wishlist: Boolean, onDismi
             } else itemsIndexed(visits, key = { _, visit -> visit.id }) { index, visit ->
                 TravelRecordRow(visit.id, visit.location ?: tripDateRange(visit.startDate, visit.endDate),
                     if (visit.location != null) tripDateRange(visit.startDate, visit.endDate) else
-                        visit.dayCount?.let { stringResource(R.string.days_count, it) }.orEmpty(),
+                        visit.dayCount?.let { pluralStringResource(R.plurals.days_count, it.toInt(), it) }.orEmpty(),
                     visit.purpose, visit.notes, index, count, onEdit = { editingId = visit.id }, onDelete = {
                         if (state.removeVisits(setOf(visit.id)) && count == 1) onDismiss()
                     })
@@ -364,7 +372,7 @@ private fun DeleteTravelCountryDialog(state: AppState, code: String, wishlist: B
     val country = state.countriesByCode[code]?.localizedName(currentLocale()) ?: code
     AlertDialog(onDismissRequest = onDismiss,
         title = { Text(stringResource(if (wishlist) R.string.delete_all_plans_title else R.string.delete_all_visits_title)) },
-        text = { Text(stringResource(if (wishlist) R.string.delete_plans_body else R.string.delete_visits_body, ids.size, country)) },
+        text = { Text(pluralStringResource(if (wishlist) R.plurals.delete_plans_body else R.plurals.delete_visits_body, ids.size, ids.size, country)) },
         confirmButton = { TextButton(onClick = {
             if (if (wishlist) state.removePlans(ids) else state.removeVisits(ids)) { onDismiss(); onDeleted() }
         }) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) } },
@@ -455,7 +463,7 @@ fun TravelEditorSheet(state: AppState, wishlist: Boolean, initial: TravelDraft, 
                 }
                 if (!draft.validDates) ErrorText(stringResource(R.string.date_order_error))
                 else if (wishlist && draft.countryCode != null) draft.plan().plannedDayCount?.let {
-                    Text(stringResource(R.string.days_count, it), style = MaterialTheme.typography.bodySmall)
+                    Text(pluralStringResource(R.plurals.days_count, it.toInt(), it), style = MaterialTheme.typography.bodySmall)
                 }
             }
             Column {
@@ -506,7 +514,7 @@ fun tripDateRange(start: LocalDate?, end: LocalDate?): String = when {
 @Composable
 private fun planDuration(plan: PlannedTrip): String = when (plan.durationMode) {
     PlannedDurationMode.notSet -> stringResource(R.string.no_duration)
-    PlannedDurationMode.estimatedDays -> plan.plannedDayCount?.let { stringResource(R.string.estimated_count, it) }
+    PlannedDurationMode.estimatedDays -> plan.plannedDayCount?.let { pluralStringResource(R.plurals.estimated_count, it.toInt(), it) }
         ?: stringResource(R.string.no_duration)
     PlannedDurationMode.dates -> if (plan.startDate == null && plan.endDate == null) stringResource(R.string.no_duration)
         else tripDateRange(plan.startDate, plan.endDate)

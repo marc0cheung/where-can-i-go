@@ -151,7 +151,8 @@ fun OverviewTab(
     )
     Box(Modifier.fillMaxSize()) {
         // Short windows (landscape phones) scroll the stats horizontally to save height.
-        val compact = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 480
+        val windowHeightDp = with(density) { androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.height.toDp() }
+        val compact = windowHeightDp < 480.dp
         LazyColumn(
             Modifier.fillMaxSize().testTag("country-list"),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = bottomPadding + 16.dp),

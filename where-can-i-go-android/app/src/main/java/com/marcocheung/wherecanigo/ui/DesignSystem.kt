@@ -141,7 +141,7 @@ fun listItemColor() = MaterialTheme.colorScheme.run {
 }
 
 @Composable
-fun EmptyState(icon: Int, title: String, body: String? = null, modifier: Modifier = Modifier) {
+fun EmptyState(icon: Int, title: String, modifier: Modifier = Modifier, body: String? = null) {
     Column(
         modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,

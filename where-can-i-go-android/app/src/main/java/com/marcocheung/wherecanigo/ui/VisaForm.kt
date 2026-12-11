@@ -243,6 +243,7 @@ private fun ValidityFields(draft: VisaDraft, onChange: (VisaDraft) -> Unit) {
 @Composable
 fun AttachmentsSection(visaId: String, names: List<String>, onChange: (List<String>) -> Unit) {
     val context = LocalContext.current
+    val activity = androidx.activity.compose.LocalActivity.current
     val state = remember { AppState.get(context) }
     val scope = rememberCoroutineScope()
     var menu by remember { mutableStateOf(false) }
@@ -251,17 +252,24 @@ fun AttachmentsSection(visaId: String, names: List<String>, onChange: (List<Stri
     var saving by remember { mutableStateOf(false) }
     val current by androidx.compose.runtime.rememberUpdatedState(names)
     val change by rememberUpdatedState(onChange)
+    androidx.compose.runtime.LaunchedEffect(visaId, state.pendingAttachmentsVersion) {
+        val pending = state.consumePendingAttachments(visaId)
+        if (pending.isNotEmpty()) change((current + pending).distinct())
+    }
     fun store(load: () -> Pair<ByteArray, String>) {
         saving = true
         scope.launch {
-            // Finish the write even if the editor closes, then discard its uncommitted file.
+            // Finish the write even if the editor closes; keep it across configuration changes, discard if closed.
             val result = withContext(NonCancellable + Dispatchers.IO) {
                 runCatching { load().let { (bytes, ext) -> VisaAttachmentStore.save(context, bytes, ext, visaId) } }
             }
             result.onSuccess { name ->
-                if (isActive) change(current + name)
-                else runCatching { VisaAttachmentStore.delete(context, name, visaId) }
-                    .onFailure { state.reportError(R.string.attachment_delete_error, it) }
+                when {
+                    isActive -> change(current + name)
+                    activity?.isChangingConfigurations == true -> state.stashPendingAttachment(visaId, name)
+                    else -> runCatching { VisaAttachmentStore.delete(context, name, visaId) }
+                        .onFailure { state.reportError(R.string.attachment_delete_error, it) }
+                }
             }.onFailure { state.reportError(R.string.attachment_save_error, it) }
             saving = false
         }
@@ -433,12 +441,12 @@ private fun AttachmentPreview(visaId: String, name: String, onClose: () -> Unit)
 
 @Composable
 private fun AttachmentPage(file: File, isPdf: Boolean, index: Int) {
-    val context = LocalContext.current
+    val maxPdfWidth = androidx.compose.ui.platform.LocalResources.current.displayMetrics.widthPixels.coerceAtMost(1600)
     var failed by remember(file, index) { mutableStateOf(false) }
-    val bitmap by produceState<Bitmap?>(null, file, index) {
+    val bitmap by produceState<Bitmap?>(null, file, index, maxPdfWidth) {
         value = withContext(Dispatchers.IO) {
             runCatching {
-                if (isPdf) renderPdfPage(file, index, context.resources.displayMetrics.widthPixels.coerceAtMost(1600))
+                if (isPdf) renderPdfPage(file, index, maxPdfWidth)
                 else decodeSampled(file, 2048)
             }.onFailure { Log.e("VisaAttachments", "Cannot render attachment page", it) }
                 .getOrElse { null }

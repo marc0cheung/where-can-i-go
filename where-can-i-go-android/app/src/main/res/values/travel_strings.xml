@@ -22,10 +22,22 @@
     <string name="travel_days">Days</string>
     <string name="days_planned">Days Planned</string>
     <string name="continents">Continents</string>
-    <string name="trips_count">%1$d trips</string>
-    <string name="planned_count">%1$d trips planned</string>
-    <string name="days_count">%1$d days</string>
-    <string name="estimated_count">%1$d estimated days</string>
+    <plurals name="trips_count">
+        <item quantity="one">%1$d trip</item>
+        <item quantity="other">%1$d trips</item>
+    </plurals>
+    <plurals name="planned_count">
+        <item quantity="one">%1$d trip planned</item>
+        <item quantity="other">%1$d trips planned</item>
+    </plurals>
+    <plurals name="days_count">
+        <item quantity="one">%1$d day</item>
+        <item quantity="other">%1$d days</item>
+    </plurals>
+    <plurals name="estimated_count">
+        <item quantity="one">%1$d estimated day</item>
+        <item quantity="other">%1$d estimated days</item>
+    </plurals>
     <string name="no_visits">No countries logged yet</string>
     <string name="no_visits_hint">Tap “Log a Visit” to add a country you’ve been to.</string>
     <string name="empty_wishlist">Your wishlist is empty</string>
@@ -66,6 +78,12 @@
     <string name="delete_all_plans">Delete All Planned Trips</string>
     <string name="delete_all_visits_title">Delete All Visits?</string>
     <string name="delete_all_plans_title">Delete All Planned Trips?</string>
-    <string name="delete_visits_body">Permanently delete %1$d recorded visits to %2$s? Planned trips and saved visas will not be affected. This cannot be undone.</string>
-    <string name="delete_plans_body">Permanently delete %1$d planned trips to %2$s? Recorded visits and saved visas will not be affected. This cannot be undone.</string>
+    <plurals name="delete_visits_body">
+        <item quantity="one">Permanently delete %1$d recorded visit to %2$s? Planned trips and saved visas will not be affected. This cannot be undone.</item>
+        <item quantity="other">Permanently delete %1$d recorded visits to %2$s? Planned trips and saved visas will not be affected. This cannot be undone.</item>
+    </plurals>
+    <plurals name="delete_plans_body">
+        <item quantity="one">Permanently delete %1$d planned trip to %2$s? Recorded visits and saved visas will not be affected. This cannot be undone.</item>
+        <item quantity="other">Permanently delete %1$d planned trips to %2$s? Recorded visits and saved visas will not be affected. This cannot be undone.</item>
+    </plurals>
 </resources>

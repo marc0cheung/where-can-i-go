@@ -17,15 +17,24 @@
     <string name="flighty_granularity_all_trips">所有行程</string>
     <string name="flighty_granularity_label">匯入範圍</string>
     <string name="flighty_granularity_new_countries">僅補充新國家</string>
-    <string name="flighty_group_subtitle">%1$d 次行程 · 共 %2$d 天</string>
+    <string name="flighty_group_subtitle">%1$s · 共 %2$s</string>
+    <plurals name="flighty_group_trips">
+        <item quantity="other">%1$d 次行程</item>
+    </plurals>
     <string name="flighty_guide_header">匯入步驟</string>
     <string name="flighty_guide_select_file">選擇來自 Flighty 的 .csv 檔案</string>
     <string name="flighty_guide_step1">打開 Flighty，前往 Settings → Account Data → Export Your Flights。</string>
     <string name="flighty_guide_step2">輸入你的電子郵件地址，取得 Flighty 匯出的 CSV 檔案。</string>
     <string name="flighty_guide_step3">點擊下方按鈕，在「檔案」中選擇該 CSV 檔案並匯入 Where Can I Go?。</string>
-    <string name="flighty_ignored_canceled">已略過 %d 趟取消航班</string>
-    <string name="flighty_ignored_duplicates">已合併 %d 筆重複紀錄</string>
-    <string name="flighty_ignored_future">已略過 %d 趟未來航班</string>
+    <plurals name="flighty_ignored_canceled">
+        <item quantity="other">已略過 %d 趟取消航班</item>
+    </plurals>
+    <plurals name="flighty_ignored_duplicates">
+        <item quantity="other">已合併 %d 筆重複紀錄</item>
+    </plurals>
+    <plurals name="flighty_ignored_future">
+        <item quantity="other">已略過 %d 趟未來航班</item>
+    </plurals>
     <string name="flighty_import_action_count">匯入 (%d)</string>
     <string name="flighty_open_jaw_badge">陸路或跨國離境 · 可確認結束日期</string>
     <string name="flighty_rules_header">匯入規則</string>
@@ -47,7 +56,9 @@
     <string name="flighty_trips_footer">點選行程即可編輯、拆分或合併。</string>
     <string name="flighty_trips_header">待匯入行程</string>
     <string name="flighty_unknown_assign">指定國家</string>
-    <string name="flighty_unknown_flight_count">%d 趟航班</string>
+    <plurals name="flighty_unknown_flight_count">
+        <item quantity="other">%d 趟航班</item>
+    </plurals>
     <string name="flighty_unknown_footer">以上機場代碼不在離線資料庫中，指定所屬國家後即可納入計算。</string>
     <string name="flighty_unknown_header">未識別的機場代碼</string>
     <string name="flighty_view_mode">檢視</string>

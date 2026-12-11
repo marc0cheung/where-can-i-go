@@ -199,5 +199,7 @@
     <string name="restore_friend_count">备份中的朋友：%1$d</string>
     <string name="restore_identity_included">备份包含分享身份。</string>
     <string name="identity_access_error">无法访问分享身份。</string>
-    <string name="shared_days">%1$d 天</string>
+    <plurals name="shared_days">
+        <item quantity="other">%1$d 天</item>
+    </plurals>
 </resources>

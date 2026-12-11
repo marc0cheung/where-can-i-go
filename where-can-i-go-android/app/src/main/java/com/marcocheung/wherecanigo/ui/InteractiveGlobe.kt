@@ -66,8 +66,8 @@ internal fun InteractiveGlobe(
     onCountryTap: (String) -> Unit,
     onZoomCrossedToMap: () -> Unit,
     onUserInteractionStart: () -> Unit,
-    cancelInertiaToken: Int = 0,
     modifier: Modifier = Modifier,
+    cancelInertiaToken: Int = 0,
 ) {
     val coroutineScope = rememberCoroutineScope()
     val currentCountries by rememberUpdatedState(countries)

@@ -22,10 +22,18 @@
     <string name="travel_days">天数</string>
     <string name="days_planned">计划天数</string>
     <string name="continents">洲</string>
-    <string name="trips_count">%1$d 次旅程</string>
-    <string name="planned_count">%1$d 次旅行计划</string>
-    <string name="days_count">%1$d 天</string>
-    <string name="estimated_count">预计 %1$d 天</string>
+    <plurals name="trips_count">
+        <item quantity="other">%1$d 次旅程</item>
+    </plurals>
+    <plurals name="planned_count">
+        <item quantity="other">%1$d 次旅行计划</item>
+    </plurals>
+    <plurals name="days_count">
+        <item quantity="other">%1$d 天</item>
+    </plurals>
+    <plurals name="estimated_count">
+        <item quantity="other">预计 %1$d 天</item>
+    </plurals>
     <string name="no_visits">尚未记录到访国家</string>
     <string name="no_visits_hint">按“记录到访”新增去过的国家。</string>
     <string name="empty_wishlist">愿望清单是空的</string>
@@ -66,6 +74,10 @@
     <string name="delete_all_plans">删除所有旅行计划</string>
     <string name="delete_all_visits_title">删除所有到访记录？</string>
     <string name="delete_all_plans_title">删除所有旅行计划？</string>
-    <string name="delete_visits_body">永久删除 %2$s 的 %1$d 次到访记录？旅行计划与签证不受影响。此操作无法撤销。</string>
-    <string name="delete_plans_body">永久删除 %2$s 的 %1$d 次旅行计划？到访记录与签证不受影响。此操作无法撤销。</string>
+    <plurals name="delete_visits_body">
+        <item quantity="other">永久删除 %2$s 的 %1$d 次到访记录？旅行计划与签证不受影响。此操作无法撤销。</item>
+    </plurals>
+    <plurals name="delete_plans_body">
+        <item quantity="other">永久删除 %2$s 的 %1$d 次旅行计划？到访记录与签证不受影响。此操作无法撤销。</item>
+    </plurals>
 </resources>
