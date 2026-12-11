@@ -4,18 +4,24 @@ import android.content.ComponentCallbacks2
 import android.content.res.Configuration
 import android.util.Log
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -33,20 +39,27 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -54,6 +67,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.marcocheung.wherecanigo.R
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.maplibre.android.MapLibre
@@ -159,6 +174,8 @@ fun WorldMap(
     }
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
     val onSelected by rememberUpdatedState(onCountrySelected)
     val selection by rememberUpdatedState(selectedCode)
     var loading by remember { mutableStateOf(true) }
@@ -166,29 +183,118 @@ fun WorldMap(
     var error by remember { mutableStateOf<String?>(null) }
     var retry by remember { mutableStateOf(0) }
     var countryNames by remember { mutableStateOf<Map<String, String>?>(null) }
+    var globeCountries by remember { mutableStateOf<List<GlobeCountry>?>(null) }
+    var isGlobeMode by remember { mutableStateOf(camera.zoom < GLOBE_TO_MAP_ZOOM) }
+    val currentIsGlobeMode by rememberUpdatedState(isGlobeMode)
+    var isProgrammaticCameraMove by remember { mutableStateOf(false) }
+    val currentProgrammaticMove by rememberUpdatedState(isProgrammaticCameraMove)
+    var cameraAnimJob by remember { mutableStateOf<Job?>(null) }
+    var cancelInertiaToken by remember { mutableStateOf(0) }
+    var containerSize by remember { mutableStateOf(IntSize.Zero) }
     val currentLocale = LocalConfiguration.current.locales[0]
     val mapError by rememberUpdatedState(stringResource(R.string.map_error))
     val zoomInDescription = stringResource(R.string.zoom_in)
     val zoomOutDescription = stringResource(R.string.zoom_out)
     val colors = MaterialTheme.colorScheme
-    val ocean = colors.surfaceContainerHigh.toArgb()
-    val border = colors.surface.toArgb()
-    val highlight = colors.primary.toArgb()
+    val isDark = colors.surface.luminance() < colors.onSurface.luminance()
+    val oceanColor = if (isDark) Color(0xFF20323F) else Color(0xFFCBDCE7)
+    val backdropCenterColor = if (isDark) Color(0xFF1C2126) else Color(0xFFF1EDE5)
+    val backdropEdgeColor = if (isDark) Color(0xFF0E1113) else Color(0xFFD9D2C5)
+    val borderColor = if (isDark) Color(0xFF273138) else Color(0xFFF8F6F2)
+    val rimColor = if (isDark) Color(0xFF496476) else Color(0xFF8EA7B8)
+    val highlightColor = colors.primary
+    val ocean = oceanColor.toArgb()
+    val border = borderColor.toArgb()
+    val highlight = highlightColor.toArgb()
+    val topPaddingPx = WindowInsets.statusBars.getTop(density).toFloat()
     var nativeMap by remember { mutableStateOf<MapLibreMap?>(null) }
+    val rawBottomPaddingPx = with(density) { cameraBottomPadding.toPx() }
+    val animatedBottomPaddingPx by animateFloatAsState(
+        targetValue = rawBottomPaddingPx,
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        label = "globe-bottom-padding",
+    )
+    val currentBottomPaddingPx by rememberUpdatedState(animatedBottomPaddingPx)
+
+    fun effectiveMapBottomPadding(): Double {
+        val h = containerSize.height.toFloat().takeIf { it > 0f } ?: mapViewHeightFallback(context)
+        return currentBottomPaddingPx.coerceIn(0f, h * 0.55f).toDouble()
+    }
+
+    fun enterMapMode(targetZoom: Double = camera.zoom) {
+        val map = nativeMap ?: return
+        cancelInertiaToken++
+        val nextZoom = targetZoom.coerceAtLeast(GLOBE_TO_MAP_ZOOM)
+        camera.zoom = nextZoom
+        camera.bearing = 0.0
+        isProgrammaticCameraMove = true
+        map.moveCamera(
+            CameraUpdateFactory.newCameraPosition(
+                CameraPosition.Builder()
+                    .target(LatLng(camera.latitude, camera.longitude))
+                    .zoom(nextZoom)
+                    .bearing(0.0)
+                    .padding(0.0, 0.0, 0.0, effectiveMapBottomPadding())
+                    .build(),
+            ),
+        )
+        isGlobeMode = false
+        isProgrammaticCameraMove = false
+    }
+
+    fun enterGlobeMode(targetZoom: Double? = null) {
+        nativeMap?.let { map ->
+            map.cameraPosition.target?.let {
+                camera.latitude = GlobeCameraMath.clampLatitude(it.latitude)
+                camera.longitude = GlobeCameraMath.normalizeLongitude(it.longitude)
+            }
+            val syncedZoom = targetZoom ?: map.cameraPosition.zoom
+            camera.zoom = syncedZoom.coerceIn(GLOBE_MIN_ZOOM, MAP_TO_GLOBE_ZOOM)
+            camera.bearing = 0.0
+            map.cancelTransitions()
+        } ?: run {
+            if (targetZoom != null) camera.zoom = targetZoom.coerceIn(GLOBE_MIN_ZOOM, MAP_TO_GLOBE_ZOOM)
+        }
+        isGlobeMode = true
+    }
+
+    fun animateGlobeCamera(
+        targetLat: Double,
+        targetLon: Double,
+        targetZoom: Double,
+        durationMs: Int = 360,
+        onComplete: (() -> Unit)? = null,
+    ) {
+        cancelInertiaToken++
+        cameraAnimJob?.cancel()
+        val startLat = camera.latitude
+        val startLon = camera.longitude
+        val startZoom = camera.zoom
+        val deltaLon = GlobeCameraMath.shortestLongitudeDelta(startLon, targetLon)
+        val clampedTargetLat = GlobeCameraMath.clampLatitude(targetLat)
+        cameraAnimJob = scope.launch {
+            val anim = Animatable(0f)
+            anim.animateTo(1f, tween(durationMs, easing = FastOutSlowInEasing)) {
+                val t = value.toDouble()
+                camera.latitude = startLat + (clampedTargetLat - startLat) * t
+                camera.longitude = GlobeCameraMath.normalizeLongitude(startLon + deltaLon * t)
+                camera.zoom = startZoom + (targetZoom - startZoom) * t
+            }
+            onComplete?.invoke()
+        }
+    }
 
     LaunchedEffect(retry, currentLocale) {
         try {
-            countryNames = withContext(Dispatchers.IO) {
-                // Let the native renderer parse geometry; a second Java copy exhausts small device heaps.
-                context.assets.open("world-countries.geojson").use {
-                    require(it.read() != -1) {
-                        "Bundled country geometry is empty"
-                    }
+            val (names, loadedGlobe) = withContext(Dispatchers.IO) {
+                val loaded = GlobeGeometryLoader.load(context)
+                require(loaded.isNotEmpty()) {
+                    "Bundled country geometry is empty"
                 }
                 val data = context.assets.open("countries.json").bufferedReader().use {
                     JSONArray(it.readText())
                 }
-                buildMap {
+                val localizedNames = buildMap {
                     for (index in 0 until data.length()) {
                         val country = data.getJSONObject(index)
                         val localized = Locale.Builder().setRegion(country.getString("iso2"))
@@ -196,7 +302,10 @@ fun WorldMap(
                         put(country.getString("code"), localized.ifBlank { country.getString("name") })
                     }
                 }
+                localizedNames to loaded
             }
+            countryNames = names
+            globeCountries = loadedGlobe
             error = null
         } catch (failure: IOException) {
             Log.e("WorldMap", "Cannot read bundled map", failure)
@@ -257,6 +366,7 @@ fun WorldMap(
         context.registerComponentCallbacks(memoryCallback)
         syncLifecycle()
         onDispose {
+            cameraAnimJob?.cancel()
             lifecycle.removeObserver(observer)
             context.unregisterComponentCallbacks(memoryCallback)
             if (resumed) mapView.onPause()
@@ -280,23 +390,47 @@ fun WorldMap(
         }
         mapView.getMapAsync { map ->
             nativeMap = map
+            map.setMinZoomPreference(MAP_MIN_ZOOM)
             map.uiSettings.apply {
                 isLogoEnabled = false
                 isAttributionEnabled = false
                 isTiltGesturesEnabled = false
             }
+            val initialZoom = camera.zoom.coerceAtLeast(GLOBE_TO_MAP_ZOOM)
             map.cameraPosition = CameraPosition.Builder()
-                .target(LatLng(camera.latitude, camera.longitude)).zoom(camera.zoom).bearing(camera.bearing).build()
-            map.addOnCameraIdleListener {
+                .target(LatLng(camera.latitude, camera.longitude))
+                .zoom(initialZoom)
+                .bearing(camera.bearing)
+                .padding(0.0, 0.0, 0.0, effectiveMapBottomPadding())
+                .build()
+            map.addOnCameraMoveListener {
+                if (currentIsGlobeMode || currentProgrammaticMove) return@addOnCameraMoveListener
                 val position = map.cameraPosition
                 position.target?.let {
-                    camera.latitude = it.latitude
-                    camera.longitude = it.longitude
+                    camera.latitude = GlobeCameraMath.clampLatitude(it.latitude)
+                    camera.longitude = GlobeCameraMath.normalizeLongitude(it.longitude)
                 }
                 camera.zoom = position.zoom
                 camera.bearing = position.bearing
+                if (position.zoom <= MAP_TO_GLOBE_ZOOM) {
+                    enterGlobeMode(position.zoom)
+                }
+            }
+            map.addOnCameraIdleListener {
+                if (currentIsGlobeMode || currentProgrammaticMove) return@addOnCameraIdleListener
+                val position = map.cameraPosition
+                position.target?.let {
+                    camera.latitude = GlobeCameraMath.clampLatitude(it.latitude)
+                    camera.longitude = GlobeCameraMath.normalizeLongitude(it.longitude)
+                }
+                camera.zoom = position.zoom
+                camera.bearing = position.bearing
+                if (position.zoom <= MAP_TO_GLOBE_ZOOM) {
+                    enterGlobeMode(position.zoom)
+                }
             }
             map.addOnMapClickListener { point ->
+                if (currentIsGlobeMode) return@addOnMapClickListener false
                 val features = map.queryRenderedFeatures(map.projection.toScreenLocation(point), "visited-markers", "land")
                 val code = features.firstNotNullOfOrNull { feature ->
                     mapCountryCode(feature.properties()?.get(COUNTRY_CODE)?.asString,
@@ -366,33 +500,122 @@ fun WorldMap(
         catch (failure: Exception) { AppState.get(context).reportError(R.string.map_error, failure) }
     }
 
-    LaunchedEffect(nativeMap, flyRequest, loading) {
+    LaunchedEffect(nativeMap, flyRequest, loading, globeCountries) {
         val request = flyRequest ?: return@LaunchedEffect
         val map = nativeMap ?: return@LaunchedEffect
         if (loading) return@LaunchedEffect
-        val mainland = try {
+        val targetCountry = globeCountries?.firstOrNull { it.code == request.code }
+        val mainland = targetCountry?.mainland ?: try {
             withContext(Dispatchers.IO) { MiniMapOutlines.load(context).firstOrNull { it.code == request.code }?.mainland }
         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
         catch (failure: Exception) { Log.e("WorldMap", "Cannot compute country bounds", failure); null }
             ?: return@LaunchedEffect
+
         val bounds = LatLngBounds.from(mainland.north, mainland.east, mainland.south, mainland.west)
-        val density = context.resources.displayMetrics.density
-        val padding = (48 * density).toInt()
-        val bottom = (padding + cameraBottomPadding.value * density).toInt()
-            .coerceAtMost((mapView.height * 0.65f).toInt()).coerceAtLeast(padding)
-        map.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds, padding, padding, padding, bottom), 1200)
+        val densityValue = context.resources.displayMetrics.density
+        val padding = (48 * densityValue).toInt()
+        val viewportHeight = containerSize.height.takeIf { it > 0 } ?: mapView.height
+        val bottom = (padding + cameraBottomPadding.value * densityValue).toInt()
+            .coerceAtMost((viewportHeight * 0.65f).toInt()).coerceAtLeast(padding)
+
+        val targetLat = targetCountry?.markerLat ?: ((mainland.north + mainland.south) * 0.5)
+        val targetLon = targetCountry?.markerLon ?: ((mainland.east + mainland.west) * 0.5)
+
+        if (currentIsGlobeMode) {
+            animateGlobeCamera(
+                targetLat = targetLat,
+                targetLon = targetLon,
+                targetZoom = GLOBE_TO_MAP_ZOOM,
+                durationMs = 620,
+            ) {
+                enterMapMode(GLOBE_TO_MAP_ZOOM)
+                isProgrammaticCameraMove = true
+                map.animateCamera(
+                    CameraUpdateFactory.newLatLngBounds(bounds, padding, padding, padding, bottom),
+                    580,
+                    object : MapLibreMap.CancelableCallback {
+                        override fun onCancel() { isProgrammaticCameraMove = false }
+                        override fun onFinish() {
+                            isProgrammaticCameraMove = false
+                            val pos = map.cameraPosition
+                            pos.target?.let {
+                                camera.latitude = GlobeCameraMath.clampLatitude(it.latitude)
+                                camera.longitude = GlobeCameraMath.normalizeLongitude(it.longitude)
+                            }
+                            camera.zoom = pos.zoom
+                            camera.bearing = pos.bearing
+                        }
+                    },
+                )
+            }
+        } else {
+            isProgrammaticCameraMove = true
+            map.animateCamera(
+                CameraUpdateFactory.newLatLngBounds(bounds, padding, padding, padding, bottom),
+                1100,
+                object : MapLibreMap.CancelableCallback {
+                    override fun onCancel() { isProgrammaticCameraMove = false }
+                    override fun onFinish() {
+                        isProgrammaticCameraMove = false
+                        val pos = map.cameraPosition
+                        pos.target?.let {
+                            camera.latitude = GlobeCameraMath.clampLatitude(it.latitude)
+                            camera.longitude = GlobeCameraMath.normalizeLongitude(it.longitude)
+                        }
+                        camera.zoom = pos.zoom
+                        camera.bearing = pos.bearing
+                    }
+                },
+            )
+        }
     }
 
+    val controlsReady = !loading && (rendered || (isGlobeMode && globeCountries != null)) && error == null
+
     Box(
-        modifier.testTag("world-map").semantics {
-            stateDescription = "${camera.latitude},${camera.longitude},${camera.zoom}"
-        },
+        modifier
+            .onSizeChanged { containerSize = it }
+            .testTag("world-map")
+            .semantics {
+                stateDescription = "${camera.latitude},${camera.longitude},${camera.zoom}"
+            },
     ) {
         key(mapView) {
-            AndroidView(factory = { mapView }, modifier = Modifier.fillMaxSize())
+            AndroidView(
+                factory = { mapView },
+                modifier = Modifier.fillMaxSize().graphicsLayer {
+                    alpha = if (isGlobeMode) 0f else 1f
+                },
+            )
+        }
+        val loadedGlobe = globeCountries
+        if (isGlobeMode && loadedGlobe != null && error == null) {
+            InteractiveGlobe(
+                countries = loadedGlobe,
+                camera = camera,
+                selectedCode = selectedCode,
+                categoryByCode = categoryByCode,
+                visitedCodes = visitedCodes,
+                topPaddingPx = topPaddingPx,
+                bottomPaddingPx = animatedBottomPaddingPx,
+                isDark = isDark,
+                oceanColor = oceanColor,
+                backdropCenterColor = backdropCenterColor,
+                backdropEdgeColor = backdropEdgeColor,
+                borderColor = borderColor,
+                rimColor = rimColor,
+                highlightColor = highlightColor,
+                onCountryTap = { code ->
+                    countryNames?.get(code)?.let { name -> onSelected(MapCountry(code, name)) }
+                },
+                onZoomCrossedToMap = { enterMapMode(camera.zoom) },
+                onUserInteractionStart = { cameraAnimJob?.cancel() },
+                cancelInertiaToken = cancelInertiaToken,
+                modifier = Modifier.fillMaxSize().testTag("interactive-globe"),
+            )
         }
         AnimatedVisibility(
-            visible = !loading && rendered && error == null,
+            visible = controlsReady,
             enter = fadeIn(tween(220)) + scaleIn(tween(220), initialScale = 0.9f),
             exit = fadeOut(tween(150)) + scaleOut(tween(150), targetScale = 0.9f),
             modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 12.dp, end = 12.dp),
@@ -400,27 +623,48 @@ fun WorldMap(
             Surface(
                 modifier = Modifier.testTag("map-controls"),
                 shape = RoundedCornerShape(16.dp),
+                color = listItemColor(),
+                contentColor = colors.onSurface,
+                border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.6f)),
+                shadowElevation = 3.dp,
             ) {
                 Column {
-                    IconButton(onClick = { nativeMap?.animateCamera(CameraUpdateFactory.zoomIn()) },
-                        modifier = Modifier.testTag("map-zoom-in")) {
+                    IconButton(onClick = {
+                        if (isGlobeMode) {
+                            val nextZoom = (camera.zoom + 0.8).coerceAtMost(GLOBE_TO_MAP_ZOOM)
+                            animateGlobeCamera(camera.latitude, camera.longitude, nextZoom, 260) {
+                                if (nextZoom >= GLOBE_TO_MAP_ZOOM) enterMapMode(GLOBE_TO_MAP_ZOOM)
+                            }
+                        } else {
+                            nativeMap?.animateCamera(CameraUpdateFactory.zoomIn())
+                        }
+                    }, modifier = Modifier.testTag("map-zoom-in")) {
                         Text("+", modifier = Modifier.semantics {
                             contentDescription = zoomInDescription
                         })
                     }
-                    IconButton(onClick = { nativeMap?.animateCamera(CameraUpdateFactory.zoomOut()) },
-                        modifier = Modifier.testTag("map-zoom-out")) {
+                    IconButton(onClick = {
+                        if (isGlobeMode) {
+                            val nextZoom = (camera.zoom - 0.6).coerceAtLeast(GLOBE_MIN_ZOOM)
+                            animateGlobeCamera(camera.latitude, camera.longitude, nextZoom, 260)
+                        } else {
+                            val currentZoom = nativeMap?.cameraPosition?.zoom ?: camera.zoom
+                            if (currentZoom - 1.0 <= MAP_TO_GLOBE_ZOOM) {
+                                val targetZoom = (currentZoom - 1.0).coerceAtLeast(GLOBE_MIN_ZOOM)
+                                enterGlobeMode(MAP_TO_GLOBE_ZOOM)
+                                animateGlobeCamera(camera.latitude, camera.longitude, targetZoom, 280)
+                            } else {
+                                nativeMap?.animateCamera(CameraUpdateFactory.zoomOut())
+                            }
+                        }
+                    }, modifier = Modifier.testTag("map-zoom-out")) {
                         Text("−", modifier = Modifier.semantics {
                             contentDescription = zoomOutDescription
                         })
                     }
                     IconButton(onClick = {
-                        nativeMap?.animateCamera(
-                            CameraUpdateFactory.newCameraPosition(
-                                CameraPosition.Builder().target(LatLng(20.0, 15.0))
-                                    .zoom(0.7).bearing(0.0).build(),
-                            ),
-                        )
+                        if (!isGlobeMode) enterGlobeMode()
+                        animateGlobeCamera(20.0, 15.0, GLOBE_DEFAULT_ZOOM, 420)
                     }, modifier = Modifier.testTag("map-reset")) {
                         Icon(
                             androidx.compose.ui.res.painterResource(R.drawable.ic_globe),
@@ -449,6 +693,7 @@ fun WorldMap(
                         Text(error!!, modifier = Modifier.testTag("map-error"))
                         TextButton(onClick = {
                             countryNames = null
+                            globeCountries = null
                             error = null
                             loading = true
                             retry++
@@ -462,3 +707,6 @@ fun WorldMap(
         }
     }
 }
+
+private fun mapViewHeightFallback(context: android.content.Context): Float =
+    context.resources.displayMetrics.heightPixels.toFloat()

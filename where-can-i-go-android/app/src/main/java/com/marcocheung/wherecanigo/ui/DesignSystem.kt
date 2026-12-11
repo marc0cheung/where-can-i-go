@@ -124,7 +124,7 @@ fun SelectableMenuItem(
     )
 }
 
-private val GroupOuterCorner = 20.dp
+private val GroupOuterCorner = 16.dp
 private val GroupInnerCorner = 4.dp
 
 /** Shape of item [index] in a grouped list of [count] items: large outer corners, small inner ones. */
@@ -147,9 +147,9 @@ fun EmptyState(icon: Int, title: String, body: String? = null, modifier: Modifie
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
+        Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
             Box(Modifier.size(64.dp), contentAlignment = Alignment.Center) {
-                AppIcon(icon, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                AppIcon(icon, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)

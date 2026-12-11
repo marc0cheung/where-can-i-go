@@ -20,11 +20,11 @@ enum class VisaCategory(
     @param:StringRes val label: Int,
     val color: Color,
 ) {
-    VisaFree("visa_free", R.string.visa_free, Color(0.16f, 0.42f, 0.42f)),
-    VisaOnArrival("visa_on_arrival", R.string.visa_on_arrival, Color(0.28f, 0.55f, 0.55f)),
-    Eta("eta", R.string.eta, Color(0.38f, 0.62f, 0.68f)),
-    MyVisa("my_visa", R.string.my_visa, Color(0.55f, 0.72f, 0.58f)),
-    VisaRequired("visa_required", R.string.visa_required, Color(0.85f, 0.85f, 0.85f)),
+    VisaFree("visa_free", R.string.visa_free, Color(0xFF2F7A57)),
+    VisaOnArrival("visa_on_arrival", R.string.visa_on_arrival, Color(0xFFC9822B)),
+    Eta("eta", R.string.eta, Color(0xFF3D75A8)),
+    MyVisa("my_visa", R.string.my_visa, Color(0xFF7B619E)),
+    VisaRequired("visa_required", R.string.visa_required, Color(0xFFB8B2A6)),
     ;
 
     companion object {

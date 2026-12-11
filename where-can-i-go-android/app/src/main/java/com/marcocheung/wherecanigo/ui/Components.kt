@@ -117,7 +117,8 @@ fun SectionLabel(text: String, modifier: Modifier = Modifier) {
         text,
         modifier = modifier.padding(start = 12.dp, bottom = 6.dp).semantics { heading() },
         style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.primary,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }
 

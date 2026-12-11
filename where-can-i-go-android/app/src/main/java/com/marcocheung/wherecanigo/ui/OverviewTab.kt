@@ -364,16 +364,16 @@ private fun StatCard(
         label = "stat-card-bg",
     )
     val borderColor by animateColorAsState(
-        if (selected) color else Color.Transparent,
+        if (selected) color else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
         animationSpec = tween(200),
         label = "stat-card-border",
     )
     Surface(
         onClick = onClick,
         modifier = modifier.testTag("stat-$label").semantics { this.selected = selected },
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(16.dp),
         color = container,
-        border = if (borderColor != Color.Transparent) BorderStroke(2.dp, borderColor) else null,
+        border = BorderStroke(if (selected) 2.dp else 1.dp, borderColor),
     ) {
         Box {
             Column(
@@ -386,7 +386,8 @@ private fun StatCard(
                     Text(
                         stringResource(label),
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -426,12 +427,12 @@ private fun FilterMenu(
         rememberTextMeasurer().measure(AnnotatedString(label), style = labelStyle, maxLines = 1).size.width.toDp()
     }
     val container by animateColorAsState(
-        if (active) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+        if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
         animationSpec = tween(200),
         label = "filter-menu-bg",
     )
     val contentColor by animateColorAsState(
-        if (active) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
+        if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
         animationSpec = tween(200),
         label = "filter-menu-fg",
     )
@@ -444,10 +445,13 @@ private fun FilterMenu(
         )
         Surface(
             onClick = { open = true },
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(14.dp),
             color = container,
             contentColor = contentColor,
-            border = if (active) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            border = BorderStroke(
+                if (active) 1.5.dp else 1.dp,
+                if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+            ),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(tag).semantics { selected = active },
         ) {
             Row(

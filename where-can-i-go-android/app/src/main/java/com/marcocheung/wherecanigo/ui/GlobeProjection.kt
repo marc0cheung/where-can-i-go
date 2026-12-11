@@ -1,0 +1,806 @@
+package com.marcocheung.wherecanigo.ui
+
+import android.content.Context
+import android.util.JsonReader
+import android.util.JsonToken
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.asin
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.ln
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+internal const val GLOBE_MIN_ZOOM = 0.35
+internal const val GLOBE_DEFAULT_ZOOM = 0.7
+internal const val GLOBE_TO_MAP_ZOOM = 2.35
+internal const val MAP_TO_GLOBE_ZOOM = 2.05
+internal const val MAP_MIN_ZOOM = 1.6
+
+internal data class GeoPoint(val longitude: Double, val latitude: Double)
+
+internal class GlobeRotationMatrix(
+    val m00: Float, val m01: Float, val m02: Float,
+    val m10: Float, val m11: Float, val m12: Float,
+    val m20: Float, val m21: Float, val m22: Float,
+) {
+    companion object {
+        fun fromCenter(latDeg: Double, lonDeg: Double): GlobeRotationMatrix {
+            val latRad = Math.toRadians(latDeg)
+            val lonRad = Math.toRadians(lonDeg)
+            val sinLat = sin(latRad).toFloat()
+            val cosLat = cos(latRad).toFloat()
+            val sinLon = sin(lonRad).toFloat()
+            val cosLon = cos(lonRad).toFloat()
+            return GlobeRotationMatrix(
+                m00 = cosLon, m01 = 0f, m02 = -sinLon,
+                m10 = -sinLat * sinLon, m11 = cosLat, m12 = -sinLat * cosLon,
+                m20 = cosLat * sinLon, m21 = sinLat, m22 = cosLat * cosLon,
+            )
+        }
+    }
+}
+
+internal object GlobeCameraMath {
+    private const val DEG_PER_RAD = 180.0 / PI
+
+    fun normalizeLongitude(lonDeg: Double): Double {
+        var wrapped = (lonDeg + 180.0) % 360.0
+        if (wrapped < 0.0) wrapped += 360.0
+        return wrapped - 180.0
+    }
+
+    fun clampLatitude(latDeg: Double): Double = latDeg.coerceIn(-85.0, 85.0)
+
+    /** Signed shortest longitudinal delta from [fromLon] to [toLon] in [-180, 180]. */
+    fun shortestLongitudeDelta(fromLon: Double, toLon: Double): Double =
+        normalizeLongitude(toLon - fromLon)
+
+    fun toUnitVector(lonDeg: Double, latDeg: Double): FloatArray {
+        val lonRad = Math.toRadians(lonDeg)
+        val latRad = Math.toRadians(latDeg)
+        val cosLat = cos(latRad)
+        return floatArrayOf(
+            (cosLat * sin(lonRad)).toFloat(),
+            sin(latRad).toFloat(),
+            (cosLat * cos(lonRad)).toFloat(),
+        )
+    }
+
+    /**
+     * Globe radius in pixels for a given [zoom] and viewport [minDimensionPx].
+     * At [GLOBE_DEFAULT_ZOOM] (0.7) the whole Earth fits comfortably with breathing room.
+     */
+    fun globeRadiusPx(zoom: Double, minDimensionPx: Float): Float {
+        val baseRadius = minDimensionPx * 0.41f
+        val scale = Math.pow(2.0, zoom - GLOBE_DEFAULT_ZOOM).toFloat()
+        return baseRadius * scale
+    }
+
+    /**
+     * Applies a single-finger drag of ([dxPx], [dyPx]) on a globe of radius [radiusPx].
+     * Dragging left (dx < 0) rotates eastbound (longitude increases, e.g. Asia -> Pacific -> Americas).
+     * Dragging down (dy > 0) tilts northward (latitude increases).
+     */
+    fun applyDrag(
+        latDeg: Double,
+        lonDeg: Double,
+        dxPx: Float,
+        dyPx: Float,
+        radiusPx: Float,
+    ): GeoPoint {
+        if (radiusPx <= 1f) return GeoPoint(lonDeg, latDeg)
+        val latRad = Math.toRadians(latDeg)
+        val cosLat = cos(latRad).coerceAtLeast(0.35)
+        val deltaLon = -(dxPx / radiusPx) * DEG_PER_RAD / cosLat
+        val deltaLat = (dyPx / radiusPx) * DEG_PER_RAD
+        return GeoPoint(
+            longitude = normalizeLongitude(lonDeg + deltaLon),
+            latitude = clampLatitude(latDeg + deltaLat),
+        )
+    }
+
+    /**
+     * Unprojects a screen point ([screenX], [screenY]) onto the **front hemisphere** of the globe.
+     * Returns null when the point is outside the globe disk; never returns a back-hemisphere point.
+     */
+    fun unproject(
+        screenX: Float,
+        screenY: Float,
+        centerX: Float,
+        centerY: Float,
+        radiusPx: Float,
+        centerLatDeg: Double,
+        centerLonDeg: Double,
+    ): GeoPoint? {
+        if (radiusPx <= 1f) return null
+        val xPrime = ((screenX - centerX) / radiusPx).toDouble()
+        val yPrime = ((centerY - screenY) / radiusPx).toDouble()
+        val r2 = xPrime * xPrime + yPrime * yPrime
+        if (r2 > 1.0) return null
+        val zPrime = sqrt((1.0 - r2).coerceAtLeast(0.0))
+
+        val latRad = Math.toRadians(centerLatDeg)
+        val lonRad = Math.toRadians(centerLonDeg)
+        val sinLat = sin(latRad)
+        val cosLat = cos(latRad)
+        val sinLon = sin(lonRad)
+        val cosLon = cos(lonRad)
+
+        // Inverse of M is M^T
+        val px = cosLon * xPrime - sinLat * sinLon * yPrime + cosLat * sinLon * zPrime
+        val py = cosLat * yPrime + sinLat * zPrime
+        val pz = -sinLon * xPrime - sinLat * cosLon * yPrime + cosLat * cosLon * zPrime
+
+        val lat = Math.toDegrees(asin(py.coerceIn(-1.0, 1.0)))
+        val lon = normalizeLongitude(Math.toDegrees(atan2(px, pz)))
+        return GeoPoint(lon, lat)
+    }
+
+    /** Preferred zoom level to frame a country's mainland bounds comfortably. */
+    fun preferredZoomForBounds(bounds: MainlandBounds): Double {
+        val latSpan = abs(bounds.north - bounds.south).coerceAtLeast(1.2)
+        val rawLonSpan = abs(bounds.east - bounds.west)
+        val lonSpan = (if (rawLonSpan > 180.0) 360.0 - rawLonSpan else rawLonSpan).coerceAtLeast(1.2)
+        val midLatRad = Math.toRadians(((bounds.north + bounds.south) * 0.5).coerceIn(-75.0, 75.0))
+        val effectiveLonSpan = lonSpan * cos(midLatRad).coerceAtLeast(0.25)
+        val maxSpan = max(latSpan, effectiveLonSpan)
+        val zoom = ln(165.0 / maxSpan) / ln(2.0)
+        return zoom.coerceIn(GLOBE_TO_MAP_ZOOM + 0.15, 6.5)
+    }
+}
+
+/**
+ * A single clipped visible chain along the front hemisphere, in normalized disk coordinates
+ * `(x', y')` where `x' in [-1, 1]` (right) and `y' in [-1, 1]` (up).
+ */
+internal class VisibleChain(
+    val coords: FloatArray, // interleaved (x', y')
+    val count: Int,
+    val entryAngleDeg: Float, // screen angle in degrees (clockwise from +X, Android Canvas convention)
+    val exitAngleDeg: Float,
+)
+
+/**
+ * A closed loop for filling a horizon-clipped polygon.
+ * Each segment is a [VisibleChain] followed by a CCW horizon arc (`arcSweepDeg <= 0`)
+ * from that chain's exit angle to the next chain's entry angle.
+ */
+internal data class ClippedFillSegment(
+    val chain: VisibleChain,
+    val arcStartDeg: Float,
+    val arcSweepDeg: Float,
+)
+
+internal sealed class HorizonClipResult {
+    data object AllHidden : HorizonClipResult()
+    class AllVisible(val coords: FloatArray, val count: Int) : HorizonClipResult()
+    class Clipped(
+        val strokeChains: List<VisibleChain>,
+        val fillLoops: List<List<ClippedFillSegment>>,
+    ) : HorizonClipResult()
+}
+
+internal object HorizonClipper {
+    private const val EPS = 1e-6f
+
+    /** Screen angle in degrees matching Android Canvas `arcTo` (0° = +X right, +90° = down, -90° = up). */
+    private fun screenAngleDeg(xPrime: Float, yPrime: Float): Float =
+        Math.toDegrees(atan2(-yPrime.toDouble(), xPrime.toDouble())).toFloat()
+
+    /** Positive CCW angular distance from [fromDeg] to [toDeg] in screen coords (decreasing angle). */
+    private fun ccwDeltaDeg(fromDeg: Float, toDeg: Float): Float {
+        var delta = (fromDeg - toDeg) % 360f
+        if (delta < 0f) delta += 360f
+        return delta
+    }
+
+    /**
+     * Clips a CCW closed ring of 3D unit vectors ([xyz], length = 3 * count) against the
+     * front hemisphere `z' >= 0`.
+     *
+     * Guarantees:
+     * - Border strokes (`strokeChains`) only contain front-hemisphere segments and stop cleanly on `r = 1`.
+     * - Filled regions (`fillLoops`) connect exits to entries strictly along the horizon circle (`r = 1`)
+     *   using CCW arcs, preventing stray chords across the ocean.
+     */
+    fun clipRing(
+        xyz: FloatArray,
+        rot: GlobeRotationMatrix,
+        scratch: FloatArray? = null,
+    ): HorizonClipResult {
+        val n = xyz.size / 3
+        if (n < 3) return HorizonClipResult.AllHidden
+
+        val projected = if (scratch != null && scratch.size >= xyz.size) scratch else FloatArray(xyz.size)
+        var anyVisible = false
+        var anyHidden = false
+
+        var j = 0
+        for (i in 0 until n) {
+            val x = xyz[j]
+            val y = xyz[j + 1]
+            val z = xyz[j + 2]
+            val xp = rot.m00 * x + rot.m01 * y + rot.m02 * z
+            val yp = rot.m10 * x + rot.m11 * y + rot.m12 * z
+            val zp = rot.m20 * x + rot.m21 * y + rot.m22 * z
+            projected[j] = xp
+            projected[j + 1] = yp
+            projected[j + 2] = zp
+            if (zp >= 0f) anyVisible = true else anyHidden = true
+            j += 3
+        }
+
+        if (!anyVisible) return HorizonClipResult.AllHidden
+
+        if (!anyHidden) {
+            val out = FloatArray(n * 2)
+            var s = 0
+            var d = 0
+            for (i in 0 until n) {
+                out[d] = projected[s]
+                out[d + 1] = projected[s + 1]
+                s += 3
+                d += 2
+            }
+            return HorizonClipResult.AllVisible(out, n)
+        }
+
+        // Mixed: find a hidden vertex to start from so every visible chain is contiguous (never split across index 0).
+        var startIdx = 0
+        for (i in 0 until n) {
+            if (projected[i * 3 + 2] < 0f) {
+                startIdx = i
+                break
+            }
+        }
+
+        val chains = mutableListOf<VisibleChain>()
+        var inChain = false
+        val chainBuf = FloatArray((n + 2) * 2)
+        var chainCount = 0
+        var entryAngle = 0f
+
+        fun appendPoint(px: Float, py: Float) {
+            val idx = chainCount * 2
+            chainBuf[idx] = px
+            chainBuf[idx + 1] = py
+            chainCount++
+        }
+
+        fun horizonIntersection(idxA: Int, idxB: Int): Pair<Float, Float> {
+            val a = idxA * 3
+            val b = idxB * 3
+            val za = projected[a + 2]
+            val zb = projected[b + 2]
+            val denom = za - zb
+            val t = if (abs(denom) < EPS) 0.5f else (za / denom).coerceIn(0f, 1f)
+            val hx = projected[a] + t * (projected[b] - projected[a])
+            val hy = projected[a + 1] + t * (projected[b + 1] - projected[a + 1])
+            val len = sqrt(hx * hx + hy * hy)
+            return if (len > EPS) (hx / len) to (hy / len) else 1f to 0f
+        }
+
+        for (step in 0 until n) {
+            val curr = (startIdx + step) % n
+            val next = (curr + 1) % n
+            val zCurr = projected[curr * 3 + 2]
+            val zNext = projected[next * 3 + 2]
+
+            if (zCurr < 0f && zNext >= 0f) {
+                // Entering front hemisphere
+                val (hx, hy) = horizonIntersection(curr, next)
+                chainCount = 0
+                inChain = true
+                entryAngle = screenAngleDeg(hx, hy)
+                appendPoint(hx, hy)
+                appendPoint(projected[next * 3], projected[next * 3 + 1])
+            } else if (zCurr >= 0f && zNext >= 0f && inChain) {
+                // Continuing inside front hemisphere
+                appendPoint(projected[next * 3], projected[next * 3 + 1])
+            } else if (zCurr >= 0f && zNext < 0f && inChain) {
+                // Exiting front hemisphere
+                val (hx, hy) = horizonIntersection(curr, next)
+                appendPoint(hx, hy)
+                val exitAngle = screenAngleDeg(hx, hy)
+                chains.add(
+                    VisibleChain(
+                        coords = chainBuf.copyOf(chainCount * 2),
+                        count = chainCount,
+                        entryAngleDeg = entryAngle,
+                        exitAngleDeg = exitAngle,
+                    ),
+                )
+                inChain = false
+            }
+        }
+
+        if (chains.isEmpty()) return HorizonClipResult.AllHidden
+
+        val fillLoops = stitchChainsAlongHorizon(chains)
+        return HorizonClipResult.Clipped(strokeChains = chains, fillLoops = fillLoops)
+    }
+
+    /**
+     * Pairs each chain's exit on the horizon with the nearest entry encountered when
+     * traveling CCW along the horizon circle (decreasing screen angle).
+     */
+    private fun stitchChainsAlongHorizon(chains: List<VisibleChain>): List<List<ClippedFillSegment>> {
+        val k = chains.size
+        if (k == 1) {
+            val c = chains[0]
+            val sweep = -ccwDeltaDeg(c.exitAngleDeg, c.entryAngleDeg)
+            return listOf(listOf(ClippedFillSegment(c, c.exitAngleDeg, sweep)))
+        }
+
+        // For each exit i, find the entry j with minimal positive CCW distance from exit_i.
+        val nextChain = IntArray(k)
+        val arcSweeps = FloatArray(k)
+        val entryUsed = BooleanArray(k)
+        for (i in 0 until k) {
+            var bestJ = -1
+            var bestDelta = Float.MAX_VALUE
+            val exitAngle = chains[i].exitAngleDeg
+            for (j in 0 until k) {
+                if (entryUsed[j]) continue
+                val delta = ccwDeltaDeg(exitAngle, chains[j].entryAngleDeg)
+                if (delta < bestDelta) {
+                    bestDelta = delta
+                    bestJ = j
+                }
+            }
+            if (bestJ == -1) {
+                bestJ = i
+                bestDelta = ccwDeltaDeg(exitAngle, chains[i].entryAngleDeg)
+            }
+            entryUsed[bestJ] = true
+            nextChain[i] = bestJ
+            arcSweeps[i] = -bestDelta
+        }
+
+        val visited = BooleanArray(k)
+        val loops = mutableListOf<List<ClippedFillSegment>>()
+        for (start in 0 until k) {
+            if (visited[start]) continue
+            val loop = mutableListOf<ClippedFillSegment>()
+            var curr = start
+            while (!visited[curr]) {
+                visited[curr] = true
+                loop.add(ClippedFillSegment(chains[curr], chains[curr].exitAngleDeg, arcSweeps[curr]))
+                curr = nextChain[curr]
+            }
+            if (loop.isNotEmpty()) loops.add(loop)
+        }
+        return loops
+    }
+}
+
+internal class GlobeRing(
+    val xyz: FloatArray,
+    val lonLat: FloatArray,
+    val minLon: Float,
+    val maxLon: Float,
+    val minLat: Float,
+    val maxLat: Float,
+    val centerX: Float,
+    val centerY: Float,
+    val centerZ: Float,
+    val cosBoundingRadius: Float,
+    val area: Double,
+) {
+    /** Fast 1-dot-product check: returns false if the entire ring is guaranteed on the back hemisphere. */
+    fun mayBeVisible(rot: GlobeRotationMatrix): Boolean {
+        val cz = rot.m20 * centerX + rot.m21 * centerY + rot.m22 * centerZ
+        // Visible if angular distance from center to front pole < pi/2 + boundingRadius,
+        // i.e. cz > -sin(boundingRadius) = -sqrt(1 - cos^2).
+        val sinBound = sqrt((1f - cosBoundingRadius * cosBoundingRadius).coerceAtLeast(0f))
+        return cz >= -sinBound - 0.02f
+    }
+
+    /** Exact planar ray-casting point-in-polygon test on unwrapped lon/lat coordinates. */
+    fun containsGeoPoint(lonDeg: Double, latDeg: Double): Boolean {
+        if (latDeg < minLat || latDeg > maxLat) return false
+        // Shift query longitude by -360, 0, or +360 to match this ring's unwrapped longitude span.
+        var queryLon = lonDeg
+        if (queryLon < minLon) queryLon += 360.0
+        if (queryLon > maxLon) queryLon -= 360.0
+        if (queryLon < minLon || queryLon > maxLon) return false
+
+        val count = lonLat.size / 2
+        var inside = false
+        var prevIdx = (count - 1) * 2
+        for (i in 0 until count) {
+            val currIdx = i * 2
+            val ax = lonLat[prevIdx].toDouble()
+            val ay = lonLat[prevIdx + 1].toDouble()
+            val bx = lonLat[currIdx].toDouble()
+            val by = lonLat[currIdx + 1].toDouble()
+            if ((ay > latDeg) != (by > latDeg) &&
+                queryLon < (bx - ax) * (latDeg - ay) / (by - ay) + ax
+            ) {
+                inside = !inside
+            }
+            prevIdx = currIdx
+        }
+        return inside
+    }
+}
+
+internal class GlobeCountry(
+    val code: String,
+    val rings: List<GlobeRing>,
+    val totalArea: Double,
+    val markerLon: Double,
+    val markerLat: Double,
+    val markerX: Float,
+    val markerY: Float,
+    val markerZ: Float,
+    val mainland: MainlandBounds?,
+)
+
+internal object GlobeGeometryLoader {
+    private const val SIMPLIFY_TOLERANCE_DEG = 0.28f
+    private const val MIN_ISLET_SPAN_DEG = 0.14f
+
+    @Volatile
+    private var cached: List<GlobeCountry>? = null
+
+    @Synchronized
+    fun load(context: Context): List<GlobeCountry> {
+        cached?.let { return it }
+        val byCode = LinkedHashMap<String, MutableList<List<Pair<Float, Float>>>>()
+
+        JsonReader(context.assets.open("world-countries.geojson").reader()).use { reader ->
+            reader.beginObject()
+            while (reader.hasNext()) {
+                if (reader.nextName() != "features") {
+                    reader.skipValue()
+                    continue
+                }
+                reader.beginArray()
+                while (reader.hasNext()) {
+                    var code: String? = null
+                    val featureOuterRings = mutableListOf<List<Pair<Float, Float>>>()
+                    reader.beginObject()
+                    while (reader.hasNext()) {
+                        when (reader.nextName()) {
+                            "properties" -> code = readMapCountryCode(reader)
+                            "geometry" -> readGeometryOuterRings(reader, featureOuterRings)
+                            else -> reader.skipValue()
+                        }
+                    }
+                    reader.endObject()
+                    if (code != null && featureOuterRings.isNotEmpty()) {
+                        byCode.getOrPut(code) { mutableListOf() }.addAll(featureOuterRings)
+                    }
+                }
+                reader.endArray()
+            }
+            reader.endObject()
+        }
+
+        val countries = byCode.mapNotNull { (code, rawRings) ->
+            buildGlobeCountry(code, rawRings)
+        }.sortedByDescending { it.totalArea } // Draw larger countries first so enclaves appear on top
+
+        cached = countries
+        return countries
+    }
+
+    /**
+     * Hit-tests a front-hemisphere geographic point against [countries].
+     * Tests smallest-area countries first so enclaves (e.g. Lesotho, San Marino) win over enclosing countries.
+     */
+    fun findCountryAt(lonDeg: Double, latDeg: Double, countries: List<GlobeCountry>): String? {
+        for (i in countries.lastIndex downTo 0) {
+            val country = countries[i]
+            for (ring in country.rings) {
+                if (ring.containsGeoPoint(lonDeg, latDeg)) return country.code
+            }
+        }
+        return null
+    }
+
+    internal fun buildGlobeRing(rawPoints: List<Pair<Float, Float>>, simplifyToleranceDeg: Float): GlobeRing? {
+        if (rawPoints.size < 3) return null
+        val simplified = simplifyRing(rawPoints, simplifyToleranceDeg)
+        if (simplified.size < 3) return null
+
+        // Unwrap longitudes consecutively so antimeridian-crossing rings stay continuous.
+        val unwrapped = ArrayList<Pair<Float, Float>>(simplified.size)
+        var prevLon = simplified[0].first
+        unwrapped.add(prevLon to simplified[0].second)
+        for (i in 1 until simplified.size) {
+            var lon = simplified[i].first
+            while (lon - prevLon > 180f) lon -= 360f
+            while (lon - prevLon < -180f) lon += 360f
+            unwrapped.add(lon to simplified[i].second)
+            prevLon = lon
+        }
+
+        // Compute signed area in unwrapped (lon, lat); enforce CCW (signedArea > 0).
+        var signedArea2 = 0.0
+        for (i in unwrapped.indices) {
+            val a = unwrapped[i]
+            val b = unwrapped[(i + 1) % unwrapped.size]
+            signedArea2 += a.first.toDouble() * b.second.toDouble() - b.first.toDouble() * a.second.toDouble()
+        }
+        val ordered = if (signedArea2 < 0.0) unwrapped.asReversed() else unwrapped
+        val area = abs(signedArea2) * 0.5
+
+        val n = ordered.size
+        val xyz = FloatArray(n * 3)
+        val lonLat = FloatArray(n * 2)
+        var minLon = Float.POSITIVE_INFINITY
+        var maxLon = Float.NEGATIVE_INFINITY
+        var minLat = Float.POSITIVE_INFINITY
+        var maxLat = Float.NEGATIVE_INFINITY
+        var sx = 0.0
+        var sy = 0.0
+        var sz = 0.0
+
+        for (i in 0 until n) {
+            val (lon, lat) = ordered[i]
+            lonLat[i * 2] = lon
+            lonLat[i * 2 + 1] = lat
+            if (lon < minLon) minLon = lon
+            if (lon > maxLon) maxLon = lon
+            if (lat < minLat) minLat = lat
+            if (lat > maxLat) maxLat = lat
+
+            val lonRad = Math.toRadians(lon.toDouble())
+            val latRad = Math.toRadians(lat.toDouble())
+            val cosLat = cos(latRad)
+            val x = (cosLat * sin(lonRad)).toFloat()
+            val y = sin(latRad).toFloat()
+            val z = (cosLat * cos(lonRad)).toFloat()
+            xyz[i * 3] = x
+            xyz[i * 3 + 1] = y
+            xyz[i * 3 + 2] = z
+            sx += x
+            sy += y
+            sz += z
+        }
+
+        val cLen = sqrt(sx * sx + sy * sy + sz * sz)
+        val cx: Float
+        val cy: Float
+        val cz: Float
+        val cosBound: Float
+        if (cLen > 1e-4) {
+            cx = (sx / cLen).toFloat()
+            cy = (sy / cLen).toFloat()
+            cz = (sz / cLen).toFloat()
+            var minDot = 1f
+            for (i in 0 until n) {
+                val dot = xyz[i * 3] * cx + xyz[i * 3 + 1] * cy + xyz[i * 3 + 2] * cz
+                if (dot < minDot) minDot = dot
+            }
+            cosBound = minDot.coerceIn(-1f, 1f)
+        } else {
+            // Very large ring spanning opposite sides of the sphere -> never cull.
+            cx = 0f; cy = 0f; cz = 1f; cosBound = -1f
+        }
+
+        return GlobeRing(
+            xyz = xyz,
+            lonLat = lonLat,
+            minLon = minLon,
+            maxLon = maxLon,
+            minLat = minLat,
+            maxLat = maxLat,
+            centerX = cx,
+            centerY = cy,
+            centerZ = cz,
+            cosBoundingRadius = cosBound,
+            area = area,
+        )
+    }
+
+    private fun buildGlobeCountry(
+        code: String,
+        rawRings: List<List<Pair<Float, Float>>>,
+    ): GlobeCountry? {
+        // Keep significant rings; always preserve the largest ring so tiny countries stay visible.
+        val ringsWithSpan = rawRings.map { ring ->
+            val minLon = ring.minOf { it.first }
+            val maxLon = ring.maxOf { it.first }
+            val minLat = ring.minOf { it.second }
+            val maxLat = ring.maxOf { it.second }
+            val span = max(maxLon - minLon, maxLat - minLat)
+            ring to span
+        }
+        val largestSpan = ringsWithSpan.maxOfOrNull { it.second } ?: return null
+        val kept = mutableListOf<GlobeRing>()
+        for ((raw, span) in ringsWithSpan) {
+            val isLargest = span >= largestSpan - 1e-4f
+            if (!isLargest && span < MIN_ISLET_SPAN_DEG) continue
+            val tol = if (span < 1.2f) 0.04f else SIMPLIFY_TOLERANCE_DEG
+            buildGlobeRing(raw, tol)?.let(kept::add)
+        }
+        if (kept.isEmpty()) return null
+
+        val mainRing = kept.maxBy { it.area }
+        val totalArea = kept.sumOf { it.area }
+        val rawWest = mainRing.minLon.toDouble().coerceIn(-180.0, 180.0)
+        val rawEast = mainRing.maxLon.toDouble().coerceIn(-180.0, 180.0)
+        val mainland = MainlandBounds(
+            north = mainRing.maxLat.toDouble().coerceIn(-85.0, 85.0),
+            east = max(rawEast, rawWest),
+            south = mainRing.minLat.toDouble().coerceIn(-85.0, 85.0),
+            west = min(rawEast, rawWest),
+        )
+        val marker = representativePoint(mainRing)
+        val markerVec = GlobeCameraMath.toUnitVector(marker.longitude, marker.latitude)
+        return GlobeCountry(
+            code = code,
+            rings = kept,
+            totalArea = totalArea,
+            markerLon = marker.longitude,
+            markerLat = marker.latitude,
+            markerX = markerVec[0],
+            markerY = markerVec[1],
+            markerZ = markerVec[2],
+            mainland = mainland,
+        )
+    }
+
+    private fun representativePoint(ring: GlobeRing): GeoPoint {
+        val midLon = (ring.minLon + ring.maxLon) * 0.5
+        val midLat = (ring.minLat + ring.maxLat) * 0.5
+        if (ring.containsGeoPoint(midLon, midLat)) {
+            return GeoPoint(GlobeCameraMath.normalizeLongitude(midLon), midLat)
+        }
+        // Sample a small grid inside bounding box to find an interior point.
+        for (row in 1..7) {
+            val lat = ring.minLat + (ring.maxLat - ring.minLat) * (row / 8.0)
+            for (col in 1..7) {
+                val lon = ring.minLon + (ring.maxLon - ring.minLon) * (col / 8.0)
+                if (ring.containsGeoPoint(lon, lat)) {
+                    return GeoPoint(GlobeCameraMath.normalizeLongitude(lon), lat)
+                }
+            }
+        }
+        return GeoPoint(
+            GlobeCameraMath.normalizeLongitude(ring.lonLat[0].toDouble()),
+            ring.lonLat[1].toDouble(),
+        )
+    }
+
+    private fun simplifyRing(
+        ring: List<Pair<Float, Float>>,
+        tolDeg: Float,
+    ): List<Pair<Float, Float>> {
+        if (ring.size <= 6 || tolDeg <= 0f) return ring
+        val tol2 = tolDeg * tolDeg
+        val out = ArrayList<Pair<Float, Float>>(ring.size / 4 + 4)
+        var last = ring[0]
+        out.add(last)
+        for (i in 1 until ring.size - 1) {
+            val p = ring[i]
+            val dx = p.first - last.first
+            val dy = p.second - last.second
+            if (dx * dx + dy * dy >= tol2) {
+                out.add(p)
+                last = p
+            }
+        }
+        return if (out.size >= 3) out else ring.take(max(3, min(ring.size, 6)))
+    }
+
+    private fun readGeometryOuterRings(
+        reader: JsonReader,
+        outRings: MutableList<List<Pair<Float, Float>>>,
+    ) {
+        if (reader.peek() == JsonToken.NULL) {
+            reader.skipValue()
+            return
+        }
+        var type: String? = null
+        reader.beginObject()
+        while (reader.hasNext()) {
+            when (reader.nextName()) {
+                "type" -> type = reader.nextString()
+                "coordinates" -> when (type) {
+                    "Polygon" -> readPolygonOuterRing(reader, outRings)
+                    "MultiPolygon" -> {
+                        reader.beginArray()
+                        while (reader.hasNext()) readPolygonOuterRing(reader, outRings)
+                        reader.endArray()
+                    }
+                    else -> readUnknownCoordinateDepth(reader, outRings)
+                }
+                else -> reader.skipValue()
+            }
+        }
+        reader.endObject()
+    }
+
+    private fun readPolygonOuterRing(
+        reader: JsonReader,
+        outRings: MutableList<List<Pair<Float, Float>>>,
+    ) {
+        reader.beginArray()
+        var isOuter = true
+        while (reader.hasNext()) {
+            if (isOuter) {
+                val ring = readCoordinateRing(reader)
+                if (ring.size >= 3) outRings.add(ring)
+                isOuter = false
+            } else {
+                reader.skipValue()
+            }
+        }
+        reader.endArray()
+    }
+
+    private fun readUnknownCoordinateDepth(
+        reader: JsonReader,
+        outRings: MutableList<List<Pair<Float, Float>>>,
+    ) {
+        // Fallback if "coordinates" appears before "type" in JSON
+        reader.beginArray()
+        if (!reader.hasNext()) {
+            reader.endArray()
+            return
+        }
+        // Peek depth: Polygon = [[[lon,lat],...]], MultiPolygon = [[[[lon,lat],...]]]
+        reader.beginArray()
+        if (reader.hasNext() && reader.peek() == JsonToken.BEGIN_ARRAY) {
+            reader.beginArray()
+            if (reader.hasNext() && reader.peek() == JsonToken.NUMBER) {
+                // This was a Polygon's outer ring's first point!
+                val ring = mutableListOf<Pair<Float, Float>>()
+                val lon = reader.nextDouble().toFloat()
+                val lat = reader.nextDouble().toFloat()
+                while (reader.hasNext()) reader.skipValue()
+                reader.endArray()
+                ring.add(lon to lat)
+                while (reader.hasNext()) ring.add(readPoint(reader))
+                reader.endArray()
+                if (ring.size >= 3) outRings.add(ring)
+                while (reader.hasNext()) reader.skipValue() // holes
+                reader.endArray()
+                return
+            } else {
+                // MultiPolygon: we are inside polygon[0]'s outer ring
+                val ring = mutableListOf<Pair<Float, Float>>()
+                while (reader.hasNext()) ring.add(readPoint(reader))
+                reader.endArray()
+                if (ring.size >= 3) outRings.add(ring)
+                while (reader.hasNext()) reader.skipValue() // holes of polygon[0]
+                reader.endArray()
+                while (reader.hasNext()) readPolygonOuterRing(reader, outRings)
+                reader.endArray()
+                return
+            }
+        }
+        while (reader.hasNext()) reader.skipValue()
+        reader.endArray()
+        while (reader.hasNext()) reader.skipValue()
+        reader.endArray()
+    }
+
+    private fun readCoordinateRing(reader: JsonReader): List<Pair<Float, Float>> {
+        val ring = mutableListOf<Pair<Float, Float>>()
+        reader.beginArray()
+        while (reader.hasNext()) ring.add(readPoint(reader))
+        reader.endArray()
+        // Drop closing duplicate vertex if identical to first
+        if (ring.size > 1 && ring.first() == ring.last()) ring.removeAt(ring.lastIndex)
+        return ring
+    }
+
+    private fun readPoint(reader: JsonReader): Pair<Float, Float> {
+        reader.beginArray()
+        val lon = reader.nextDouble().toFloat()
+        val lat = reader.nextDouble().toFloat()
+        while (reader.hasNext()) reader.skipValue()
+        reader.endArray()
+        return lon to lat
+    }
+}

@@ -216,12 +216,13 @@ private fun ButtonCard(icon: Int, title: String, body: String?, tag: String, mod
     Surface(
         onClick = onClick,
         modifier = modifier.fillMaxHeight().testTag(tag),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(16.dp),
         color = listItemColor(),
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            AppIcon(icon, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
-            Text(title, style = MaterialTheme.typography.titleSmall)
+            AppIcon(icon, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             Text(
                 body ?: stringResource(R.string.tap_to_edit),
                 style = MaterialTheme.typography.bodyMedium,

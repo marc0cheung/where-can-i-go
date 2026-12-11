@@ -263,24 +263,23 @@ fun CountryCard(
                     contentDescription = stringResource(R.string.close))
             }
           }
-          Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer) {
-            Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                val title = if (source?.coverage == VisaCoverage.SchengenArea) {
-                    stringResource(R.string.schengen_issued_by, state.countriesByCode[source.countryCode]?.localizedName(locale) ?: source.countryCode)
-                } else stringResource(eligibility.category.label)
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Surface(shape = androidx.compose.foundation.shape.CircleShape, color = eligibility.category.color) {
-                        Spacer(Modifier.size(10.dp))
-                    }
-                    Text(title, style = MaterialTheme.typography.bodyMedium)
-                }
-                (source?.duration ?: entry?.duration)?.takeIf { it.isNotEmpty() }?.let {
-                    Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                }
-                source?.let {
-                    Text(stringResource(R.string.expires, formatDate(it.expiryDate)), color = it.expiryColor(state.referenceDate), style = MaterialTheme.typography.labelSmall)
-                }
-            }
+          androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+          Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+              val title = if (source?.coverage == VisaCoverage.SchengenArea) {
+                  stringResource(R.string.schengen_issued_by, state.countriesByCode[source.countryCode]?.localizedName(locale) ?: source.countryCode)
+              } else stringResource(eligibility.category.label)
+              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                  Surface(shape = androidx.compose.foundation.shape.CircleShape, color = eligibility.category.color) {
+                      Spacer(Modifier.size(10.dp))
+                  }
+                  Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+              }
+              (source?.duration ?: entry?.duration)?.takeIf { it.isNotEmpty() }?.let {
+                  Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+              }
+              source?.let {
+                  Text(stringResource(R.string.expires, formatDate(it.expiryDate)), color = it.expiryColor(state.referenceDate), style = MaterialTheme.typography.labelSmall)
+              }
           }
         }
     }

@@ -507,7 +507,7 @@ private fun PhoneContent(
             cameraBottomPadding = if (isSideSheet) {
                 if (actions.selectedCode != null) cardHeight + navInset + 24.dp else navInset + 24.dp
             } else {
-                settledVisibleHeight + cardHeight + 24.dp
+                settledVisibleHeight + if (actions.selectedCode != null) cardHeight + 16.dp else 12.dp
             },
             visitedCodes = actions.state.data.visitedCountryCodes,
         ) {
@@ -656,9 +656,10 @@ private fun FloatingNavBar(selected: Destination, onSelect: (Destination) -> Uni
     Surface(
         modifier = modifier.height(FloatingBarHeight),
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        shadowElevation = 6.dp,
-        tonalElevation = 2.dp,
+        color = listItemColor(),
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+        shadowElevation = 4.dp,
+        tonalElevation = 0.dp,
     ) {
         Row(
             Modifier.fillMaxHeight()
