@@ -137,7 +137,7 @@ fun groupedShape(index: Int, count: Int): Shape {
 /** Container colour for list items / cards placed on the panel's surfaceContainer. */
 @Composable
 fun listItemColor() = MaterialTheme.colorScheme.run {
-    if (surface.luminance() < onSurface.luminance()) surfaceContainerHighest else surfaceContainerLowest
+    if (LocalIsDarkTheme.current) surfaceContainerHighest else surfaceContainerLowest
 }
 
 @Composable

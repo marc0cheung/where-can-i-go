@@ -112,7 +112,7 @@ fun OverviewTab(
     var categories by rememberSaveable { mutableStateOf(emptySet<VisaCategory>()) }
     var continents by rememberSaveable { mutableStateOf(emptySet<Continent>()) }
     var visitStatus by rememberSaveable { mutableStateOf<VisitStatus?>(null) }
-    var confirmReset by remember { mutableStateOf(false) }
+    var confirmReset by rememberSaveable { mutableStateOf(false) }
     val data = state.data
     val hasFilters = categories.isNotEmpty() || continents.isNotEmpty() || visitStatus != null
     val vf = remember(data.defaultVisas) { data.defaultVisas.count { it.category == VisaCategory.VisaFree } }
@@ -120,7 +120,7 @@ fun OverviewTab(
     val eta = remember(data.defaultVisas) { data.defaultVisas.count { it.category == VisaCategory.Eta } }
     val mine = data.personalVisas.size
     val visited = data.visitedCountryCodes
-    val plannedCodes = remember(data.plannedTrips) { data.plannedTripRecords.map { it.countryCode }.toSet() }
+    val plannedCodes = remember(data.plannedTripRecords) { data.plannedTripRecords.map { it.countryCode }.toSet() }
     val countries = remember(state.countries, data, search, locale, categories, continents, visitStatus, visited) {
         val query = search.trim()
         state.countries.filter { country ->
@@ -208,11 +208,11 @@ fun OverviewTab(
                             tag = "filter-entry",
                             modifier = Modifier.weight(1f),
                         ) {
-                            CheckItem(stringResource(R.string.all_entry_requirements), categories.isEmpty()) { categories = emptySet() }
+                            SelectableMenuItem(stringResource(R.string.all_entry_requirements), categories.isEmpty(), onClick = { categories = emptySet() })
                             HorizontalDivider()
                             VisaCategory.entries.forEach { category ->
                                 val label = if (category == VisaCategory.MyVisa) R.string.my_visas else category.label
-                                CheckItem(stringResource(label), category in categories) { toggle(category) }
+                                SelectableMenuItem(stringResource(label), category in categories, onClick = { toggle(category) })
                             }
                         }
                         FilterMenu(
@@ -223,12 +223,12 @@ fun OverviewTab(
                             tag = "filter-continent",
                             modifier = Modifier.weight(1f),
                         ) {
-                            CheckItem(stringResource(R.string.all_continents), continents.isEmpty()) { continents = emptySet() }
+                            SelectableMenuItem(stringResource(R.string.all_continents), continents.isEmpty(), onClick = { continents = emptySet() })
                             HorizontalDivider()
                             Continent.entries.forEach { continent ->
-                                CheckItem(stringResource(continent.label), continent in continents) {
+                                SelectableMenuItem(stringResource(continent.label), continent in continents, onClick = {
                                     continents = if (continent in continents) continents - continent else continents + continent
-                                }
+                                })
                             }
                         }
                         FilterMenu(
@@ -239,10 +239,10 @@ fun OverviewTab(
                             tag = "filter-visited",
                             modifier = Modifier.weight(1f),
                         ) {
-                            RadioItem(stringResource(R.string.all_visit_statuses), visitStatus == null) { visitStatus = null }
+                            SelectableMenuItem(stringResource(R.string.all_visit_statuses), visitStatus == null, onClick = { visitStatus = null })
                             HorizontalDivider()
                             VisitStatus.entries.forEach { status ->
-                                RadioItem(stringResource(status.label), visitStatus == status) { visitStatus = status }
+                                SelectableMenuItem(stringResource(status.label), visitStatus == status, onClick = { visitStatus = status })
                             }
                         }
                         Box(Modifier.width(clearWidth).height(48.dp).clip(CircleShape)) {
@@ -336,7 +336,15 @@ fun SearchField(value: String, onValueChange: (String) -> Unit, modifier: Modifi
         placeholder = { Text(stringResource(R.string.search_countries)) },
         leadingIcon = { AppIcon(R.drawable.ic_search, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
         trailingIcon = if (value.isNotEmpty()) {
-            { IconButton(onClick = { onValueChange("") }) { AppIcon(R.drawable.ic_clear, Modifier.size(18.dp)) } }
+            {
+                IconButton(onClick = { onValueChange("") }) {
+                    Icon(
+                        painterResource(R.drawable.ic_clear),
+                        contentDescription = stringResource(R.string.clear_search),
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
         } else null,
         singleLine = true,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, autoCorrectEnabled = false),
@@ -479,16 +487,6 @@ private fun FilterMenu(
     }
 }
 
-@Composable
-private fun CheckItem(text: String, checked: Boolean, onClick: () -> Unit) {
-    SelectableMenuItem(text = text, selected = checked, onClick = onClick)
-}
-
-@Composable
-private fun RadioItem(text: String, selected: Boolean, onClick: () -> Unit) {
-    SelectableMenuItem(text = text, selected = selected, onClick = onClick)
-}
-
 /** Trailing swipe action that triggers instead of dismissing, like iOS `swipeActions`. */
 @Composable
 fun LocateSwipe(onLocate: () -> Unit, shape: Shape = MaterialTheme.shapes.large, content: @Composable () -> Unit) {
@@ -532,16 +530,13 @@ private fun CountryRow(state: AppState, country: Country, hasPlans: Boolean, mod
     val wishlistLabel = stringResource(if (hasPlans) R.string.review_wishlist else R.string.add_wishlist)
     val locale = currentLocale()
     val eligibility = state.eligibility(country.code)
-    val entry = state.data.defaultVisas.firstOrNull { it.countryCode == country.code }
+    val entry = state.data.defaultVisasByCode[country.code]
     val remark = if (entry?.remark?.isNotBlank() == true) " - ${stringResource(R.string.see_remark)}" else ""
     val source = eligibility.sourceVisa
     val subtitle = when {
         source != null -> {
             val label = if (source.coverage == VisaCoverage.SchengenArea) {
-                stringResource(
-                    R.string.schengen_issued_by,
-                    state.countriesByCode[source.countryCode]?.localizedName(locale) ?: source.countryCode,
-                )
+                stringResource(R.string.schengen_issued_by, state.countryName(source.countryCode, locale))
             } else source.visaType
             "$label · ${source.duration} · ${stringResource(R.string.expires, formatDate(source.expiryDate))}$remark"
         }
@@ -619,7 +614,7 @@ fun EntryPolicySheet(state: AppState, initialCode: String, onDismiss: () -> Unit
     val locale = currentLocale()
     var code by rememberSaveable { mutableStateOf(initialCode) }
     var picking by rememberSaveable { mutableStateOf(false) }
-    val originalEntry = state.data.defaultVisas.firstOrNull { it.countryCode == code }
+    val originalEntry = state.data.defaultVisasByCode[code]
     val originalVisa = state.data.personalVisas.firstOrNull { it.countryCode == code }
     var category by rememberSaveable(code) { mutableStateOf(originalEntry?.category ?: VisaCategory.VisaRequired) }
     var duration by rememberSaveable(code) { mutableStateOf(originalEntry?.duration.orEmpty()) }
@@ -645,7 +640,7 @@ fun EntryPolicySheet(state: AppState, initialCode: String, onDismiss: () -> Unit
                 val entry = if (!hasPolicyChanges) originalEntry else if (category == VisaCategory.VisaRequired) null else {
                     DefaultVisaEntry(code, category, duration.ifEmpty { null }, remark.takeIf { it.isNotBlank() })
                 }
-                val updatedVisa = if (hasVisaChanges && originalVisa != null) visa.toVisa(originalVisa.id, code) else null
+                val updatedVisa = if (hasVisaChanges) visa.toVisa(originalVisa.id, code) else null
                 if (state.saveEntryPolicy(code, entry, updatedVisa)) onDismiss()
             }
         },
@@ -656,20 +651,13 @@ fun EntryPolicySheet(state: AppState, initialCode: String, onDismiss: () -> Unit
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Column {
-                SectionLabel(stringResource(R.string.country_caps))
-                Surface(
-                    onClick = { picking = true },
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    modifier = Modifier.testTag("policy-country"),
-                ) {
-                    Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(country?.let { "${it.flag}  ${it.localizedName(locale)}" } ?: stringResource(R.string.select_a_country), Modifier.weight(1f))
-                        AppIcon(R.drawable.ic_chevron_right, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
+            CountryPickerCard(
+                state = state,
+                code = code,
+                label = stringResource(R.string.country_caps),
+                testTag = "policy-country",
+                onClick = { picking = true },
+            )
             Column {
                 SectionLabel(stringResource(R.string.entry_policy_type))
                 val options = listOf(
@@ -690,13 +678,17 @@ fun EntryPolicySheet(state: AppState, initialCode: String, onDismiss: () -> Unit
                     }
                 }
             }
-            Column {
-                SectionLabel(stringResource(R.string.duration_caps))
-                FormCard { FormTextField(duration, { duration = it }, stringResource(R.string.duration_hint), Modifier.testTag("policy-duration"), clearable = true) }
-            }
-            Column {
-                SectionLabel(stringResource(R.string.remark_caps))
-                FormCard { FormTextField(remark, { remark = it }, stringResource(R.string.remark_hint), Modifier.testTag("policy-remark"), singleLine = false) }
+            AnimatedVisibility(visible = category != VisaCategory.VisaRequired) {
+                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Column {
+                        SectionLabel(stringResource(R.string.duration_caps))
+                        FormCard { FormTextField(duration, { duration = it }, stringResource(R.string.duration_hint), Modifier.testTag("policy-duration"), clearable = true) }
+                    }
+                    Column {
+                        SectionLabel(stringResource(R.string.remark_caps))
+                        FormCard { FormTextField(remark, { remark = it }, stringResource(R.string.remark_hint), Modifier.testTag("policy-remark"), singleLine = false) }
+                    }
+                }
             }
             if (originalEntry != null && originalEntry == state.bundledEntry(code)) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

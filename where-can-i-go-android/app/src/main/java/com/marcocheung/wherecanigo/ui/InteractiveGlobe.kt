@@ -27,25 +27,148 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.ln
 import kotlin.math.min
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 private val GraticuleLatitudes = doubleArrayOf(-60.0, -30.0, 0.0, 30.0, 60.0)
 private val GraticuleLongitudes = doubleArrayOf(-150.0, -120.0, -90.0, -60.0, -30.0, 0.0, 30.0, 60.0, 90.0, 120.0, 150.0, 180.0)
+private const val GRATICULE_LON_STEPS = 72
+private const val GRATICULE_LAT_STEPS = 36
+
+/** Precomputed unit-sphere vectors for all parallels and meridians (zero per-frame trig). */
+private val GraticuleCurves: Array<FloatArray> = buildList {
+    for (latDeg in GraticuleLatitudes) {
+        val latRad = latDeg * PI / 180.0
+        val sinLat = sin(latRad).toFloat()
+        val cosLat = cos(latRad).toFloat()
+        val pts = FloatArray((GRATICULE_LON_STEPS + 1) * 3)
+        for (s in 0..GRATICULE_LON_STEPS) {
+            val lonRad = (-180.0 + s * (360.0 / GRATICULE_LON_STEPS)) * PI / 180.0
+            pts[s * 3] = (cosLat * sin(lonRad)).toFloat()
+            pts[s * 3 + 1] = sinLat
+            pts[s * 3 + 2] = (cosLat * cos(lonRad)).toFloat()
+        }
+        add(pts)
+    }
+    for (lonDeg in GraticuleLongitudes) {
+        val lonRad = lonDeg * PI / 180.0
+        val sinLon = sin(lonRad).toFloat()
+        val cosLon = cos(lonRad).toFloat()
+        val pts = FloatArray((GRATICULE_LAT_STEPS + 1) * 3)
+        for (s in 0..GRATICULE_LAT_STEPS) {
+            val latRad = (-90.0 + s * (180.0 / GRATICULE_LAT_STEPS)) * PI / 180.0
+            val cosLat = cos(latRad).toFloat()
+            pts[s * 3] = cosLat * sinLon
+            pts[s * 3 + 1] = sin(latRad).toFloat()
+            pts[s * 3 + 2] = cosLat * cosLon
+        }
+        add(pts)
+    }
+}.toTypedArray()
+
 private const val INERTIA_MIN_START_SPEED_PX = 80f
 private const val INERTIA_MAX_START_SPEED_PX = 6000f
 private const val INERTIA_STOP_SPEED_PX = 12f
 private const val INERTIA_FRICTION_PER_SEC = 2.8f
 private const val INERTIA_MAX_RELEASE_PAUSE_MS = 100L
+
+private class JobHolder(var job: Job? = null) {
+    fun cancel() {
+        job?.cancel()
+        job = null
+    }
+}
+
+private class GlobeBrushCache {
+    private var width = -1f
+    private var height = -1f
+    private var cx = -1f
+    private var cy = -1f
+    private var radius = -1f
+    private var isDark = false
+    private var centerColor = Color.Unspecified
+    private var edgeColor = Color.Unspecified
+    private var rimColor = Color.Unspecified
+
+    lateinit var backdrop: Brush
+    lateinit var shadow: Brush
+    lateinit var halo: Brush
+    lateinit var shading: Brush
+    var shadowCenter: Offset = Offset.Zero
+    var center: Offset = Offset.Zero
+    var shadowRadius = 0f
+    var haloRadius = 0f
+
+    fun update(
+        width: Float,
+        height: Float,
+        cx: Float,
+        cy: Float,
+        radius: Float,
+        isDark: Boolean,
+        backdropCenter: Color,
+        backdropEdge: Color,
+        rimColor: Color,
+    ) {
+        if (this.width == width && this.height == height && this.cx == cx && this.cy == cy &&
+            this.radius == radius && this.isDark == isDark &&
+            this.centerColor == backdropCenter && this.edgeColor == backdropEdge && this.rimColor == rimColor
+        ) return
+        this.width = width
+        this.height = height
+        this.cx = cx
+        this.cy = cy
+        this.radius = radius
+        this.isDark = isDark
+        this.centerColor = backdropCenter
+        this.edgeColor = backdropEdge
+        this.rimColor = rimColor
+
+        center = Offset(cx, cy)
+        shadowCenter = Offset(cx, cy + radius * 0.08f)
+        shadowRadius = radius * 1.12f
+        haloRadius = radius * 1.10f
+
+        backdrop = Brush.radialGradient(
+            0.0f to backdropCenter,
+            0.55f to backdropCenter,
+            1.0f to backdropEdge,
+            center = center,
+            radius = hypot(width, height) * 0.65f,
+        )
+        shadow = Brush.radialGradient(
+            0.65f to Color.Black.copy(alpha = if (isDark) 0.34f else 0.10f),
+            1.0f to Color.Transparent,
+            center = shadowCenter,
+            radius = shadowRadius,
+        )
+        halo = Brush.radialGradient(
+            0.80f to rimColor.copy(alpha = if (isDark) 0.22f else 0.16f),
+            1.0f to Color.Transparent,
+            center = center,
+            radius = haloRadius,
+        )
+        shading = Brush.radialGradient(
+            0.0f to Color.White.copy(alpha = if (isDark) 0.10f else 0.22f),
+            0.65f to Color.Transparent,
+            1.0f to Color.Black.copy(alpha = if (isDark) 0.26f else 0.13f),
+            center = Offset(cx - radius * 0.26f, cy - radius * 0.28f),
+            radius = radius * 1.26f,
+        )
+    }
+}
 
 @Composable
 internal fun InteractiveGlobe(
@@ -64,12 +187,13 @@ internal fun InteractiveGlobe(
     rimColor: Color,
     highlightColor: Color,
     onCountryTap: (String) -> Unit,
-    onZoomCrossedToMap: () -> Unit,
+    onZoomCrossedToMap: () -> Boolean,
     onUserInteractionStart: () -> Unit,
     modifier: Modifier = Modifier,
     cancelInertiaToken: Int = 0,
 ) {
     val coroutineScope = rememberCoroutineScope()
+    val density = LocalDensity.current
     val currentCountries by rememberUpdatedState(countries)
     val currentVisited by rememberUpdatedState(visitedCodes)
     val currentTopPadding by rememberUpdatedState(topPaddingPx)
@@ -79,43 +203,52 @@ internal fun InteractiveGlobe(
     val currentOnInteract by rememberUpdatedState(onUserInteractionStart)
 
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
-    var inertiaJob by remember { mutableStateOf<Job?>(null) }
+    val inertia = remember { JobHolder() }
     val fillPath = remember { Path() }
     val borderPath = remember { Path() }
     val selectedBorderPath = remember { Path() }
     val graticulePath = remember { Path() }
     val scratch = remember { FloatArray(24_000) }
+    val rotation = remember { GlobeRotationMatrix() }
+    val brushes = remember { GlobeBrushCache() }
 
-    LaunchedEffect(cancelInertiaToken) {
-        inertiaJob?.cancel()
-        inertiaJob = null
+    val graticuleStroke = remember(density) { with(density) { Stroke(width = 0.75.dp.toPx()) } }
+    val borderStroke = remember(density) {
+        with(density) { Stroke(width = 0.75.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round) }
     }
-    DisposableEffect(Unit) {
-        onDispose {
-            inertiaJob?.cancel()
-            inertiaJob = null
-        }
+    val selectedStroke = remember(density) {
+        with(density) { Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round) }
     }
+    val markerStroke = remember(density) { with(density) { Stroke(width = 2.dp.toPx()) } }
+    val rimStroke = remember(density) { with(density) { Stroke(width = 1.dp.toPx()) } }
+    val markerRadiusPx = remember(density) { with(density) { 5.dp.toPx() } }
 
-    fun globeMetrics(width: Float, height: Float, topPad: Float, bottomPad: Float): Triple<Float, Float, Float> {
+    LaunchedEffect(cancelInertiaToken) { inertia.cancel() }
+    DisposableEffect(Unit) { onDispose { inertia.cancel() } }
+
+    fun globeCenterX(width: Float) = width * 0.5f
+    fun globeCenterY(height: Float, topPad: Float, bottomPad: Float): Float {
         val effectiveTop = topPad.coerceIn(0f, height * 0.15f)
         val effectiveBottom = bottomPad.coerceIn(0f, height * 0.55f)
         val visibleHeight = (height - effectiveTop - effectiveBottom).coerceAtLeast(height * 0.35f)
-        val cx = width * 0.5f
-        val cy = effectiveTop + visibleHeight * 0.53f
-        val radius = GlobeCameraMath.globeRadiusPx(camera.zoom, min(width, visibleHeight))
-        return Triple(cx, cy, radius)
+        return effectiveTop + visibleHeight * 0.53f
+    }
+    fun globeRadius(width: Float, height: Float, topPad: Float, bottomPad: Float): Float {
+        val effectiveTop = topPad.coerceIn(0f, height * 0.15f)
+        val effectiveBottom = bottomPad.coerceIn(0f, height * 0.55f)
+        val visibleHeight = (height - effectiveTop - effectiveBottom).coerceAtLeast(height * 0.35f)
+        return GlobeCameraMath.globeRadiusPx(camera.zoom, min(width, visibleHeight))
     }
 
     fun launchInertiaFling(initialVx: Float, initialVy: Float) {
-        inertiaJob?.cancel()
+        inertia.cancel()
         val rawSpeed = hypot(initialVx, initialVy)
         if (rawSpeed < INERTIA_MIN_START_SPEED_PX) return
         val scale = if (rawSpeed > INERTIA_MAX_START_SPEED_PX) INERTIA_MAX_START_SPEED_PX / rawSpeed else 1f
         var vx = initialVx * scale
         var vy = initialVy * scale
 
-        inertiaJob = coroutineScope.launch {
+        inertia.job = coroutineScope.launch {
             var prevNanos = withFrameNanos { it }
             while (hypot(vx, vy) >= INERTIA_STOP_SPEED_PX) {
                 val frameNanos = withFrameNanos { it }
@@ -126,7 +259,7 @@ internal fun InteractiveGlobe(
                 val w = viewportSize.width.toFloat()
                 val h = viewportSize.height.toFloat()
                 if (w <= 0f || h <= 0f) break
-                val (_, _, radius) = globeMetrics(w, h, currentTopPadding, currentBottomPadding)
+                val radius = globeRadius(w, h, currentTopPadding, currentBottomPadding)
 
                 val moved = GlobeCameraMath.applyDrag(
                     camera.latitude,
@@ -149,14 +282,13 @@ internal fun InteractiveGlobe(
         modifier = modifier
             .fillMaxSize()
             .onSizeChanged { viewportSize = it }
-            .pointerInput(Unit) {
+            .pointerInput(camera) {
                 val touchSlop = viewConfiguration.touchSlop
                 val markerHitRadiusPx = 18.dp.toPx()
                 val velocityTracker = VelocityTracker()
                 awaitEachGesture {
-                    val firstDown = awaitFirstDown(requireUnconsumed = false)
-                    inertiaJob?.cancel()
-                    inertiaJob = null
+                    val firstDown = awaitFirstDown(requireUnconsumed = true)
+                    inertia.cancel()
                     currentOnInteract()
                     val downPos = firstDown.position
                     var movedBeyondSlop = false
@@ -167,6 +299,7 @@ internal fun InteractiveGlobe(
                     var hadMultiFrame = false
                     var lastSingleMoveUptimeMs = firstDown.uptimeMillis
                     var releaseUptimeMs = firstDown.uptimeMillis
+                    var upConsumed = false
                     velocityTracker.resetTracking()
                     velocityTracker.addPosition(firstDown.uptimeMillis, downPos)
 
@@ -174,14 +307,17 @@ internal fun InteractiveGlobe(
                         val event = awaitPointerEvent()
                         val pressed = event.changes.filter { it.pressed }
                         if (pressed.isEmpty()) {
-                            event.changes.firstOrNull()?.let { releaseUptimeMs = it.uptimeMillis }
+                            event.changes.firstOrNull()?.let {
+                                releaseUptimeMs = it.uptimeMillis
+                                upConsumed = it.isConsumed
+                            }
                             break
                         }
 
                         val w = viewportSize.width.toFloat()
                         val h = viewportSize.height.toFloat()
                         if (w <= 0f || h <= 0f) continue
-                        val (_, _, radius) = globeMetrics(w, h, currentTopPadding, currentBottomPadding)
+                        val radius = globeRadius(w, h, currentTopPadding, currentBottomPadding)
 
                         if (pressed.size >= 2) {
                             multiTouchOccurred = true
@@ -221,8 +357,7 @@ internal fun InteractiveGlobe(
                                     camera.zoom = nextZoom
                                     if (nextZoom >= GLOBE_TO_MAP_ZOOM) {
                                         pressed.forEach { it.consume() }
-                                        currentOnCrossToMap()
-                                        break
+                                        if (currentOnCrossToMap()) break
                                     }
                                 }
                             }
@@ -264,13 +399,14 @@ internal fun InteractiveGlobe(
                     ) {
                         val velocity = velocityTracker.calculateVelocity()
                         launchInertiaFling(velocity.x, velocity.y)
-                    } else if (!movedBeyondSlop && !multiTouchOccurred) {
+                    } else if (!movedBeyondSlop && !multiTouchOccurred && !upConsumed) {
                         val w = viewportSize.width.toFloat()
                         val h = viewportSize.height.toFloat()
                         if (w > 0f && h > 0f) {
-                            val (cx, cy, radius) = globeMetrics(w, h, currentTopPadding, currentBottomPadding)
+                            val cx = globeCenterX(w)
+                            val cy = globeCenterY(h, currentTopPadding, currentBottomPadding)
+                            val radius = globeRadius(w, h, currentTopPadding, currentBottomPadding)
                             val rot = GlobeRotationMatrix.fromCenter(camera.latitude, camera.longitude)
-                            // 1. Check front-hemisphere visited markers first (matches MapLibre layer priority).
                             var tappedCode: String? = null
                             if (currentVisited.isNotEmpty()) {
                                 var bestDist = markerHitRadiusPx
@@ -289,7 +425,6 @@ internal fun InteractiveGlobe(
                                     }
                                 }
                             }
-                            // 2. Unproject strictly to the front hemisphere and hit-test country polygons.
                             if (tappedCode == null) {
                                 val geo = GlobeCameraMath.unproject(
                                     screenX = downPos.x,
@@ -318,84 +453,44 @@ internal fun InteractiveGlobe(
         val height = size.height
         if (width <= 0f || height <= 0f) return@Canvas
 
-        val (cx, cy, radius) = globeMetrics(width, height, topPaddingPx, bottomPaddingPx)
-        val center = Offset(cx, cy)
+        val cx = globeCenterX(width)
+        val cy = globeCenterY(height, topPaddingPx, bottomPaddingPx)
+        val radius = globeRadius(width, height, topPaddingPx, bottomPaddingPx)
         val horizonOval = Rect(cx - radius, cy - radius, cx + radius, cy + radius)
-        val rot = GlobeRotationMatrix.fromCenter(camera.latitude, camera.longitude)
+        rotation.setCenter(camera.latitude, camera.longitude)
+        brushes.update(width, height, cx, cy, radius, isDark, backdropCenterColor, backdropEdgeColor, rimColor)
 
         // 1. Travel-atlas radial backdrop + subtle grounded shadow and atmospheric halo
-        val backdropRadius = hypot(width, height) * 0.65f
-        drawRect(
-            brush = Brush.radialGradient(
-                0.0f to backdropCenterColor,
-                0.55f to backdropCenterColor,
-                1.0f to backdropEdgeColor,
-                center = center,
-                radius = backdropRadius,
-            ),
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                0.65f to Color.Black.copy(alpha = if (isDark) 0.34f else 0.10f),
-                1.0f to Color.Transparent,
-                center = Offset(cx, cy + radius * 0.08f),
-                radius = radius * 1.12f,
-            ),
-            radius = radius * 1.12f,
-            center = Offset(cx, cy + radius * 0.08f),
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                0.80f to rimColor.copy(alpha = if (isDark) 0.22f else 0.16f),
-                1.0f to Color.Transparent,
-                center = center,
-                radius = radius * 1.10f,
-            ),
-            radius = radius * 1.10f,
-            center = center,
-        )
+        drawRect(brush = brushes.backdrop)
+        drawCircle(brush = brushes.shadow, radius = brushes.shadowRadius, center = brushes.shadowCenter)
+        drawCircle(brush = brushes.halo, radius = brushes.haloRadius, center = brushes.center)
 
         // 2. Ocean sphere with subtle 3D cartographic shading
-        drawCircle(color = oceanColor, radius = radius, center = center)
-        drawCircle(
-            brush = Brush.radialGradient(
-                0.0f to Color.White.copy(alpha = if (isDark) 0.10f else 0.22f),
-                0.65f to Color.Transparent,
-                1.0f to Color.Black.copy(alpha = if (isDark) 0.26f else 0.13f),
-                center = Offset(cx - radius * 0.26f, cy - radius * 0.28f),
-                radius = radius * 1.26f,
-            ),
-            radius = radius,
-            center = center,
-        )
+        drawCircle(color = oceanColor, radius = radius, center = brushes.center)
+        drawCircle(brush = brushes.shading, radius = radius, center = brushes.center)
 
-        // 3. Subtle graticule lines clipped to front hemisphere
+        // 3. Subtle graticule lines with interpolated horizon crossings (zero popping)
         graticulePath.reset()
-        appendGraticule(graticulePath, rot, cx, cy, radius)
+        appendGraticule(graticulePath, rotation, cx, cy, radius)
         drawPath(
             path = graticulePath,
             color = rimColor.copy(alpha = if (isDark) 0.24f else 0.32f),
-            style = Stroke(width = 0.75.dp.toPx()),
+            style = graticuleStroke,
         )
 
-        // 4. Countries (sorted largest-first so enclaves draw cleanly on top)
-        val borderStroke = Stroke(
-            width = 0.75.dp.toPx(),
-            cap = StrokeCap.Round,
-            join = StrokeJoin.Round,
-        )
+        // 4. Countries (sorted largest-first so enclaves draw cleanly on top; batch all borders into 1 draw call)
+        borderPath.reset()
         selectedBorderPath.reset()
 
         for (country in countries) {
             val fillColor = (categoryByCode[country.code] ?: VisaCategory.VisaRequired).color
             val isSelected = country.code == selectedCode
             fillPath.reset()
-            borderPath.reset()
             var hasDrawable = false
 
             for (ring in country.rings) {
-                if (!ring.mayBeVisible(rot)) continue
-                when (val clipped = HorizonClipper.clipRing(ring.xyz, rot, scratch)) {
+                if (!ring.mayBeVisible(rotation)) continue
+                when (val clipped = HorizonClipper.clipRing(ring.xyz, rotation, scratch)) {
                     is HorizonClipResult.AllHidden -> Unit
                     is HorizonClipResult.AllVisible -> {
                         hasDrawable = true
@@ -419,7 +514,6 @@ internal fun InteractiveGlobe(
                     }
                     is HorizonClipResult.Clipped -> {
                         hasDrawable = true
-                        // Fill loops follow exact CCW arcs along the horizon circle (zero stray chords).
                         for (loop in clipped.fillLoops) {
                             var started = false
                             for (segment in loop) {
@@ -448,7 +542,6 @@ internal fun InteractiveGlobe(
                             }
                             if (started) fillPath.close()
                         }
-                        // Border strokes draw ONLY front-hemisphere segments (never along the horizon).
                         for (chain in clipped.strokeChains) {
                             val c = chain.coords
                             val count = chain.count
@@ -470,33 +563,30 @@ internal fun InteractiveGlobe(
 
             if (hasDrawable) {
                 drawPath(path = fillPath, color = fillColor)
-                drawPath(path = borderPath, color = borderColor, style = borderStroke)
             }
+        }
+
+        if (!borderPath.isEmpty) {
+            drawPath(path = borderPath, color = borderColor, style = borderStroke)
         }
 
         // 5. Selected country highlight border on top
         if (selectedCode != null && !selectedBorderPath.isEmpty) {
-            drawPath(
-                path = selectedBorderPath,
-                color = highlightColor,
-                style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-            )
+            drawPath(path = selectedBorderPath, color = highlightColor, style = selectedStroke)
         }
 
         // 6. Visited country markers (front hemisphere only)
         if (visitedCodes.isNotEmpty()) {
-            val markerRadius = 5.dp.toPx()
-            val markerStroke = Stroke(width = 2.dp.toPx())
             for (country in countries) {
                 if (country.code !in visitedCodes) continue
-                val zp = rot.m20 * country.markerX + rot.m21 * country.markerY + rot.m22 * country.markerZ
+                val zp = rotation.m20 * country.markerX + rotation.m21 * country.markerY + rotation.m22 * country.markerZ
                 if (zp <= 0.04f) continue
-                val xp = rot.m00 * country.markerX + rot.m01 * country.markerY + rot.m02 * country.markerZ
-                val yp = rot.m10 * country.markerX + rot.m11 * country.markerY + rot.m12 * country.markerZ
+                val xp = rotation.m00 * country.markerX + rotation.m01 * country.markerY + rotation.m02 * country.markerZ
+                val yp = rotation.m10 * country.markerX + rotation.m11 * country.markerY + rotation.m12 * country.markerZ
                 val alpha = (zp / 0.18f).coerceIn(0f, 1f)
                 val pos = Offset(cx + radius * xp, cy - radius * yp)
-                drawCircle(color = highlightColor.copy(alpha = alpha), radius = markerRadius, center = pos)
-                drawCircle(color = borderColor.copy(alpha = alpha), radius = markerRadius, center = pos, style = markerStroke)
+                drawCircle(color = highlightColor.copy(alpha = alpha), radius = markerRadiusPx, center = pos)
+                drawCircle(color = borderColor.copy(alpha = alpha), radius = markerRadiusPx, center = pos, style = markerStroke)
             }
         }
 
@@ -504,8 +594,8 @@ internal fun InteractiveGlobe(
         drawCircle(
             color = rimColor.copy(alpha = if (isDark) 0.55f else 0.65f),
             radius = radius,
-            center = center,
-            style = Stroke(width = 1.dp.toPx()),
+            center = brushes.center,
+            style = rimStroke,
         )
     }
 }
@@ -517,51 +607,44 @@ private fun appendGraticule(
     cy: Float,
     radius: Float,
 ) {
-    // Parallels (constant latitude)
-    val lonSteps = 72
-    for (latDeg in GraticuleLatitudes) {
-        val latRad = latDeg * PI / 180.0
-        val sinLat = sin(latRad).toFloat()
-        val cosLat = cos(latRad).toFloat()
+    for (curve in GraticuleCurves) {
+        val count = curve.size / 3
+        var prevXp = 0f
+        var prevYp = 0f
+        var prevZp = -1f
         var penDown = false
-        for (s in 0..lonSteps) {
-            val lonRad = (-180.0 + s * (360.0 / lonSteps)) * PI / 180.0
-            val x = (cosLat * sin(lonRad)).toFloat()
-            val z = (cosLat * cos(lonRad)).toFloat()
-            val zp = rot.m20 * x + rot.m21 * sinLat + rot.m22 * z
-            if (zp >= 0f) {
-                val xp = rot.m00 * x + rot.m01 * sinLat + rot.m02 * z
-                val yp = rot.m10 * x + rot.m11 * sinLat + rot.m12 * z
-                val sx = cx + radius * xp
-                val sy = cy - radius * yp
-                if (!penDown) {
-                    path.moveTo(sx, sy)
-                    penDown = true
-                } else {
-                    path.lineTo(sx, sy)
-                }
-            } else {
-                penDown = false
-            }
-        }
-    }
-    // Meridians (constant longitude)
-    val latSteps = 36
-    for (lonDeg in GraticuleLongitudes) {
-        val lonRad = lonDeg * PI / 180.0
-        val sinLon = sin(lonRad).toFloat()
-        val cosLon = cos(lonRad).toFloat()
-        var penDown = false
-        for (s in 0..latSteps) {
-            val latRad = (-90.0 + s * (180.0 / latSteps)) * PI / 180.0
-            val y = sin(latRad).toFloat()
-            val cosLat = cos(latRad).toFloat()
-            val x = cosLat * sinLon
-            val z = cosLat * cosLon
+
+        for (i in 0 until count) {
+            val base = i * 3
+            val x = curve[base]
+            val y = curve[base + 1]
+            val z = curve[base + 2]
+            val xp = rot.m00 * x + rot.m01 * y + rot.m02 * z
+            val yp = rot.m10 * x + rot.m11 * y + rot.m12 * z
             val zp = rot.m20 * x + rot.m21 * y + rot.m22 * z
+
+            if (i > 0 && ((prevZp < 0f && zp >= 0f) || (prevZp >= 0f && zp < 0f))) {
+                val denom = prevZp - zp
+                val t = if (abs(denom) < 1e-6f) 0.5f else (prevZp / denom).coerceIn(0f, 1f)
+                var hx = prevXp + t * (xp - prevXp)
+                var hy = prevYp + t * (yp - prevYp)
+                val len = sqrt(hx * hx + hy * hy)
+                if (len > 1e-6f) {
+                    hx /= len
+                    hy /= len
+                    val hSx = cx + radius * hx
+                    val hSy = cy - radius * hy
+                    if (zp >= 0f) {
+                        path.moveTo(hSx, hSy)
+                        penDown = true
+                    } else if (penDown) {
+                        path.lineTo(hSx, hSy)
+                        penDown = false
+                    }
+                }
+            }
+
             if (zp >= 0f) {
-                val xp = rot.m00 * x + rot.m01 * y + rot.m02 * z
-                val yp = rot.m10 * x + rot.m11 * y + rot.m12 * z
                 val sx = cx + radius * xp
                 val sy = cy - radius * yp
                 if (!penDown) {
@@ -573,6 +656,10 @@ private fun appendGraticule(
             } else {
                 penDown = false
             }
+
+            prevXp = xp
+            prevYp = yp
+            prevZp = zp
         }
     }
 }

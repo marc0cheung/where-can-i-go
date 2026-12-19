@@ -202,4 +202,12 @@
     <plurals name="shared_days">
         <item quantity="other">%1$d 天</item>
     </plurals>
+    <string name="friend_save_error">无法保存好友。</string>
+    <string name="friend_remove_error">无法移除好友。</string>
+    <string name="identity_reset_error">无法重置身份。</string>
+    <string name="pdf_label">PDF</string>
+    <string name="delete_attachment_named">删除附件 %1$s</string>
+    <string name="clear_search">清除搜索</string>
+    <string name="diagnostics_label">诊断信息</string>
+    <string name="license_mit">MIT</string>
 </resources>

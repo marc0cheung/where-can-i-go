@@ -62,8 +62,11 @@ internal class FlightyReview(val log: FlightLog, airports: Map<String, FlightAir
     }
 
     fun merge(first: FlightStay, other: FlightStay) {
+        val i = stays.indexOf(first)
+        val j = stays.indexOf(other)
+        if (i < 0 || j < 0) return
         val merged = first.merge(other)
-        val index = minOf(stays.indexOf(first), stays.indexOf(other))
+        val index = minOf(i, j)
         stays = stays.toMutableList().apply { remove(first); remove(other); add(index, merged) }
         manual = manual - first.id - other.id + (merged.id to true)
     }
@@ -72,7 +75,7 @@ internal class FlightyReview(val log: FlightLog, airports: Map<String, FlightAir
 @Composable
 internal fun FlightyGuide(state: AppState, onImported: () -> Unit) {
     val context = LocalContext.current
-    val activity = LocalActivity.current as ComponentActivity
+    val activity = LocalActivity.current as? ComponentActivity ?: return
     val holder = remember(activity) { ViewModelProvider(activity)[FlightyHolder::class.java] }
     DisposableEffect(activity) { onDispose { if (!activity.isChangingConfigurations) holder.review = null } }
     var uri by rememberSaveable { mutableStateOf<String?>(null) }
@@ -89,7 +92,10 @@ internal fun FlightyGuide(state: AppState, onImported: () -> Unit) {
             }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: FlightyError) { error = failure.label }
-        catch (_: Exception) { error = R.string.flighty_read_error }
+        catch (failure: Exception) {
+            android.util.Log.e("FlightyImport", "Failed to read Flighty CSV", failure)
+            error = R.string.flighty_read_error
+        }
         uri = null
     }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -136,10 +142,22 @@ private fun FlightyReviewSheet(state: AppState, review: FlightyReview, onCancel:
     LaunchedEffect(pendingAirport, pendingCountry) {
         val airport = pendingAirport ?: return@LaunchedEffect
         val country = pendingCountry ?: return@LaunchedEffect
-        val airports = review.airports + (airport to FlightAirport(country))
-        val analysis = runInterruptible(Dispatchers.Default) { FlightyStays.analyze(review.log.flights, airports) }
-        review.assign(airports, analysis)
-        pendingAirport = null; pendingCountry = null
+        try {
+            val airports = review.airports + (airport to FlightAirport(country))
+            val analysis = runInterruptible(Dispatchers.Default) { FlightyStays.analyze(review.log.flights, airports) }
+            review.assign(airports, analysis)
+        } finally {
+            pendingAirport = null
+            pendingCountry = null
+        }
+    }
+    val groups = remember(timeline, selection.active, state.countriesByCode, locale) {
+        if (timeline) mapOf("" to selection.active)
+        else selection.active.groupBy { it.country }
+            .toList()
+            .sortedWith(compareByDescending<Pair<String, List<FlightStay>>> { it.second.first().start }
+                .thenBy { name(it.first) })
+            .toMap()
     }
     FullScreenSheet(stringResource(R.string.flighty_title), onCancel, null, testTag = "flighty-review") {
         Column(Modifier.fillMaxSize()) {
@@ -194,9 +212,6 @@ private fun FlightyReviewSheet(state: AppState, review: FlightyReview, onCancel:
                         R.string.flighty_view_mode_timeline) { timeline = it }
                     FlightyHint(stringResource(if (selection.active.isEmpty()) R.string.flighty_trips_empty else R.string.flighty_trips_footer))
                 }
-                val groups = if (timeline) mapOf("" to selection.active) else selection.active.groupBy { it.country }
-                    .toList().sortedWith(compareByDescending<Pair<String, List<FlightStay>>> { it.second.first().start }
-                        .thenBy { name(it.first) }).toMap()
                 groups.forEach { (code, group) ->
                     if (!timeline) item(key = "group-$code") {
                         val checked = group.all { it.id in selectedIds }
@@ -263,7 +278,7 @@ private fun FlightyReviewSheet(state: AppState, review: FlightyReview, onCancel:
             }, confirmButton = { TextButton(onClick = { actionsId = null }) { Text(stringResource(R.string.cancel)) } })
     } }
     editId?.let { id -> review.stays.find { it.id == id }?.let { stay ->
-        FlightyEditor(state, stay, review.stays.filter { it.country == stay.country && it.id != id },
+        FlightyEditor(state, stay, review.includeTransit, review.stays.filter { it.country == stay.country && it.id != id },
             onCancel = { editId = null }, onSave = { updated ->
                 review.stays = review.stays.map { if (it.id == id) updated else it }; editId = null
             }, onSplit = { review.split(stay, id in selectedIds); editId = null },
@@ -322,10 +337,10 @@ private fun FlightyStayRow(stay: FlightStay, country: String?, isNew: Boolean, i
 private fun flightyRange(stay: FlightStay) = if (stay.start == stay.end) formatDate(stay.start) else tripDateRange(stay.start, stay.end)
 
 @Composable
-private fun FlightyEditor(state: AppState, stay: FlightStay, peers: List<FlightStay>, onCancel: () -> Unit,
+private fun FlightyEditor(state: AppState, stay: FlightStay, includeTransit: Boolean, peers: List<FlightStay>, onCancel: () -> Unit,
     onSave: (FlightStay) -> Unit, onSplit: () -> Unit, onMerge: (FlightStay) -> Unit) {
-    var draft by rememberSaveable(stay.id, stateSaver = TravelDraft.Saver) {
-        mutableStateOf(TravelDraft.from(stay.visit(false)).copy(id = stay.id))
+    var draft by rememberSaveable(stay.id, includeTransit, stateSaver = TravelDraft.Saver) {
+        mutableStateOf(TravelDraft.from(stay.visit(includeTransit)).copy(id = stay.id))
     }
     var picking by rememberSaveable { mutableStateOf(false) }
     FullScreenSheet(stringResource(R.string.flighty_action_edit), onCancel, onDone = {

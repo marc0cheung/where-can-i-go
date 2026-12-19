@@ -71,8 +71,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.marcocheung.wherecanigo.R
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -80,6 +82,12 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.time.LocalDate
+import java.util.Locale
+
+private val attachmentCleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+private const val MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
+private const val MAX_ATTACHMENT_IMAGE_PX = 2048
 
 /** Editable personal visa fields shared by the Entry Policy and Visa Details sheets. */
 data class VisaDraft(
@@ -120,9 +128,19 @@ data class VisaDraft(
                     it.attachments
             },
             restore = {
-                VisaDraft(it[0].ifEmpty { null }, it[1], it[2], it[3].takeIf(String::isNotEmpty)?.let(LocalDate::parse),
-                    it[4].toBoolean(), it[5].takeIf(String::isNotEmpty)?.let(LocalDate::parse),
-                    it[6], VisaCoverage.valueOf(it[7]), it.drop(8))
+                runCatching {
+                    VisaDraft(
+                        it[0].ifEmpty { null },
+                        it[1],
+                        it[2],
+                        it[3].takeIf(String::isNotEmpty)?.let(LocalDate::parse),
+                        it[4].toBoolean(),
+                        it[5].takeIf(String::isNotEmpty)?.let(LocalDate::parse),
+                        it[6],
+                        VisaCoverage.valueOf(it[7]),
+                        it.drop(8),
+                    )
+                }.getOrDefault(VisaDraft())
             },
         )
 
@@ -159,7 +177,7 @@ fun PersonalVisaFields(draft: VisaDraft, visaId: String, onChange: (VisaDraft) -
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         if (draft.countryCode in VisaCoverage.schengenCountryCodes) {
             FormCard {
-                VisaSwitchRow(stringResource(R.string.schengen_toggle), draft.coverage == VisaCoverage.SchengenArea, "schengen-toggle") {
+                LabeledSwitchRow(stringResource(R.string.schengen_toggle), draft.coverage == VisaCoverage.SchengenArea, testTag = "schengen-toggle") {
                     onChange(draft.copy(coverage = if (it) VisaCoverage.SchengenArea else VisaCoverage.IssuingCountry))
                 }
             }
@@ -196,22 +214,13 @@ fun PersonalVisaFields(draft: VisaDraft, visaId: String, onChange: (VisaDraft) -
     }
 }
 
-@Composable
-private fun VisaSwitchRow(label: String, checked: Boolean, tag: String, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().testTag(tag).toggleable(checked, role = Role.Switch, onValueChange = onChange)
-        .heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(label, Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = null)
-    }
-}
-
 /** Port of iOS `VisaValidityFields`. */
 @Composable
 private fun ValidityFields(draft: VisaDraft, onChange: (VisaDraft) -> Unit) {
     val count = if (draft.hasEffectiveDate) 3 else 2
     Column(verticalArrangement = Arrangement.spacedBy(GroupedListGap)) {
         FormCard(index = 0, count = count) {
-            VisaSwitchRow(stringResource(R.string.has_effective_date), draft.hasEffectiveDate, "has-effective-date") {
+            LabeledSwitchRow(stringResource(R.string.has_effective_date), draft.hasEffectiveDate, testTag = "has-effective-date") {
                 onChange(draft.copy(hasEffectiveDate = it, effectiveDate = if (it) draft.effectiveDate else null))
             }
         }
@@ -267,8 +276,10 @@ fun AttachmentsSection(visaId: String, names: List<String>, onChange: (List<Stri
                 when {
                     isActive -> change(current + name)
                     activity?.isChangingConfigurations == true -> state.stashPendingAttachment(visaId, name)
-                    else -> runCatching { VisaAttachmentStore.delete(context, name, visaId) }
-                        .onFailure { state.reportError(R.string.attachment_delete_error, it) }
+                    else -> withContext(NonCancellable + Dispatchers.IO) {
+                        runCatching { VisaAttachmentStore.delete(context, name, visaId) }
+                            .onFailure { state.reportError(R.string.attachment_delete_error, it) }
+                    }
                 }
             }.onFailure { state.reportError(R.string.attachment_save_error, it) }
             saving = false
@@ -280,16 +291,20 @@ fun AttachmentsSection(visaId: String, names: List<String>, onChange: (List<Stri
         val file = File(path)
         if (saved) store {
             try {
-                jpeg(file.readBytes()) to "jpg"
+                jpeg(file) to "jpg"
             } finally {
                 if (file.exists() && !file.delete()) Log.e("VisaAttachments", "Cannot remove camera cache file")
             }
-        } else if (file.exists() && !file.delete()) {
-            state.reportError(R.string.attachment_delete_error, IOException("Cannot remove cancelled camera file"))
+        } else if (file.exists()) {
+            attachmentCleanupScope.launch {
+                if (file.exists() && !file.delete()) {
+                    state.reportError(R.string.attachment_delete_error, IOException("Cannot remove cancelled camera file"))
+                }
+            }
         }
     }
     val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) store { jpeg(readBytes(context, uri)) to "jpg" }
+        if (uri != null) store { jpeg(context, uri) to "jpg" }
     }
     val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) store {
@@ -324,7 +339,7 @@ fun AttachmentsSection(visaId: String, names: List<String>, onChange: (List<Stri
                         try {
                             val folder = File(context.cacheDir, "camera")
                             if (!folder.isDirectory && !folder.mkdirs()) throw IOException("Cannot create camera folder")
-                            val file = File(folder, "${PersonalVisa.newId()}.jpg")
+                            val file = File(folder, "${newRecordId()}.jpg")
                             cameraFile = file.absolutePath
                             camera.launch(FileProvider.getUriForFile(context, "${context.packageName}.files", file))
                         } catch (failure: ActivityNotFoundException) {
@@ -368,7 +383,7 @@ fun AttachmentsSection(visaId: String, names: List<String>, onChange: (List<Stri
 @Composable
 private fun AttachmentThumbnail(visaId: String, name: String, onTap: () -> Unit, onDelete: () -> Unit) {
     val context = LocalContext.current
-    val isPdf = name.lowercase().endsWith(".pdf")
+    val isPdf = name.lowercase(Locale.ROOT).endsWith(".pdf")
     val bitmap by produceState<Bitmap?>(null, visaId, name) {
         if (!isPdf) value = withContext(Dispatchers.IO) {
             runCatching { decodeSampled(VisaAttachmentStore.file(context, name, visaId), 240) }
@@ -387,7 +402,7 @@ private fun AttachmentThumbnail(visaId: String, name: String, onTap: () -> Unit,
             when {
                 isPdf -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     AppIcon(R.drawable.ic_doc, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.error)
-                    Text("PDF", style = MaterialTheme.typography.labelSmall)
+                    Text(stringResource(R.string.pdf_label), style = MaterialTheme.typography.labelSmall)
                 }
                 image != null -> Image(image.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 else -> AppIcon(R.drawable.ic_doc, Modifier.size(28.dp))
@@ -399,7 +414,7 @@ private fun AttachmentThumbnail(visaId: String, name: String, onTap: () -> Unit,
         ) {
             Icon(
                 painterResource(R.drawable.ic_close),
-                contentDescription = stringResource(R.string.delete),
+                contentDescription = stringResource(R.string.delete_attachment_named, name),
                 tint = Color.White,
                 modifier = Modifier.clip(CircleShape).background(Color.Black.copy(alpha = 0.6f)).padding(4.dp).size(16.dp),
             )
@@ -410,25 +425,27 @@ private fun AttachmentThumbnail(visaId: String, name: String, onTap: () -> Unit,
 @Composable
 private fun AttachmentPreview(visaId: String, name: String, onClose: () -> Unit) {
     val context = LocalContext.current
-    val file = VisaAttachmentStore.file(context, name, visaId)
-    val isPdf = name.lowercase().endsWith(".pdf")
-    val pageCount by produceState<Int?>(null, file) {
+    val file = remember(context, visaId, name) { VisaAttachmentStore.file(context, name, visaId) }
+    val isPdf = name.lowercase(Locale.ROOT).endsWith(".pdf")
+    val pdfHolder = remember(file, isPdf) { SharedPdfRenderer(file) }
+    val pageCount by produceState<Int?>(null, file, isPdf) {
         value = withContext(Dispatchers.IO) {
             runCatching {
-                if (isPdf) ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use {
-                    PdfRenderer(it).use { renderer -> renderer.pageCount }
-                } else 1
+                if (isPdf) pdfHolder.open().pageCount else 1
             }.onFailure { Log.e("VisaAttachments", "Cannot open attachment", it) }.getOrDefault(0)
         }
     }
-    FullScreenSheet(title = name, onCancel = onClose, onDone = onClose, testTag = "attachment-preview") {
+    DisposableEffect(pdfHolder) {
+        onDispose { attachmentCleanupScope.launch { pdfHolder.close() } }
+    }
+    FullScreenSheet(title = name, onCancel = onClose, onDone = null, testTag = "attachment-preview") {
         LazyColumn(
             Modifier.fillMaxSize().background(Color.Black),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             items(pageCount ?: 0) { index ->
-                AttachmentPage(file, isPdf, index)
+                AttachmentPage(file, isPdf, pdfHolder, index)
             }
             if (pageCount == 0) item {
                 ErrorText(stringResource(R.string.attachment_preview_error))
@@ -440,18 +457,22 @@ private fun AttachmentPreview(visaId: String, name: String, onClose: () -> Unit)
 }
 
 @Composable
-private fun AttachmentPage(file: File, isPdf: Boolean, index: Int) {
+private fun AttachmentPage(file: File, isPdf: Boolean, pdfHolder: SharedPdfRenderer, index: Int) {
     val maxPdfWidth = androidx.compose.ui.platform.LocalResources.current.displayMetrics.widthPixels.coerceAtMost(1600)
     var failed by remember(file, index) { mutableStateOf(false) }
     val bitmap by produceState<Bitmap?>(null, file, index, maxPdfWidth) {
         value = withContext(Dispatchers.IO) {
             runCatching {
-                if (isPdf) renderPdfPage(file, index, maxPdfWidth)
-                else decodeSampled(file, 2048)
+                if (isPdf) pdfHolder.renderPage(index, maxPdfWidth)
+                else decodeSampled(file, MAX_ATTACHMENT_IMAGE_PX)
             }.onFailure { Log.e("VisaAttachments", "Cannot render attachment page", it) }
-                .getOrElse { null }
+                .getOrNull()
         }
         failed = value == null
+    }
+    DisposableEffect(bitmap) {
+        val current = bitmap
+        onDispose { current?.recycle() }
     }
     bitmap?.let {
         Image(it.asImageBitmap(), null, Modifier.fillMaxWidth(), contentScale = ContentScale.FillWidth)
@@ -465,13 +486,27 @@ private fun AttachmentPage(file: File, isPdf: Boolean, index: Int) {
 }
 
 private fun readBytes(context: Context, uri: Uri): ByteArray =
-    context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-        ?: throw IOException("Cannot read attachment")
+    context.contentResolver.openInputStream(uri)?.use { input ->
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            if (out.size() + read > MAX_ATTACHMENT_BYTES) throw IOException("Attachment exceeds 20 MiB limit")
+            out.write(buffer, 0, read)
+        }
+        out.toByteArray()
+    } ?: throw IOException("Cannot read attachment")
 
-/** Re-encodes camera and album images as 85% JPEG, like iOS. */
-private fun jpeg(bytes: ByteArray): ByteArray {
-    val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(java.nio.ByteBuffer.wrap(bytes))) { decoder, _, _ ->
+/** Re-encodes camera and album images as bounded 85% JPEG, like iOS. */
+private fun jpeg(source: ImageDecoder.Source): ByteArray {
+    val bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
         decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        val scale = minOf(1f, MAX_ATTACHMENT_IMAGE_PX.toFloat() / maxOf(info.size.width, info.size.height))
+        decoder.setTargetSize(
+            (info.size.width * scale).toInt().coerceAtLeast(1),
+            (info.size.height * scale).toInt().coerceAtLeast(1),
+        )
     }
     try {
         return ByteArrayOutputStream().use { out ->
@@ -483,24 +518,58 @@ private fun jpeg(bytes: ByteArray): ByteArray {
     }
 }
 
+private fun jpeg(file: File): ByteArray = jpeg(ImageDecoder.createSource(file))
+
+private fun jpeg(context: Context, uri: Uri): ByteArray = jpeg(ImageDecoder.createSource(context.contentResolver, uri))
+
 private fun decodeSampled(file: File, target: Int): Bitmap =
     ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
         decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
         val scale = minOf(1f, target.toFloat() / maxOf(info.size.width, info.size.height))
-        decoder.setTargetSize((info.size.width * scale).toInt().coerceAtLeast(1),
-            (info.size.height * scale).toInt().coerceAtLeast(1))
+        decoder.setTargetSize(
+            (info.size.width * scale).toInt().coerceAtLeast(1),
+            (info.size.height * scale).toInt().coerceAtLeast(1),
+        )
     }
 
-private fun renderPdfPage(file: File, index: Int, width: Int): Bitmap =
-    ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
-        PdfRenderer(descriptor).use { renderer ->
-            renderer.openPage(index).use { page ->
-                val renderWidth = minOf(width, (2400L * page.width / page.height).toInt()).coerceAtLeast(1)
-                val height = (renderWidth.toLong() * page.height / page.width).coerceAtLeast(1).toInt()
-                Bitmap.createBitmap(renderWidth, height, Bitmap.Config.ARGB_8888).also {
-                    it.eraseColor(AndroidColor.WHITE)
-                    page.render(it, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                }
+private class SharedPdfRenderer(private val file: File) {
+    private val lock = Any()
+    private var descriptor: ParcelFileDescriptor? = null
+    private var renderer: PdfRenderer? = null
+    private var closed = false
+
+    fun open(): PdfRenderer = synchronized(lock) {
+        if (closed) throw IOException("PDF renderer closed")
+        renderer?.let { return it }
+        val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+        val pdf = try {
+            PdfRenderer(fd)
+        } catch (failure: Exception) {
+            fd.close()
+            throw failure
+        }
+        descriptor = fd
+        renderer = pdf
+        pdf
+    }
+
+    fun renderPage(index: Int, width: Int): Bitmap = synchronized(lock) {
+        val pdf = open()
+        pdf.openPage(index).use { page ->
+            val renderWidth = minOf(width, (2400L * page.width / page.height).toInt()).coerceAtLeast(1)
+            val height = (renderWidth.toLong() * page.height / page.width).coerceAtLeast(1).toInt()
+            Bitmap.createBitmap(renderWidth, height, Bitmap.Config.ARGB_8888).also {
+                it.eraseColor(AndroidColor.WHITE)
+                page.render(it, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
             }
         }
     }
+
+    fun close() = synchronized(lock) {
+        closed = true
+        runCatching { renderer?.close() }
+        runCatching { descriptor?.close() }
+        renderer = null
+        descriptor = null
+    }
+}

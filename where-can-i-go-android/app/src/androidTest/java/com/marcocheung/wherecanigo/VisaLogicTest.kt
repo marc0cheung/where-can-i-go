@@ -147,8 +147,8 @@ class VisaLogicTest {
             assertFalse(VisaAttachmentStore.file(context, discarded, id).exists())
         } finally {
             VisaAttachmentStore.deleteFolder(context, id)
-            File(root, "visa_attachments").delete()
-            root.delete()
+            File(root, "visa_attachments").deleteRecursively()
+            root.deleteRecursively()
         }
     }
 }

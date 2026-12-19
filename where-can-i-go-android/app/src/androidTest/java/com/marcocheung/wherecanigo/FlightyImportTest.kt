@@ -30,7 +30,10 @@ class FlightyImportTest {
         assertEquals(1, result.duplicates); assertEquals(1, result.future); assertEquals(1, result.canceled)
         assertEquals("Code, \"A\"\nPartner", result.flights.first().airline)
         assertEquals(VisitPurpose.business, result.flights.first().purpose)
-        assertEquals(FlightTime(LocalDate.of(2019, 7, 28), 15), result.flights.first().departure)
+        assertEquals(
+            FlightTime(LocalDate.of(2019, 7, 28), 15, java.time.Instant.parse("2019-07-27T16:15:00Z")),
+            result.flights.first().departure,
+        )
         assertEquals(LocalDate.of(2020, 4, 5), result.flights[2].departure.day)
         assertEquals(today, result.flights.last().arrival.day)
     }

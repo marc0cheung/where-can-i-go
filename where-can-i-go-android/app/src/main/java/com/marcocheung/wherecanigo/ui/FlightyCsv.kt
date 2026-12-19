@@ -6,16 +6,37 @@ import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.time.DateTimeException
+import java.time.Instant
 import java.time.LocalDate
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
+import java.util.Locale
 import kotlin.math.abs
 
 internal class FlightyError(val label: Int) : Exception()
 
-internal data class FlightTime(val day: LocalDate, val minute: Int? = null) : Comparable<FlightTime> {
-    override fun compareTo(other: FlightTime) = compareValuesBy(this, other, { it.day }, { it.minute ?: 0 })
-    fun minutesUntil(other: FlightTime): Long? = if (minute == null || other.minute == null) null
-        else ChronoUnit.DAYS.between(day, other.day) * 1440 + other.minute - minute
+internal data class FlightTime(
+    val day: LocalDate,
+    val minute: Int? = null,
+    val instant: Instant? = null,
+) : Comparable<FlightTime> {
+    private fun sortInstant(): Instant =
+        instant ?: day.atStartOfDay().plusMinutes((minute ?: 0).toLong()).toInstant(ZoneOffset.UTC)
+
+    override fun compareTo(other: FlightTime): Int {
+        val byInstant = sortInstant().compareTo(other.sortInstant())
+        if (byInstant != 0) return byInstant
+        return compareValuesBy(this, other, { it.day }, { it.minute ?: 0 })
+    }
+
+    fun minutesUntil(other: FlightTime): Long? {
+        if (instant != null && other.instant != null) {
+            return ChronoUnit.MINUTES.between(instant, other.instant)
+        }
+        if (minute == null || other.minute == null) return null
+        return ChronoUnit.DAYS.between(day, other.day) * 1440 + other.minute - minute
+    }
 }
 
 internal data class FlightLeg(val from: String, val to: String, val departure: FlightTime, val arrival: FlightTime,
@@ -59,7 +80,9 @@ internal object FlightyCsv {
         val header = rows.asSequence().firstOrNull { row -> row.any { it.isNotBlank() } }
             ?: throw FlightyError(R.string.flighty_error_not_a_flighty_csv)
         val cols = mutableMapOf<String, Int>()
-        header.forEachIndexed { index, name -> cols.putIfAbsent(name.replace("\uFEFF", "").trim().lowercase(), index) }
+        header.forEachIndexed { index, name ->
+            cols.putIfAbsent(name.replace("\uFEFF", "").trim().lowercase(Locale.ROOT), index)
+        }
         if ("from" !in cols || "to" !in cols ||
             listOf("date", "gate departure (actual)", "gate departure (scheduled)").none { it in cols })
             throw FlightyError(R.string.flighty_error_not_a_flighty_csv)
@@ -70,9 +93,9 @@ internal object FlightyCsv {
         val reasonKey = if ("flight reason" in cols) "flight reason" else "reason"
         for (row in rows) {
             fun field(key: String) = cols[key]?.let(row::getOrNull)?.trim().orEmpty()
-            when (field(cancelKey).lowercase()) { "true", "1", "yes" -> { canceled++; continue } }
-            val from = field("from").uppercase()
-            val to = field("to").uppercase()
+            when (field(cancelKey).lowercase(Locale.ROOT)) { "true", "1", "yes" -> { canceled++; continue } }
+            val from = field("from").uppercase(Locale.ROOT)
+            val to = field("to").uppercase(Locale.ROOT)
             if (!validCode(from) || !validCode(to) || from == to) continue
             fun time(key: String, alt: String) = timestamp(field(key)) ?: timestamp(field(alt))
             val depActual = time("gate departure (actual)", "take off (actual)")
@@ -82,7 +105,7 @@ internal object FlightyCsv {
             if (depActual == null && arrActual == null && departure.day > today) { future++; continue }
             var arrival = arrActual ?: time("gate arrival (scheduled)", "landing (scheduled)") ?: FlightTime(departure.day)
             if (arrival.day < departure.day.minusDays(2)) arrival = arrival.copy(day = departure.day)
-            val purpose = when (field(reasonKey).lowercase()) {
+            val purpose = when (field(reasonKey).lowercase(Locale.ROOT)) {
                 "" -> null
                 "business", "work" -> VisitPurpose.business
                 "leisure", "personal", "vacation", "holiday" -> VisitPurpose.leisure
@@ -102,12 +125,26 @@ internal object FlightyCsv {
         val byRoute = mutableMapOf<RouteDay, MutableList<Int>>()
         for (candidate in candidates) {
             val leg = candidate.leg
-            val indices = byRoute.getOrPut(RouteDay(leg.from, leg.to, leg.departure.day)) { mutableListOf() }
-            val match = indices.lastOrNull { i ->
-                result[i].leg.departure.minutesUntil(leg.departure)?.let { abs(it) <= 30 } ?: true
+            val sameDayKey = RouteDay(leg.from, leg.to, leg.departure.day)
+            val prevDayKey = RouteDay(leg.from, leg.to, leg.departure.day.minusDays(1))
+            val searchIndices = buildList {
+                byRoute[prevDayKey]?.let(::addAll)
+                byRoute[sameDayKey]?.let(::addAll)
             }
-            if (match == null) { indices += result.size; result += candidate }
-            else if (candidate.score > result[match].score) result[match] = candidate
+            val match = searchIndices.lastOrNull { i ->
+                val prev = result[i].leg
+                if (prev.departure.day == leg.departure.day) {
+                    prev.departure.minutesUntil(leg.departure)?.let { abs(it) <= 30 } ?: true
+                } else {
+                    prev.departure.minutesUntil(leg.departure)?.let { abs(it) <= 30 } ?: false
+                }
+            }
+            if (match == null) {
+                byRoute.getOrPut(sameDayKey) { mutableListOf() }.add(result.size)
+                result += candidate
+            } else if (candidate.score > result[match].score) {
+                result[match] = candidate
+            }
         }
         return FlightLog(result.map { it.leg }, canceled, future, candidates.size - result.size)
     }
@@ -119,16 +156,34 @@ internal object FlightyCsv {
         return try { LocalDate.of(y, m, d) } catch (_: DateTimeException) { null }
     }
 
+    private val timestampRegex = Regex(
+        """^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[Tt ](\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?([Zz]|[+-]\d{2}:?\d{2})?)?""",
+    )
+
     private fun timestamp(s: String): FlightTime? {
-        if (s.length < 10 || s[4] !in "-/" || s[7] !in "-/") return null
-        val date = day(s.substring(0, 4).toIntOrNull(), s.substring(5, 7).toIntOrNull(),
-            s.substring(8, 10).toIntOrNull()) ?: return null
-        if (s.length >= 16 && s[10] in "Tt " && s[13] == ':') {
-            val h = s.substring(11, 13).toIntOrNull()
-            val m = s.substring(14, 16).toIntOrNull()
-            if (h != null && h in 0..23 && m != null && m in 0..59) return FlightTime(date, h * 60 + m)
-        }
-        return FlightTime(date)
+        val match = timestampRegex.find(s) ?: return null
+        val y = match.groupValues[1].toIntOrNull()
+        val mo = match.groupValues[2].toIntOrNull()
+        val d = match.groupValues[3].toIntOrNull()
+        val date = day(y, mo, d) ?: return null
+        val hStr = match.groupValues[4]
+        val mStr = match.groupValues[5]
+        if (hStr.isEmpty() || mStr.isEmpty()) return FlightTime(date)
+        val h = hStr.toIntOrNull()
+        val m = mStr.toIntOrNull()
+        if (h == null || h !in 0..23 || m == null || m !in 0..59) return FlightTime(date)
+        val offset = match.groupValues[7]
+        val instant = if (offset.isNotEmpty()) {
+            val sec = match.groupValues[6].toIntOrNull()?.takeIf { it in 0..59 } ?: 0
+            val normalizedOffset = when {
+                offset.equals("Z", ignoreCase = true) -> "Z"
+                offset.length == 5 -> "${offset.substring(0, 3)}:${offset.substring(3, 5)}"
+                else -> offset
+            }
+            val iso = "%04d-%02d-%02dT%02d:%02d:%02d%s".format(Locale.ROOT, y, mo, d, h, m, sec, normalizedOffset)
+            runCatching { OffsetDateTime.parse(iso).toInstant() }.getOrNull()
+        } else null
+        return FlightTime(date, h * 60 + m, instant)
     }
 
     private fun dateOnly(s: String): LocalDate? {
@@ -153,7 +208,7 @@ internal object FlightyCsv {
             when {
                 quoted && c == '"' -> if (text.getOrNull(i) == '"') { field.append('"'); i++ } else quoted = false
                 quoted -> field.append(c)
-                c == '"' && field.isEmpty() -> quoted = true
+                c == '"' && field.isBlank() -> { field.clear(); quoted = true }
                 c == ',' -> { row += field.toString(); field.clear() }
                 c == '\r' || c == '\n' -> {
                     if (c == '\r' && text.getOrNull(i) == '\n') i++

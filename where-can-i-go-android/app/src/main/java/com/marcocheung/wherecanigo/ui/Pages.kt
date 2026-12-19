@@ -36,13 +36,11 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,25 +56,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.marcocheung.wherecanigo.R
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun Page(title: String, onBack: () -> Unit, tag: String, content: @Composable () -> Unit) {
-    BackHandler(onBack = onBack)
-    Scaffold(
-        modifier = Modifier.testTag(tag),
-        topBar = {
-            TopAppBar(
-                title = { Text(title, fontWeight = FontWeight.SemiBold) },
-                navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("page-back")) {
-                        AppIcon(R.drawable.ic_close)
-                    }
-                },
-            )
-        },
-    ) { padding -> Box(Modifier.padding(padding).fillMaxSize()) { content() } }
-}
 
 @Composable
 fun ProfilePage(state: AppState, onBack: () -> Unit) {
@@ -176,7 +155,7 @@ private fun BeforeYouTravel(onAccept: () -> Unit) {
     ) {
         Spacer(Modifier.height(40.dp))
         AppIcon(R.drawable.ic_warning, Modifier.size(56.dp), tint = WarningOrange)
-        Text(stringResource(R.string.before_you_travel), fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        Text(stringResource(R.string.before_you_travel), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
         Text(stringResource(R.string.travel_warning_body), textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(12.dp))
         Button(
@@ -203,7 +182,7 @@ fun CountryCard(
     val country = state.countriesByCode[code] ?: return
     val eligibility = state.eligibility(code)
     val source = eligibility.sourceVisa
-    val entry = state.data.defaultVisas.firstOrNull { it.countryCode == code }
+    val entry = state.data.defaultVisasByCode[code]
     var menu by remember(code) { mutableStateOf(false) }
     val name = country.localizedName(locale)
     Surface(
@@ -266,7 +245,7 @@ fun CountryCard(
           androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
           Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
               val title = if (source?.coverage == VisaCoverage.SchengenArea) {
-                  stringResource(R.string.schengen_issued_by, state.countriesByCode[source.countryCode]?.localizedName(locale) ?: source.countryCode)
+                  stringResource(R.string.schengen_issued_by, state.countryName(source.countryCode, locale))
               } else stringResource(eligibility.category.label)
               Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                   Surface(shape = androidx.compose.foundation.shape.CircleShape, color = eligibility.category.color) {

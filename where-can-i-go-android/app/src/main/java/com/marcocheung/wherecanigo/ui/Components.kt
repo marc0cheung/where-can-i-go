@@ -1,6 +1,9 @@
 package com.marcocheung.wherecanigo.ui
 
+import android.graphics.Bitmap
 import androidx.annotation.DrawableRes
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,6 +24,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -33,6 +38,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.Text
@@ -42,13 +48,16 @@ import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -66,6 +75,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.marcocheung.wherecanigo.R
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -74,8 +85,7 @@ import java.time.format.FormatStyle
 import java.util.Locale
 
 val WarningOrange: Color
-    @Composable get() = if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) Color(0xFFFFB871) else Color(0xFF853E00)
-val LocateBlue = Color(0xFF007AFF)
+    @Composable get() = if (LocalIsDarkTheme.current) Color(0xFFFFB871) else Color(0xFF853E00)
 
 @Composable
 fun AppIcon(@DrawableRes icon: Int, modifier: Modifier = Modifier, tint: Color = Color.Unspecified) {
@@ -88,18 +98,132 @@ fun AppIcon(@DrawableRes icon: Int, modifier: Modifier = Modifier, tint: Color =
 }
 
 @Composable
-fun currentLocale(): Locale = LocalConfiguration.current.locales[0]
+fun currentLocale(): Locale {
+    val locales = LocalConfiguration.current.locales
+    return if (locales.isEmpty) Locale.getDefault() else (locales[0] ?: Locale.getDefault())
+}
 
 /** Same as iOS `.formatted(date: .abbreviated, time: .omitted)`. */
 @Composable
-fun formatDate(date: LocalDate): String =
-    DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(currentLocale()).format(date)
+fun formatDate(date: LocalDate): String {
+    val locale = currentLocale()
+    val formatter = remember(locale) {
+        DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale)
+    }
+    return formatter.format(date)
+}
 
 /** iOS uses en_GB for English so the bundled date reads "1 Jan 2026". */
 @Composable
 fun formatUpdatedDate(date: LocalDate): String {
     val locale = currentLocale().let { if (it.language == "en") Locale.UK else it }
-    return DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale).format(date)
+    val formatter = remember(locale) {
+        DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale)
+    }
+    return formatter.format(date)
+}
+
+@Composable
+fun Avatar(size: Int, photo: ByteArray? = null) {
+    val targetPx = with(LocalDensity.current) { size.dp.roundToPx().coerceIn(64, 512) }
+    val keyBytes = remember(photo) { photo?.contentHashCode() }
+    val bitmap by produceState<Bitmap?>(null, keyBytes, photo, targetPx) {
+        value = if (photo == null) null else withContext(Dispatchers.IO) {
+            runCatching { decodeProfilePhoto(photo, targetPx) }.getOrNull()
+        }
+    }
+    Box(
+        Modifier.size(size.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer),
+        contentAlignment = Alignment.Center,
+    ) {
+        val decoded = bitmap
+        if (decoded != null) {
+            Image(
+                decoded.asImageBitmap(),
+                contentDescription = null,
+                modifier = Modifier.size(size.dp),
+                contentScale = ContentScale.Crop,
+            )
+        } else {
+            AppIcon(
+                R.drawable.ic_person,
+                Modifier.size((size * 0.6f).dp),
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun LabeledSwitchRow(
+    label: String,
+    checked: Boolean,
+    enabled: Boolean = true,
+    testTag: String? = null,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth()
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
+            .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange)
+            .heightIn(min = 48.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            label,
+            Modifier.weight(1f),
+            color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+        )
+        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
+    }
+}
+
+@Composable
+internal fun CountryPickerCard(
+    state: AppState,
+    code: String?,
+    label: String,
+    testTag: String,
+    onClick: () -> Unit,
+    onClear: (() -> Unit)? = null,
+) {
+    val locale = currentLocale()
+    val country = code?.let { state.countriesByCode[it] }
+    Column {
+        SectionLabel(label)
+        Surface(
+            onClick = onClick,
+            shape = groupedShape(0, 1),
+            color = listItemColor(),
+            modifier = Modifier.fillMaxWidth().testTag(testTag),
+        ) {
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    country?.let { "${it.flag}  ${it.localizedName(locale)}" }
+                        ?: code
+                        ?: stringResource(R.string.select_a_country),
+                    Modifier.weight(1f).padding(vertical = 16.dp),
+                    color = if (country == null && code == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                )
+                if (country != null && onClear != null) {
+                    IconButton(onClick = onClear) {
+                        Icon(
+                            painterResource(R.drawable.ic_clear),
+                            contentDescription = "${stringResource(R.string.delete)}: $label",
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                } else {
+                    AppIcon(
+                        R.drawable.ic_chevron_right,
+                        Modifier.padding(end = 16.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -325,8 +449,10 @@ fun DateInputRow(
         }
     }
     if (picking) {
-        val lower = minDate ?: LocalDate.of(minOf(1900, maxDate?.year ?: 1900), 1, 1)
-        val upper = maxDate ?: LocalDate.of(maxOf(2100, minDate?.year ?: 2100), 12, 31)
+        val rawLower = minDate ?: LocalDate.of(minOf(1900, maxDate?.year ?: 1900), 1, 1)
+        val rawUpper = maxDate ?: LocalDate.of(maxOf(2100, minDate?.year ?: 2100), 12, 31)
+        val lower = if (rawLower.isAfter(rawUpper)) rawUpper else rawLower
+        val upper = if (rawLower.isAfter(rawUpper)) rawLower else rawUpper
         val initial = (date ?: defaultDate).coerceIn(lower, upper)
         val windowWidthDp = with(LocalDensity.current) { androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width.toDp() }
         val state = rememberDatePickerState(

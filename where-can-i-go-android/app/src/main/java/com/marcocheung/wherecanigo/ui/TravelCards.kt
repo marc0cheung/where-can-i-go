@@ -1,37 +1,20 @@
 package com.marcocheung.wherecanigo.ui
 
+import android.app.Activity
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Log
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.listSaver
+import androidx.core.content.FileProvider
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
-import java.math.BigInteger
-import java.nio.charset.StandardCharsets
-import java.security.AlgorithmParameters
-import java.security.KeyFactory
-import java.security.KeyPairGenerator
-import java.security.KeyStore
-import java.security.MessageDigest
-import java.security.Signature
-import java.security.spec.ECGenParameterSpec
-import java.security.spec.ECParameterSpec
-import java.security.spec.ECPrivateKeySpec
-import java.security.spec.ECPublicKeySpec
 import java.time.Instant
 import java.time.LocalDate
 import java.util.UUID
-import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
 
 internal data class TravelCardFields(
     val dates: Boolean = false,
@@ -64,6 +47,30 @@ internal data class SharingOptions(
 
     companion object {
         private const val KEY = "sharing.defaults"
+
+        val Saver = listSaver<SharingOptions, Any>(
+            save = {
+                listOf(
+                    it.displayName, it.includePhoto, it.includeBeen,
+                    it.beenFields.dates, it.beenFields.length, it.beenFields.location, it.beenFields.purpose,
+                    it.includeWishlist,
+                    it.wishlistFields.dates, it.wishlistFields.length, it.wishlistFields.location, it.wishlistFields.purpose,
+                )
+            },
+            restore = {
+                runCatching {
+                    SharingOptions(
+                        displayName = it[0] as String,
+                        includePhoto = it[1] as Boolean,
+                        includeBeen = it[2] as Boolean,
+                        beenFields = TravelCardFields(it[3] as Boolean, it[4] as Boolean, it[5] as Boolean, it[6] as Boolean),
+                        includeWishlist = it[7] as Boolean,
+                        wishlistFields = TravelCardFields(it[8] as Boolean, it[9] as Boolean, it[10] as Boolean, it[11] as Boolean),
+                    )
+                }.getOrDefault(SharingOptions())
+            },
+        )
+
         fun load(context: Context): SharingOptions = runCatching {
             val raw = context.getSharedPreferences("settings", Context.MODE_PRIVATE).getString(KEY, null)
                 ?: return SharingOptions()
@@ -77,8 +84,15 @@ internal data class SharingOptions(
         }.getOrElse { SharingOptions() }
 
         fun save(context: Context, options: SharingOptions) {
-            check(context.getSharedPreferences("settings", Context.MODE_PRIVATE).edit()
-                .putString(KEY, options.toJson().toString()).commit()) { "Cannot save sharing defaults" }
+            check(
+                context.getSharedPreferences("settings", Context.MODE_PRIVATE).edit()
+                    .putString(KEY, options.toJson().toString()).commit(),
+            ) { "Cannot save sharing defaults" }
+        }
+
+        fun saveAsync(context: Context, options: SharingOptions) {
+            context.getSharedPreferences("settings", Context.MODE_PRIVATE).edit()
+                .putString(KEY, options.toJson().toString()).apply()
         }
     }
 }
@@ -92,9 +106,11 @@ internal data class TravelCardRecord(
     val purpose: String? = null,
 ) {
     fun toJson() = JSONObject().put("countryCode", countryCode).apply {
-        putNullable("startDate", startDate); putNullable("endDate", endDate)
+        putNullable("startDate", startDate)
+        putNullable("endDate", endDate)
         if (days != null) put("days", days)
-        putNullable("location", location); putNullable("purpose", purpose)
+        putNullable("location", location)
+        putNullable("purpose", purpose)
     }
 
     companion object {
@@ -123,8 +139,11 @@ internal data class TravelCardPayload(
         .putNullable("photo", photo?.let { Base64.encodeToString(it, Base64.NO_WRAP) })
         .putNullable("been", been?.let { JSONArray(it.map(TravelCardRecord::toJson)) })
         .putNullable("wishlist", wishlist?.let { JSONArray(it.map(TravelCardRecord::toJson)) })
-        .put("shared", JSONObject().put("photo", sharedPhoto)
-            .putNullable("been", sharedBeen?.toJson()).putNullable("wishlist", sharedWishlist?.toJson()))
+        .put(
+            "shared",
+            JSONObject().put("photo", sharedPhoto)
+                .putNullable("been", sharedBeen?.toJson()).putNullable("wishlist", sharedWishlist?.toJson()),
+        )
 
     fun validate(reencodePhoto: Boolean = false): TravelCardPayload {
         require(sharerID.matches(Regex("[0-9a-f]{64}")) && cardRevision > 0)
@@ -139,13 +158,46 @@ internal data class TravelCardPayload(
             require(start == null || end == null || !end.isBefore(start))
             require(record.days == null || record.days in 1..36_500)
             require(record.location == null || record.location.length <= 200)
+            require(record.purpose == null || record.purpose.length <= 64)
         }
         val photoData = if (sharedPhoto) photo else null
         require(photoData == null || photoData.size <= 1024 * 1024)
         val cleanedPhoto = if (reencodePhoto && photoData != null) prepareProfilePhoto(photoData, 512) else photoData
-        return copy(displayName = name, photo = cleanedPhoto,
+        return copy(
+            displayName = name,
+            photo = cleanedPhoto,
             been = if (sharedBeen == null) null else been.orEmpty(),
-            wishlist = if (sharedWishlist == null) null else wishlist.orEmpty())
+            wishlist = if (sharedWishlist == null) null else wishlist.orEmpty(),
+        )
+    }
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is TravelCardPayload) return false
+        return sharerID == other.sharerID &&
+            cardRevision == other.cardRevision &&
+            createdAt == other.createdAt &&
+            displayName == other.displayName &&
+            photo.contentEqualsNullable(other.photo) &&
+            been == other.been &&
+            wishlist == other.wishlist &&
+            sharedPhoto == other.sharedPhoto &&
+            sharedBeen == other.sharedBeen &&
+            sharedWishlist == other.sharedWishlist
+    }
+
+    override fun hashCode(): Int {
+        var result = sharerID.hashCode()
+        result = 31 * result + cardRevision.hashCode()
+        result = 31 * result + createdAt.hashCode()
+        result = 31 * result + displayName.hashCode()
+        result = 31 * result + (photo?.contentHashCode() ?: 0)
+        result = 31 * result + (been?.hashCode() ?: 0)
+        result = 31 * result + (wishlist?.hashCode() ?: 0)
+        result = 31 * result + sharedPhoto.hashCode()
+        result = 31 * result + (sharedBeen?.hashCode() ?: 0)
+        result = 31 * result + (sharedWishlist?.hashCode() ?: 0)
+        return result
     }
 
     companion object {
@@ -155,8 +207,8 @@ internal data class TravelCardPayload(
                 List(array.length()) { TravelCardRecord.fromJson(array.getJSONObject(it)) }
             }
             return TravelCardPayload(
-                json.getString("sharerID"), json.getLong("cardRevision"), json.getString("createdAt"),
-                json.getString("displayName"),
+                json.requireString("sharerID"), json.getLong("cardRevision"), json.requireString("createdAt"),
+                json.requireString("displayName"),
                 json.optNullable("photo")?.let { Base64.decode(it, Base64.DEFAULT) },
                 records("been"), records("wishlist"), shared.getBoolean("photo"),
                 shared.optJSONObject("been")?.let(TravelCardFields::fromJson),
@@ -168,6 +220,14 @@ internal data class TravelCardPayload(
 
 internal data class VerifiedTravelCard(val publicKey: ByteArray, val payload: TravelCardPayload) {
     val sharerID get() = payload.sharerID
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is VerifiedTravelCard) return false
+        return publicKey.contentEquals(other.publicKey) && payload == other.payload
+    }
+
+    override fun hashCode(): Int = 31 * publicKey.contentHashCode() + payload.hashCode()
 }
 
 internal data class TravelCardFriend(
@@ -186,14 +246,37 @@ internal data class TravelCardFriend(
         .putNullable("nickname", nickname).put("addedAt", addedAt.toString())
         .put("lastReceivedAt", lastReceivedAt.toString()).put("card", card.toJson())
 
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is TravelCardFriend) return false
+        return sharerID == other.sharerID &&
+            publicKey.contentEquals(other.publicKey) &&
+            nickname == other.nickname &&
+            addedAt == other.addedAt &&
+            lastReceivedAt == other.lastReceivedAt &&
+            card == other.card
+    }
+
+    override fun hashCode(): Int {
+        var result = sharerID.hashCode()
+        result = 31 * result + publicKey.contentHashCode()
+        result = 31 * result + (nickname?.hashCode() ?: 0)
+        result = 31 * result + addedAt.hashCode()
+        result = 31 * result + lastReceivedAt.hashCode()
+        result = 31 * result + card.hashCode()
+        return result
+    }
+
     companion object {
         fun fromJson(json: JSONObject): TravelCardFriend {
-            val key = Base64.decode(json.getString("publicKey"), Base64.DEFAULT)
-            val id = json.getString("sharerID")
+            val key = Base64.decode(json.requireString("publicKey"), Base64.DEFAULT)
+            val id = json.requireString("sharerID")
             val card = TravelCardPayload.fromJson(json.getJSONObject("card")).validate()
             require(key.size == 64 && TravelCardCrypto.sharerID(key) == id && card.sharerID == id)
-            return TravelCardFriend(id, key, json.optNullable("nickname")?.trim()?.take(60)?.takeIf(String::isNotEmpty),
-                Instant.parse(json.getString("addedAt")), Instant.parse(json.getString("lastReceivedAt")), card)
+            return TravelCardFriend(
+                id, key, json.optNullable("nickname")?.trim()?.take(60)?.takeIf(String::isNotEmpty),
+                Instant.parse(json.requireString("addedAt")), Instant.parse(json.requireString("lastReceivedAt")), card,
+            )
         }
     }
 }
@@ -206,238 +289,6 @@ internal sealed interface TravelCardReceipt {
     data class Older(val existing: TravelCardFriend) : TravelCardReceipt
 }
 
-internal object TravelCardCrypto {
-    private val params: ECParameterSpec by lazy {
-        AlgorithmParameters.getInstance("EC").apply { init(ECGenParameterSpec("secp256r1")) }
-            .getParameterSpec(ECParameterSpec::class.java)
-    }
-
-    fun sharerID(publicKey: ByteArray) = MessageDigest.getInstance("SHA-256").digest(publicKey)
-        .joinToString("") { "%02x".format(it.toInt() and 0xff) }
-
-    fun safetyCode(publicKey: ByteArray): String {
-        val digest = MessageDigest.getInstance("SHA-256").digest("wcig-safety".toByteArray() + publicKey)
-        val number = BigInteger(1, digest.copyOfRange(0, 8)).mod(BigInteger("1000000000000"))
-        val digits = number.toString().padStart(12, '0')
-        return "${digits.substring(0, 4)} ${digits.substring(4, 8)} ${digits.substring(8)}"
-    }
-
-    fun publicKeyBytes(encoded: ByteArray): ByteArray {
-        val key = KeyFactory.getInstance("EC").generatePublic(java.security.spec.X509EncodedKeySpec(encoded))
-            as java.security.interfaces.ECPublicKey
-        return fixed(key.w.affineX, 32) + fixed(key.w.affineY, 32)
-    }
-
-    private fun publicKey(raw: ByteArray) = KeyFactory.getInstance("EC").generatePublic(
-        ECPublicKeySpec(java.security.spec.ECPoint(BigInteger(1, raw.copyOfRange(0, 32)),
-            BigInteger(1, raw.copyOfRange(32, 64))), params))
-
-    fun publicKeyFromPrivate(raw: ByteArray): ByteArray {
-        require(raw.size == 32)
-        val scalar = BigInteger(1, raw)
-        require(scalar.signum() > 0 && scalar < params.order)
-        val curve = params.curve
-        val prime = (curve.field as java.security.spec.ECFieldFp).p
-        fun mod(value: BigInteger) = value.mod(prime)
-        fun add(left: java.security.spec.ECPoint?, right: java.security.spec.ECPoint?): java.security.spec.ECPoint? {
-            if (left == null) return right
-            if (right == null) return left
-            val x1 = left.affineX; val y1 = left.affineY
-            val x2 = right.affineX; val y2 = right.affineY
-            if (x1 == x2 && mod(y1 + y2) == BigInteger.ZERO) return null
-            val slope = if (x1 == x2 && y1 == y2) {
-                mod(BigInteger.valueOf(3) * x1 * x1 + curve.a)
-                    .multiply(mod(BigInteger.valueOf(2) * y1).modInverse(prime)).mod(prime)
-            } else {
-                mod(y2 - y1).multiply(mod(x2 - x1).modInverse(prime)).mod(prime)
-            }
-            val x3 = mod(slope * slope - x1 - x2)
-            return java.security.spec.ECPoint(x3, mod(slope * (x1 - x3) - y1))
-        }
-        var result: java.security.spec.ECPoint? = null
-        var addend: java.security.spec.ECPoint? = params.generator
-        var remaining = scalar
-        while (remaining.signum() > 0) {
-            if (remaining.testBit(0)) result = add(result, addend)
-            addend = add(addend, addend)
-            remaining = remaining.shiftRight(1)
-        }
-        val point = requireNotNull(result)
-        return fixed(point.affineX, 32) + fixed(point.affineY, 32)
-    }
-
-    fun verify(rawPublic: ByteArray, message: ByteArray, rawSignature: ByteArray): Boolean {
-        if (rawPublic.size != 64 || rawSignature.size != 64) return false
-        return runCatching {
-            Signature.getInstance("SHA256withECDSA").run {
-                initVerify(publicKey(rawPublic)); update(message); verify(rawToDer(rawSignature))
-            }
-        }.getOrDefault(false)
-    }
-
-    private fun fixed(value: BigInteger, size: Int): ByteArray {
-        val bytes = value.toByteArray().let { if (it.size > size && it[0] == 0.toByte()) it.copyOfRange(1, it.size) else it }
-        require(bytes.size <= size)
-        return ByteArray(size - bytes.size) + bytes
-    }
-
-    private fun rawToDer(raw: ByteArray): ByteArray {
-        fun integer(part: ByteArray): ByteArray {
-            var first = 0
-            while (first < part.lastIndex && part[first] == 0.toByte()) first++
-            val value = part.copyOfRange(first, part.size).let { if (it[0].toInt() < 0) byteArrayOf(0) + it else it }
-            return byteArrayOf(2, value.size.toByte()) + value
-        }
-        val body = integer(raw.copyOfRange(0, 32)) + integer(raw.copyOfRange(32, 64))
-        return byteArrayOf(0x30, body.size.toByte()) + body
-    }
-
-    private fun derToRaw(der: ByteArray): ByteArray {
-        var index = 2
-        fun readInteger(): ByteArray {
-            require(der[index++].toInt() == 2)
-            val length = der[index++].toInt() and 0xff
-            require(length in 1..33 && index + length <= der.size)
-            val value = der.copyOfRange(index, index + length).also { index += length }
-                .let { if (it.size == 33) { require(it[0] == 0.toByte()); it.copyOfRange(1, 33) } else it }
-            require(value.size <= 32)
-            return ByteArray(32 - value.size) + value
-        }
-        require(der.size >= 8 && der[0].toInt() == 0x30 && (der[1].toInt() and 0xff) == der.size - 2)
-        val r = readInteger(); val s = readInteger()
-        require(index == der.size)
-        return r + s
-    }
-
-    fun decodeAndVerify(bytes: ByteArray): VerifiedTravelCard {
-        require(bytes.size <= 4 * 1024 * 1024) { "Travel card is too large" }
-        val envelope = JSONObject(bytes.toString(StandardCharsets.UTF_8))
-        require(envelope.optString("format") == "wherecanigo.travelcard") { "This file isn't a travel card" }
-        val version = envelope.getInt("schemaVersion")
-        require(version <= 1) { "Update the app to open this travel card" }
-        require(version >= 1)
-        val public = Base64.decode(envelope.getString("publicKey"), Base64.DEFAULT)
-        val payloadBytes = Base64.decode(envelope.getString("payload"), Base64.DEFAULT)
-        val signature = Base64.decode(envelope.getString("signature"), Base64.DEFAULT)
-        require(public.size == 64 && verify(public, payloadBytes, signature)) { "Travel card signature is invalid" }
-        val payload = TravelCardPayload.fromJson(JSONObject(payloadBytes.toString(StandardCharsets.UTF_8))).validate(true)
-        require(payload.sharerID == sharerID(public)) { "Travel card identity is invalid" }
-        return VerifiedTravelCard(public, payload)
-    }
-
-    fun encode(payload: TravelCardPayload, key: java.security.PrivateKey, publicKey: ByteArray): ByteArray {
-        require(sharerID(publicKey) == payload.sharerID)
-        val payloadBytes = payload.toJson().toString().toByteArray(StandardCharsets.UTF_8)
-        val signer = Signature.getInstance("SHA256withECDSA").apply { initSign(key); update(payloadBytes) }
-        val raw = derToRaw(signer.sign())
-        return JSONObject().put("format", "wherecanigo.travelcard").put("schemaVersion", 1)
-            .put("publicKey", Base64.encodeToString(publicKey, Base64.NO_WRAP))
-            .put("payload", Base64.encodeToString(payloadBytes, Base64.NO_WRAP))
-            .put("signature", Base64.encodeToString(raw, Base64.NO_WRAP)).toString(2).toByteArray()
-    }
-}
-
-internal data class SigningIdentity(val privateKey: java.security.PrivateKey, val publicKey: ByteArray, val lastRevision: Long)
-
-internal object SharingIdentity {
-    private const val alias = "wherecanigo-sharing-key"
-    private const val fileName = "sharing_identity.json"
-
-    @Synchronized
-    fun current(context: Context): SigningIdentity? = read(context)
-
-    @Synchronized
-    fun loadOrCreate(context: Context): SigningIdentity {
-        read(context)?.let { return it }
-        val pair = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
-        return SigningIdentity(pair.private, TravelCardCrypto.publicKeyBytes(pair.public.encoded), 0).also { save(context, it) }
-    }
-
-    @Synchronized
-    fun next(context: Context): SigningIdentity {
-        val current = loadOrCreate(context)
-        val revision = maxOf(current.lastRevision + 1, Instant.now().epochSecond)
-        return current.copy(lastRevision = revision).also { save(context, it) }
-    }
-
-    @Synchronized
-    fun export(context: Context): JSONObject? = read(context)?.let {
-        JSONObject().put("privateKey", Base64.encodeToString(it.privateKeyBytes(), Base64.NO_WRAP))
-            .put("lastRevision", it.lastRevision)
-    }
-
-    @Synchronized
-    fun install(context: Context, record: JSONObject?, replace: Boolean = true) {
-        if (record == null) return
-        val raw = Base64.decode(record.getString("privateKey"), Base64.DEFAULT)
-        require(raw.size == 32)
-        val privateKey = KeyFactory.getInstance("EC").generatePrivate(ECPrivateKeySpec(BigInteger(1, raw), curveParams()))
-        require(record.getLong("lastRevision") >= 0)
-        val current = read(context)
-        if (!replace && current != null && !MessageDigest.isEqual(current.privateKeyBytes(), raw)) return
-        val revision = maxOf(record.getLong("lastRevision"), current?.lastRevision ?: 0)
-        save(context, SigningIdentity(privateKey, TravelCardCrypto.publicKeyFromPrivate(raw), revision))
-    }
-
-    @Synchronized
-    fun reset(context: Context) {
-        File(context.filesDir, fileName).takeIf(File::exists)?.let { check(it.delete()) }
-        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        if (store.containsAlias(alias)) store.deleteEntry(alias)
-    }
-
-    private fun SigningIdentity.privateKeyBytes(): ByteArray =
-        (privateKey as java.security.interfaces.ECPrivateKey).s.scalarBytes()
-
-    private fun BigInteger.scalarBytes(): ByteArray {
-        val raw = toByteArray().let { if (it.size == 33 && it[0] == 0.toByte()) it.copyOfRange(1, 33) else it }
-        require(raw.size <= 32)
-        return ByteArray(32 - raw.size) + raw
-    }
-
-    private fun curveParams(): ECParameterSpec = AlgorithmParameters.getInstance("EC").apply {
-        init(ECGenParameterSpec("secp256r1"))
-    }.getParameterSpec(ECParameterSpec::class.java)
-
-    private fun encryptionKey(): SecretKey {
-        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (store.getKey(alias, null) as? SecretKey)?.let { return it }
-        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
-            init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setRandomizedEncryptionRequired(true).build())
-            generateKey()
-        }
-    }
-
-    private fun save(context: Context, identity: SigningIdentity) {
-        val raw = identity.privateKeyBytes()
-        val json = JSONObject().put("privateKey", Base64.encodeToString(raw, Base64.NO_WRAP))
-            .put("publicKey", Base64.encodeToString(identity.publicKey, Base64.NO_WRAP))
-            .put("lastRevision", identity.lastRevision).toString().toByteArray()
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, encryptionKey()) }
-        val wrapper = JSONObject().put("iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
-            .put("data", Base64.encodeToString(cipher.doFinal(json), Base64.NO_WRAP))
-        writeAtomic(File(context.filesDir, fileName), wrapper.toString())
-    }
-
-    private fun read(context: Context): SigningIdentity? {
-        val file = File(context.filesDir, fileName)
-        if (!file.exists()) return null
-        val wrapper = JSONObject(file.readText())
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
-            init(Cipher.DECRYPT_MODE, encryptionKey(), GCMParameterSpec(128, Base64.decode(wrapper.getString("iv"), Base64.DEFAULT)))
-        }
-        val data = JSONObject(cipher.doFinal(Base64.decode(wrapper.getString("data"), Base64.DEFAULT)).toString(StandardCharsets.UTF_8))
-        val raw = Base64.decode(data.getString("privateKey"), Base64.DEFAULT)
-        require(raw.size == 32)
-        val privateKey = KeyFactory.getInstance("EC").generatePrivate(ECPrivateKeySpec(BigInteger(1, raw), curveParams()))
-        val publicBytes = Base64.decode(data.getString("publicKey"), Base64.DEFAULT)
-        require(publicBytes.size == 64 && publicBytes.contentEquals(TravelCardCrypto.publicKeyFromPrivate(raw)))
-        return SigningIdentity(privateKey, publicBytes, data.getLong("lastRevision"))
-    }
-}
-
 internal object TravelCardBuilder {
     fun create(context: Context, options: SharingOptions, profile: UserProfile, data: AppData): File {
         val identity = SharingIdentity.next(context)
@@ -445,20 +296,24 @@ internal object TravelCardBuilder {
         require(displayName.isNotEmpty())
         val photo = if (options.includePhoto) profile.photoData?.let { prepareProfilePhoto(it, 512) } else null
         val visits = if (options.includeBeen) data.visitRecords.map { visit ->
-            TravelCardRecord(visit.countryCode,
+            TravelCardRecord(
+                visit.countryCode,
                 if (options.beenFields.dates) visit.startDate?.toString() else null,
                 if (options.beenFields.dates) visit.endDate?.toString() else null,
-                if (options.beenFields.length) visit.dayCount?.toInt() else null,
-                if (options.beenFields.location) visit.location else null,
-                if (options.beenFields.purpose) visit.purpose.name else null)
+                if (options.beenFields.length) visit.dayCount?.takeIf { it in 1..36_500 }?.toInt() else null,
+                if (options.beenFields.location) visit.location?.take(200) else null,
+                if (options.beenFields.purpose) visit.purpose.name else null,
+            )
         } else null
         val plans = if (options.includeWishlist) data.plannedTripRecords.map { plan ->
-            TravelCardRecord(plan.countryCode,
+            TravelCardRecord(
+                plan.countryCode,
                 if (options.wishlistFields.dates && plan.durationMode == PlannedDurationMode.dates) plan.startDate?.toString() else null,
                 if (options.wishlistFields.dates && plan.durationMode == PlannedDurationMode.dates) plan.endDate?.toString() else null,
-                if (options.wishlistFields.length) plan.plannedDayCount?.toInt() else null,
-                if (options.wishlistFields.location) plan.location else null,
-                if (options.wishlistFields.purpose) plan.purpose.name else null)
+                if (options.wishlistFields.length) plan.plannedDayCount?.takeIf { it in 1..36_500 }?.toInt() else null,
+                if (options.wishlistFields.location) plan.location?.take(200) else null,
+                if (options.wishlistFields.purpose) plan.purpose.name else null,
+            )
         } else null
         val payload = TravelCardPayload(
             TravelCardCrypto.sharerID(identity.publicKey), identity.lastRevision, Instant.now().toString(), displayName,
@@ -471,131 +326,29 @@ internal object TravelCardBuilder {
         val folder = File(root, UUID.randomUUID().toString()).apply {
             if (!mkdirs()) throw IOException("Cannot create travel card")
         }
-        val safeName = displayName.replace(Regex("[/\\\\?%*:|\"<>\\p{Cntrl}]"), "").trim().ifEmpty { "Travel Card" }
+        val safeName = displayName
+            .replace(Regex("[/\\\\?%*:|\"<>\\p{Cntrl}]"), "")
+            .trim()
+            .trimStart('.')
+            .ifEmpty { "Travel Card" }
         return File(folder, "$safeName.wcigcard").also {
             writeAtomic(it, TravelCardCrypto.encode(payload, identity.privateKey, identity.publicKey).decodeToString())
         }
     }
 
     fun shareIntent(context: Context, file: File): Intent {
-        val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.files", file)
-        return Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
-            type = "application/vnd.com.marcocheung.wherecanigo.travelcard"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            clipData = android.content.ClipData.newRawUri("Travel card", uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
-}
-
-internal class FriendStore(context: Context) {
-    private val file = File(context.filesDir, "friends.json")
-    private val lock = Any()
-    var friends: List<TravelCardFriend> by mutableStateOf(emptyList())
-        private set
-    var loadFailed: Boolean by mutableStateOf(false)
-        private set
-
-    init { load() }
-
-    private inline fun updateState(crossinline block: () -> Unit) {
-        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) block()
-        else androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot { block() }
-    }
-
-    internal fun readFriendsFromDisk(): List<TravelCardFriend> = synchronized(lock) {
-        if (!file.exists()) emptyList() else {
-            val json = JSONObject(file.readText())
-            require(json.getInt("schemaVersion") == 1)
-            json.getJSONArray("friends").objects().map(TravelCardFriend::fromJson)
-                .also { require(it.map(TravelCardFriend::sharerID).distinct().size == it.size) }
-        }
-    }
-
-    internal fun applyLoaded(list: List<TravelCardFriend>, failed: Boolean) {
-        updateState {
-            friends = list
-            loadFailed = failed
-        }
-    }
-
-    fun load() {
-        synchronized(lock) {
-            try {
-                val loaded = readFriendsFromDisk()
-                applyLoaded(loaded, false)
-            } catch (failure: Exception) {
-                Log.e("FriendStore", "Cannot read friend cards", failure)
-                updateState { loadFailed = true }
-            }
-        }
-    }
-
-    fun receipt(card: VerifiedTravelCard, ownID: String?): TravelCardReceipt {
-        if (card.sharerID == ownID) return TravelCardReceipt.OwnCard
-        val existing = friends.firstOrNull { it.sharerID == card.sharerID }
-        if (existing != null) {
-            require(existing.publicKey.contentEquals(card.publicKey)) { "Travel card identity collision" }
-            return when {
-            card.payload.cardRevision > existing.card.cardRevision ->
-                TravelCardReceipt.Update(existing)
-            card.payload.cardRevision == existing.card.cardRevision ->
-                TravelCardReceipt.Unchanged(existing)
-            else -> TravelCardReceipt.Older(existing)
-            }
-        }
-        val sameName = friends.filter { it.name.equals(card.payload.displayName, true) ||
-            it.card.displayName.equals(card.payload.displayName, true) }
-        return TravelCardReceipt.New(sameName)
-    }
-
-    fun save(card: VerifiedTravelCard, replacingID: String? = null): TravelCardFriend = synchronized(lock) {
-        val old = friends.firstOrNull { it.sharerID == card.sharerID } ?: friends.firstOrNull { it.sharerID == replacingID }
-        if (old?.sharerID == card.sharerID) {
-            require(old.publicKey.contentEquals(card.publicKey)) { "Travel card identity collision" }
-            require(card.payload.cardRevision > old.card.cardRevision) { "Travel card is not newer" }
-        }
-        val now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
-        val friend = TravelCardFriend(card.sharerID, card.publicKey, old?.nickname, old?.addedAt ?: now, now, card.payload)
-        persist(friends.filterNot { it.sharerID == card.sharerID || it.sharerID == replacingID } + friend)
-        friend
-    }
-
-    fun rename(id: String, nickname: String?) = synchronized(lock) {
-        persist(friends.map { if (it.sharerID == id) it.copy(nickname = nickname?.trim()?.take(60)?.takeIf(String::isNotEmpty)) else it })
-    }
-
-    fun remove(id: String) = synchronized(lock) { persist(friends.filterNot { it.sharerID == id }) }
-
-    fun replaceAll(newFriends: List<TravelCardFriend>) = synchronized(lock) { persist(newFriends) }
-
-    internal fun persistAll(newFriends: List<TravelCardFriend>) = synchronized(lock) {
-        check(!loadFailed) { "Saved friends could not be read; refusing to overwrite them" }
-        require(newFriends.map(TravelCardFriend::sharerID).distinct().size == newFriends.size)
-        writeAtomic(file, JSONObject().put("schemaVersion", 1)
-            .put("friends", JSONArray(newFriends.map(TravelCardFriend::toJson))).toString())
-    }
-
-    fun merge(incoming: List<TravelCardFriend>): Int = synchronized(lock) {
-        val merged = friends.associateBy { it.sharerID }.toMutableMap()
-        var changed = 0
-        incoming.forEach { friend ->
-            val existing = merged[friend.sharerID]
-            if (existing == null) { merged[friend.sharerID] = friend; changed++ }
-            else if (existing.publicKey.contentEquals(friend.publicKey) && friend.card.cardRevision > existing.card.cardRevision) {
-                merged[friend.sharerID] = existing.copy(card = friend.card,
-                    lastReceivedAt = maxOf(existing.lastReceivedAt, friend.lastReceivedAt),
-                    nickname = existing.nickname ?: friend.nickname)
-                changed++
-            }
-        }
-        if (changed > 0) persist(merged.values.toList())
-        changed
-    }
-
-    private fun persist(value: List<TravelCardFriend>) {
-        persistAll(value)
-        applyLoaded(value, false)
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+        val chooser = Intent.createChooser(
+            Intent(Intent.ACTION_SEND).apply {
+                type = "application/vnd.com.marcocheung.wherecanigo.travelcard"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                clipData = ClipData.newRawUri("Travel card", uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            },
+            null,
+        )
+        if (context !is Activity) chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return chooser
     }
 }
 
@@ -611,4 +364,4 @@ internal fun pruneStaleCache(root: File, maxAgeMs: Long = 24L * 60 * 60 * 1000) 
 
 internal fun JSONObject.putNullable(name: String, value: Any?): JSONObject = if (value == null) this else put(name, value)
 internal fun JSONObject.optNullable(name: String): String? =
-    if (!has(name) || isNull(name)) null else getString(name)
+    if (!has(name) || isNull(name)) null else requireString(name)

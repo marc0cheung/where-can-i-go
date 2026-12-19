@@ -11,6 +11,7 @@ import java.io.IOException
 import java.security.MessageDigest
 import java.time.Instant
 import java.time.LocalDate
+import java.util.Locale
 import java.util.UUID
 
 internal data class BackupFile(val name: String, val bytes: ByteArray)
@@ -29,14 +30,21 @@ internal object UserDataBackup {
         .joinToString("") { "%02x".format(it) }
     private fun safeName(name: String) = name.isNotEmpty() && name.length <= 255 && !name.startsWith(".") &&
         !name.contains("..") && name.none { it == '/' || it == '\\' || it.isISOControl() }
+    private fun extensionOf(name: String): String =
+        name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+
+    private fun supportedExtension(name: String, profile: Boolean): Boolean {
+        val ext = extensionOf(name)
+        return ext in imageExtensions || (!profile && ext == "pdf")
+    }
+
     private fun supported(file: BackupFile, profile: Boolean) = file.bytes.isNotEmpty() &&
         file.bytes.size <= (if (profile) 10 else 20) * 1024 * 1024 &&
-        (file.name.substringAfterLast('.').lowercase() in imageExtensions ||
-            (!profile && file.name.substringAfterLast('.').equals("pdf", true)))
+        supportedExtension(file.name, profile)
 
     private fun media(file: BackupFile): JSONObject {
         require(safeName(file.name))
-        val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.name.substringAfterLast('.').lowercase())
+        val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(extensionOf(file.name))
             ?: "application/octet-stream"
         return JSONObject().put("fileName", file.name).put("mimeType", mime)
             .put("byteCount", file.bytes.size).put("sha256", digest(file.bytes))
@@ -63,7 +71,13 @@ internal object UserDataBackup {
                 if (includeAttachments) {
                     put("attachments", JSONArray(visa.attachmentFileNames.mapNotNull { name ->
                         require(safeName(name))
-                        val bytes = VisaAttachmentStore.file(context, name, visa.id).readBytes()
+                        val attachmentFile = VisaAttachmentStore.file(context, name, visa.id)
+                        if (!attachmentFile.exists()) { skipped++; return@mapNotNull null }
+                        if (attachmentFile.length() > 20L * 1024 * 1024 || !supportedExtension(name, false)) {
+                            skipped++
+                            return@mapNotNull null
+                        }
+                        val bytes = attachmentFile.readBytes()
                         val file = BackupFile(name, bytes)
                         if (supported(file, false)) media(file) else { skipped++; null }
                     }))
@@ -102,7 +116,7 @@ internal object UserDataBackup {
             output.write(buffer, 0, count)
         }
         val root = JSONObject(output.toString("UTF-8"))
-        require(root.getString("format") == "wherecanigo.backup" && root.getInt("schemaVersion") == 1 &&
+        require(root.requireString("format") == "wherecanigo.backup" && root.getInt("schemaVersion") == 1 &&
             (root.nullableString("kind") ?: "fullBackup") == "fullBackup") { "Unsupported backup format, version or kind" }
         root.nullableString("exportedAt")?.let(Instant::parse)
         fun JSONObject.defaultEmptyArrays(vararg names: String) {
@@ -115,26 +129,40 @@ internal object UserDataBackup {
         if (!root.isNull("friends")) root.getJSONArray("friends")
         root.optJSONObject("entryPolicies")?.defaultEmptyArrays("overrides", "removedCountryCodes")
         val identity = root.optJSONObject("sharingIdentity")?.also {
-            val privateKey = Base64.decode(it.getString("privateKey"), Base64.DEFAULT)
-            require(privateKey.size == 32 && it.getLong("lastRevision") >= 0)
-            TravelCardCrypto.publicKeyFromPrivate(privateKey)
+            val privateKey = Base64.decode(it.requireString("privateKey"), Base64.DEFAULT)
+            try {
+                require(privateKey.size == 32 && it.getLong("lastRevision") >= 0)
+                TravelCardCrypto.publicKeyFromPrivate(privateKey)
+            } finally {
+                privateKey.fill(0)
+            }
         }
         val friendRecords = root.optJSONArray("friends")?.objects()?.map(TravelCardFriend::fromJson)
         friendRecords?.let {
             require(it.map(TravelCardFriend::sharerID).distinct().size == it.size) { "Duplicate friend identity" }
         }
-        root.optJSONObject("passport")?.let { require(it.getString("code") in SupportedPassports) }
+        root.optJSONObject("passport")?.let { require(it.requireString("code") in SupportedPassports) }
         val attachments = mutableMapOf<String, List<BackupFile>>()
         var skipped = 0
         fun unpack(json: JSONObject, profile: Boolean): BackupFile? {
-            val name = json.getString("fileName")
+            val name = json.requireString("fileName")
             require(safeName(name)) { "Unsafe media file name" }
+            val perFileLimit = (if (profile) 10 else 20) * 1024 * 1024
             val declared = json.getInt("byteCount")
             require(declared > 0 && declared <= maxBytes)
-            val data = Base64.decode(json.getString("data"), Base64.DEFAULT)
-            require(data.size == declared && digest(data).equals(json.getString("sha256"), true)) { "Corrupted media" }
+            val rawData = json.requireString("data")
+            val sha = json.requireString("sha256")
+            if (declared > perFileLimit || !supportedExtension(name, profile)) {
+                json.remove("data")
+                skipped++
+                return null
+            }
+            val maxEncodedLength = ((declared + 2) / 3) * 4 + 1024
+            require(rawData.length <= maxEncodedLength) { "Corrupted media" }
+            val data = Base64.decode(rawData, Base64.DEFAULT)
+            json.remove("data")
+            require(data.size == declared && digest(data).equals(sha, true)) { "Corrupted media" }
             val file = BackupFile(name, data)
-            if (!supported(file, profile)) { skipped++; return null }
             if (profile) {
                 val bitmap = decodeProfilePhoto(data)
                 bitmap.recycle()
@@ -145,27 +173,28 @@ internal object UserDataBackup {
             val records = root.getJSONArray(key).objects()
             val ids = mutableSetOf<String>()
             records.forEach { record ->
-                val rawId = record.getString("id")
+                val rawId = record.requireString("id")
                 require(Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}").matches(rawId))
-                val id = UUID.fromString(rawId).toString().uppercase()
+                val id = UUID.fromString(rawId).toString().uppercase(Locale.ROOT)
                 require(ids.add(id)) { "Duplicate record ID" }
                 record.put("id", id)
-                require(codePattern.matches(record.getString("countryCode"))) { "Invalid country code" }
+                require(codePattern.matches(record.requireString("countryCode"))) { "Invalid country code" }
                 listOf("startDate", "endDate", "expiryDate", "effectiveDate").forEach { date ->
                     record.nullableString(date)?.let { require(Regex("\\d{4}-\\d{2}-\\d{2}").matches(it)); LocalDate.parse(it) }
                 }
                 if (key == "personalVisas") {
-                    record.getString("visaType"); record.getString("duration"); record.getString("expiryDate")
+                    record.requireString("visaType"); record.requireString("duration"); record.requireString("expiryDate")
                     if (!record.isNull("attachments")) {
                         val names = mutableSetOf<String>()
                         attachments[id] = record.getJSONArray("attachments").objects().mapNotNull { item ->
-                            require(names.add(item.getString("fileName").lowercase())) { "Duplicate attachment" }
+                            require(names.add(item.requireString("fileName").lowercase(Locale.ROOT))) { "Duplicate attachment" }
                             unpack(item, false)
                         }
+                        record.remove("attachments")
                     }
                 }
                 if (key == "wishlist") {
-                    Instant.parse(record.getString("createdAt"))
+                    Instant.parse(record.requireString("createdAt"))
                     if (!record.isNull("estimatedDays")) {
                         val number = record.get("estimatedDays")
                         require(number is Number && number.toString().toLongOrNull() != null)
@@ -178,17 +207,20 @@ internal object UserDataBackup {
         root.optJSONObject("entryPolicies")?.let { policies ->
             val codes = mutableSetOf<String>()
             policies.getJSONArray("overrides").objects().forEach {
-                require(codePattern.matches(it.getString("countryCode")) && codes.add(it.getString("countryCode")))
-                it.getString("category")
+                val code = it.requireString("countryCode")
+                require(codePattern.matches(code) && codes.add(code))
+                it.requireString("category")
             }
             val removals = policies.getJSONArray("removedCountryCodes")
             val removalCodes = mutableSetOf<String>()
             for (i in 0 until removals.length()) {
-                val code = removals.getString(i)
-                require(codePattern.matches(code) && removalCodes.add(code) && code !in codes)
+                val raw = removals.opt(i)
+                require(raw is String)
+                require(codePattern.matches(raw) && removalCodes.add(raw) && raw !in codes)
             }
         }
         val photo = root.optJSONObject("profile")?.optJSONObject("photo")?.let { unpack(it, true) }
+        root.optJSONObject("profile")?.remove("photo")
         return BackupDocument(root, attachments, photo, skipped, friendRecords, identity)
     }
 
@@ -211,30 +243,36 @@ internal object UserDataBackup {
             result.values.toList()
         } else local.defaultVisas
         val media = mutableMapOf<String, List<BackupFile>>()
+        val existingById = local.personalVisas.associateBy { it.id }
         val visas = if (replace) mutableListOf() else local.personalVisas.toMutableList()
+        val visaIds = visas.mapTo(HashSet()) { it.id }
         root.getJSONArray("personalVisas").objects().forEach { record ->
-            val id = record.getString("id")
-            if (!replace && visas.any { it.id == id }) { skipped++; return@forEach }
-            val existing = local.personalVisas.firstOrNull { it.id == id }
+            val id = record.requireString("id")
+            if (!replace && !visaIds.add(id)) { skipped++; return@forEach }
+            visaIds.add(id)
+            val existing = existingById[id]
             val files = backup.attachments[id]
             if (files != null) media[id] = files
-            val native = JSONObject(record.toString()).put("expiryDate", LocalDate.parse(record.getString("expiryDate")).toIsoInstant())
-            record.nullableString("effectiveDate")?.let { native.put("effectiveDate", LocalDate.parse(it).toIsoInstant()) }
-            native.put("attachmentFileNames", JSONArray(if (files == null && replace) existing?.attachmentFileNames.orEmpty() else emptyList<String>()))
-            visas.add(PersonalVisa.fromJson(native))
+            val parsed = PersonalVisa.fromJson(record)
+            visas.add(
+                parsed.copy(
+                    attachmentFileNames = if (files == null && replace) existing?.attachmentFileNames.orEmpty() else emptyList(),
+                ),
+            )
         }
         val visits = if (replace) mutableListOf() else local.visitRecords.toMutableList()
+        val visitIds = visits.mapTo(HashSet()) { it.id }
         root.getJSONArray("visits").objects().forEach {
             val visit = Visit.fromJson(it, true)
-            if (visits.any { row -> row.id == visit.id }) skipped++ else visits.add(visit)
+            if (!visitIds.add(visit.id)) skipped++ else visits.add(visit)
         }
         val plans = if (replace) mutableListOf() else local.plannedTripRecords.toMutableList()
+        val planIds = plans.mapTo(HashSet()) { it.id }
         root.getJSONArray("wishlist").objects().forEach {
             val plan = PlannedTrip.fromJson(it, true)
-            if (plans.any { row -> row.id == plan.id } || visits.any { visit -> visit.id == plan.id }) skipped++ else plans.add(plan)
+            if (plan.id in visitIds || !planIds.add(plan.id)) skipped++ else plans.add(plan)
         }
-        val visited = visits.map { it.id }.toSet()
-        plans.removeAll { it.id in visited }
+        plans.removeAll { it.id in visitIds }
         var profile = localProfile
         root.optJSONObject("profile")?.let {
             if (replace || profile.name.isBlank()) profile = profile.copy(name = it.nullableString("displayName")?.trim().orEmpty())
@@ -248,102 +286,100 @@ internal object UserDataBackup {
             profile, media, skipped, backup.skippedMedia, friends, backup.sharingIdentity, replace)
     }
 
-    fun restore(context: Context, state: AppState, plan: RestorePlan): Boolean = synchronized(state.storeLock) {
+    private data class RestoreOutcome(
+        val nextData: AppData,
+        val nextProfile: UserProfile,
+        val bundled: BundledEntryPolicy?,
+        val updatedFriends: List<TravelCardFriend>?,
+        val attachmentCleanupError: Throwable?,
+    )
+
+    private fun executeRestoreLocked(context: Context, state: AppState, plan: RestorePlan): RestoreOutcome {
         val staged = mutableListOf<Pair<String, String>>()
+        val touchedFolders = mutableSetOf<String>()
         if ((plan.friends != null || plan.sharingIdentity != null) && state.friendStore.loadFailed)
             throw IOException("Saved friends could not be read; refusing to overwrite them")
         val originalIds = state.data.personalVisas.map { it.id }.toSet()
         val changesFriends = plan.friends != null
         val changesIdentity = plan.sharingIdentity != null
+        val journalFiles = buildList {
+            add(LocalStore.APP_DATA_FILE)
+            add(LocalStore.PROFILE_FILE)
+            if (changesFriends) add(LocalStore.FRIENDS_FILE)
+            if (changesIdentity) add(LocalStore.IDENTITY_FILE)
+        }
+        var cleanupError: Throwable? = null
         try {
             val visas = plan.data.personalVisas.map { visa ->
                 val files = plan.attachments[visa.id] ?: return@map visa
+                val existed = VisaAttachmentStore.folder(context, visa.id).exists()
                 val names = files.map { file ->
-                    VisaAttachmentStore.save(context, file.bytes, file.name.substringAfterLast('.').lowercase(), visa.id)
+                    VisaAttachmentStore.save(context, file.bytes, extensionOf(file.name), visa.id)
                         .also { staged.add(visa.id to it) }
                 }
+                if (!existed) touchedFolders.add(visa.id)
                 visa.copy(attachmentFileNames = names)
             }
-            LocalStore.begin(context.filesDir)
-            if (changesFriends) state.friendStore.replaceAll(requireNotNull(plan.friends))
+            LocalStore.begin(context.filesDir, journalFiles)
+            if (changesFriends) state.friendStore.persistAll(requireNotNull(plan.friends))
             if (changesIdentity) SharingIdentity.install(context, plan.sharingIdentity, replace = plan.replace)
-            if (!state.commitRestoredData(plan.data.copy(personalVisas = visas), plan.profile)) {
-                state.friendStore.load()
-                return@synchronized false
-            }
+            val nextData = plan.data.copy(personalVisas = visas)
+            val bundled = state.persistRestoredFiles(nextData, plan.profile)
             staged.clear()
+            touchedFolders.clear()
             (originalIds + visas.map { it.id }).forEach { id ->
-                state.pruneAttachments(id, visas.firstOrNull { it.id == id }?.attachmentFileNames.orEmpty())
+                runCatching {
+                    VisaAttachmentStore.prune(context, id, visas.firstOrNull { it.id == id }?.attachmentFileNames.orEmpty().toSet())
+                }.onFailure { if (cleanupError == null) cleanupError = it }
             }
-            true
+            return RestoreOutcome(nextData, plan.profile, bundled, if (changesFriends) plan.friends else null, cleanupError)
         } catch (failure: Exception) {
-            try {
+            val recoveredFriends = try {
                 LocalStore.recover(context.filesDir)
-                state.friendStore.load()
+                Result.success(state.friendStore.readFriendsFromDisk())
             } catch (rollback: Exception) {
                 failure.addSuppressed(rollback)
+                Result.failure(rollback)
             }
-            throw failure
-        } finally {
             staged.forEach { (id, name) ->
                 try { VisaAttachmentStore.delete(context, name, id) }
-                catch (failure: IOException) { state.reportError(R.string.attachment_delete_error, failure) }
+                catch (cleanup: IOException) { failure.addSuppressed(cleanup) }
             }
+            touchedFolders.forEach { id ->
+                runCatching {
+                    val folder = VisaAttachmentStore.folder(context, id)
+                    if (folder.exists() && folder.listFiles()?.isEmpty() == true) folder.delete()
+                }
+            }
+            throw RestoreRollbackException(
+                failure,
+                recoveredFriends,
+                java.io.File(context.filesDir, "data_transaction.json").exists(),
+            )
+        }
+    }
+
+    fun restore(context: Context, state: AppState, plan: RestorePlan): Boolean = synchronized(state.storeLock) {
+        try {
+            val outcome = executeRestoreLocked(context, state, plan)
+            outcome.updatedFriends?.let { state.friendStore.applyLoaded(it, false) }
+            state.applyRestoredState(outcome.nextData, outcome.nextProfile, outcome.bundled)
+            outcome.attachmentCleanupError?.let { state.reportError(R.string.attachment_delete_error, it) }
+            true
+        } catch (rollback: RestoreRollbackException) {
+            rollback.recoveredFriends.fold(
+                onSuccess = { state.friendStore.applyLoaded(it, false) },
+                onFailure = { state.friendStore.applyLoaded(state.friendStore.friends, true) },
+            )
+            if (rollback.transactionRemaining) state.markDataLoadFailed()
+            throw rollback.cause
         }
     }
 
     suspend fun restoreAsync(context: Context, state: AppState, plan: RestorePlan): Boolean {
-        data class Outcome(
-            val nextData: AppData,
-            val nextProfile: UserProfile,
-            val bundled: BundledEntryPolicy?,
-            val updatedFriends: List<TravelCardFriend>?,
-            val attachmentCleanupError: Throwable?,
-        )
-        val originalIds = state.data.personalVisas.map { it.id }.toSet()
         val outcome = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable + kotlinx.coroutines.Dispatchers.IO) {
             synchronized(state.storeLock) {
-                val staged = mutableListOf<Pair<String, String>>()
-                if ((plan.friends != null || plan.sharingIdentity != null) && state.friendStore.loadFailed)
-                    throw IOException("Saved friends could not be read; refusing to overwrite them")
-                val changesFriends = plan.friends != null
-                val changesIdentity = plan.sharingIdentity != null
-                var cleanupError: Throwable? = null
-                try {
-                    val visas = plan.data.personalVisas.map { visa ->
-                        val files = plan.attachments[visa.id] ?: return@map visa
-                        val names = files.map { file ->
-                            VisaAttachmentStore.save(context, file.bytes, file.name.substringAfterLast('.').lowercase(), visa.id)
-                                .also { staged.add(visa.id to it) }
-                        }
-                        visa.copy(attachmentFileNames = names)
-                    }
-                    LocalStore.begin(context.filesDir)
-                    if (changesFriends) state.friendStore.persistAll(requireNotNull(plan.friends))
-                    if (changesIdentity) SharingIdentity.install(context, plan.sharingIdentity, replace = plan.replace)
-                    val nextData = plan.data.copy(personalVisas = visas)
-                    val bundled = state.persistRestoredFiles(nextData, plan.profile)
-                    staged.clear()
-                    (originalIds + visas.map { it.id }).forEach { id ->
-                        runCatching {
-                            VisaAttachmentStore.prune(context, id, visas.firstOrNull { it.id == id }?.attachmentFileNames.orEmpty().toSet())
-                        }.onFailure { if (cleanupError == null) cleanupError = it }
-                    }
-                    Outcome(nextData, plan.profile, bundled, if (changesFriends) plan.friends else null, cleanupError)
-                } catch (failure: Exception) {
-                    val recoveredFriends = try {
-                        LocalStore.recover(context.filesDir)
-                        Result.success(state.friendStore.readFriendsFromDisk())
-                    } catch (rollback: Exception) {
-                        failure.addSuppressed(rollback)
-                        Result.failure(rollback)
-                    }
-                    staged.forEach { (id, name) ->
-                        try { VisaAttachmentStore.delete(context, name, id) }
-                        catch (cleanup: IOException) { failure.addSuppressed(cleanup) }
-                    }
-                    throw RestoreRollbackException(failure, recoveredFriends, java.io.File(context.filesDir, "data_transaction.json").exists())
-                }
+                executeRestoreLocked(context, state, plan)
             }
         }
         return kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable + kotlinx.coroutines.Dispatchers.Main.immediate) {
@@ -375,18 +411,20 @@ internal object UserDataBackup {
     }
 
     private fun mergeFriends(local: List<TravelCardFriend>, incoming: List<TravelCardFriend>): List<TravelCardFriend> {
-            val merged = local.associateBy { it.sharerID }.toMutableMap()
-            incoming.forEach { friend ->
-                val old = merged[friend.sharerID]
-                when {
-                    old == null -> merged[friend.sharerID] = friend
-                    old.publicKey.contentEquals(friend.publicKey) && friend.card.cardRevision > old.card.cardRevision ->
-                        merged[friend.sharerID] = old.copy(card = friend.card,
-                            lastReceivedAt = maxOf(old.lastReceivedAt, friend.lastReceivedAt),
-                            nickname = old.nickname ?: friend.nickname)
-                }
+        val merged = local.associateBy { it.sharerID }.toMutableMap()
+        incoming.forEach { friend ->
+            val old = merged[friend.sharerID]
+            when {
+                old == null -> merged[friend.sharerID] = friend
+                old.publicKey.contentEquals(friend.publicKey) && friend.card.cardRevision > old.card.cardRevision ->
+                    merged[friend.sharerID] = old.copy(
+                        card = friend.card,
+                        lastReceivedAt = maxOf(old.lastReceivedAt, friend.lastReceivedAt),
+                        nickname = old.nickname ?: friend.nickname,
+                    )
             }
-            return merged.values.toList()
         }
+        return merged.values.toList()
+    }
 
 }

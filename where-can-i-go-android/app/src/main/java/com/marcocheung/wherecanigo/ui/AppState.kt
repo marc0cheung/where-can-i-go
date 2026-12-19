@@ -6,7 +6,6 @@ import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Looper
-import android.util.AtomicFile
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -16,19 +15,20 @@ import androidx.compose.runtime.snapshots.Snapshot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import com.marcocheung.wherecanigo.R
 import java.io.File
 import java.io.IOException
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.time.LocalDate
 import java.util.Locale
+
+private const val DEFAULT_PASSPORT_CODE = "HKG"
 
 /** Port of iOS `AppState`; one instance per process so it survives configuration changes. */
 class AppState internal constructor(private val context: Context) {
     val appContext: Context get() = context
-    var data by mutableStateOf(AppData("HKG", emptyList(), emptyList()))
+    var data by mutableStateOf(AppData(DEFAULT_PASSPORT_CODE, emptyList(), emptyList()))
         private set
     var needsPassportSelection by mutableStateOf(false)
         private set
@@ -56,19 +56,22 @@ class AppState internal constructor(private val context: Context) {
     var incomingTravelCard by mutableStateOf<Uri?>(null)
     internal var pendingIncomingTravelCard by mutableStateOf<Pair<VerifiedTravelCard, String?>?>(null)
     internal var cachedBackupImport: Pair<String, BackupDocument>? = null
+    private val pendingAttachmentsLock = Any()
     private val pendingAttachmentsByVisa = mutableMapOf<String, MutableList<String>>()
     internal var pendingAttachmentsVersion by mutableIntStateOf(0)
         private set
 
     internal fun stashPendingAttachment(visaId: String, fileName: String) {
-        updateUiState {
+        synchronized(pendingAttachmentsLock) {
             pendingAttachmentsByVisa.getOrPut(visaId) { mutableListOf() }.add(fileName)
-            pendingAttachmentsVersion++
         }
+        updateUiState { pendingAttachmentsVersion++ }
     }
 
     internal fun consumePendingAttachments(visaId: String): List<String> =
-        pendingAttachmentsByVisa.remove(visaId).orEmpty()
+        synchronized(pendingAttachmentsLock) {
+            pendingAttachmentsByVisa.remove(visaId).orEmpty()
+        }
 
     var profileLoadFailed by mutableStateOf(false)
         private set
@@ -76,10 +79,12 @@ class AppState internal constructor(private val context: Context) {
         private set
     var referenceDate by mutableStateOf(LocalDate.now())
         private set
+    @Volatile
     private var countriesLocale: Locale? = null
 
-    private val dataFile = File(context.filesDir, "app_data.json")
-    private val storage = AtomicFile(dataFile)
+    private val dataFile = File(context.filesDir, LocalStore.APP_DATA_FILE)
+    private val legacyBackupFile = File(context.filesDir, "${LocalStore.APP_DATA_FILE}.bak")
+    @Volatile
     private var policyCache: Pair<String, BundledEntryPolicy>? = null
     internal val storeLock = Any()
 
@@ -101,8 +106,16 @@ class AppState internal constructor(private val context: Context) {
         synchronized(storeLock) {
             try {
                 LocalStore.recover(context.filesDir)
-                if (dataFile.exists() || File(dataFile.path + ".bak").exists()) {
-                    val loaded = AppData.fromJson(JSONObject(storage.openRead().bufferedReader().use { it.readText() }))
+                if (!dataFile.exists() && legacyBackupFile.exists()) {
+                    if (!legacyBackupFile.renameTo(dataFile)) {
+                        writeAtomic(dataFile, legacyBackupFile.readText())
+                        if (!legacyBackupFile.delete()) Log.w("AppState", "Cannot remove migrated legacy backup")
+                    }
+                } else if (dataFile.exists() && legacyBackupFile.exists()) {
+                    if (!legacyBackupFile.delete()) Log.w("AppState", "Cannot remove stale legacy backup")
+                }
+                if (dataFile.exists()) {
+                    val loaded = AppData.fromJson(JSONObject(dataFile.readText()))
                     val updatedAt = policy(loaded.passportCode)?.updatedAt
                     updateUiState {
                         data = loaded
@@ -111,12 +124,12 @@ class AppState internal constructor(private val context: Context) {
                         dataLoadFailed = false
                     }
                 } else {
-                    val bundled = policy("HKG") ?: run {
+                    val bundled = policy(DEFAULT_PASSPORT_CODE) ?: run {
                         updateUiState { dataLoadFailed = true }
                         return
                     }
                     updateUiState {
-                        data = AppData("HKG", bundled.entries, emptyList())
+                        data = AppData(DEFAULT_PASSPORT_CODE, bundled.entries, emptyList())
                         needsPassportSelection = true
                         bundledUpdatedAt = bundled.updatedAt
                         dataLoadFailed = false
@@ -151,36 +164,40 @@ class AppState internal constructor(private val context: Context) {
     }
 
     fun saveProfile(draft: UserProfile, passportCode: String): Boolean {
-        if (profileLoadFailed || dataLoadFailed) { operationError = R.string.profile_load_error; return false }
-        val next = if (passportCode != data.passportCode) {
-            val bundled = policy(passportCode) ?: return false
-            data.copy(passportCode = passportCode, defaultVisas = bundled.entries)
-        } else data
-        return commitRestoredData(next, draft.copy(name = draft.name.trim()))
+        synchronized(storeLock) {
+            val blockedError = profileWriteBlockedError()
+            if (blockedError != null) {
+                updateUiState { operationError = blockedError }
+                return false
+            }
+            val next = nextDataForPassport(data, passportCode) ?: return false
+            return commitRestoredData(next, draft.copy(name = draft.name.trim()))
+        }
     }
 
     suspend fun saveProfileAsync(draft: UserProfile, passportCode: String): Boolean {
-        if (profileLoadFailed || dataLoadFailed) {
-            operationError = R.string.profile_load_error
+        val blockedError = profileWriteBlockedError()
+        if (blockedError != null) {
+            updateUiState { operationError = blockedError }
             return false
         }
         val trimmed = draft.copy(name = draft.name.trim())
-        val currentData = data
         return try {
-            val (next, bundled) = withContext(NonCancellable + Dispatchers.IO) {
+            val blocked = withContext(NonCancellable + Dispatchers.IO) {
                 synchronized(storeLock) {
-                    val updated = if (passportCode != currentData.passportCode) {
-                        val loadedPolicy = policy(passportCode) ?: throw IOException("Cannot load passport policy")
-                        currentData.copy(passportCode = passportCode, defaultVisas = loadedPolicy.entries)
-                    } else currentData
+                    val err = profileWriteBlockedError()
+                    if (err != null) return@withContext err
+                    val updated = nextDataForPassport(data, passportCode)
+                        ?: throw IOException("Cannot load passport policy")
                     val targetPolicy = persistRestoredFiles(updated, trimmed)
-                    updated to targetPolicy
+                    applyRestoredState(updated, trimmed, targetPolicy)
+                    null
                 }
             }
-            withContext(NonCancellable + Dispatchers.Main.immediate) {
-                applyRestoredState(next, trimmed, bundled)
-            }
-            true
+            if (blocked != null) {
+                updateUiState { operationError = blocked }
+                false
+            } else true
         } catch (failure: Exception) {
             withContext(NonCancellable + Dispatchers.Main.immediate) {
                 reportError(R.string.save_data_error, failure)
@@ -189,6 +206,18 @@ class AppState internal constructor(private val context: Context) {
             false
         }
     }
+
+    private fun profileWriteBlockedError(): Int? = when {
+        dataLoadFailed -> R.string.saved_data_error
+        profileLoadFailed -> R.string.profile_load_error
+        else -> null
+    }
+
+    private fun nextDataForPassport(current: AppData, passportCode: String): AppData? =
+        if (passportCode != current.passportCode) {
+            val loadedPolicy = policy(passportCode) ?: return null
+            current.copy(passportCode = passportCode, defaultVisas = loadedPolicy.entries)
+        } else current
 
     fun chooseSearchEngine(engine: SearchEngine) {
         context.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putString("searchEngine", engine.name).apply()
@@ -231,81 +260,128 @@ class AppState internal constructor(private val context: Context) {
         if (countriesLocale == locale) return
         runCatching { BundledRepository.loadCountries(context, locale) }
             .onSuccess { list ->
-                countries = list
-                countriesByCode = list.associateBy { it.code }
-                countriesLocale = locale
-                loadError = false
+                val map = list.associateBy { it.code }
+                updateUiState {
+                    countries = list
+                    countriesByCode = map
+                    countriesLocale = locale
+                    loadError = false
+                }
             }
-            .onFailure { Log.e("AppState", "Cannot load countries", it); loadError = true }
+            .onFailure {
+                Log.e("AppState", "Cannot load countries", it)
+                updateUiState { loadError = true }
+            }
     }
+
+    suspend fun ensureCountriesAsync(locale: Locale) {
+        if (countriesLocale == locale) return
+        val result = withContext(Dispatchers.IO) {
+            runCatching { BundledRepository.loadCountries(context, locale) }
+        }
+        result
+            .onSuccess { list ->
+                val map = list.associateBy { it.code }
+                updateUiState {
+                    countries = list
+                    countriesByCode = map
+                    countriesLocale = locale
+                    loadError = false
+                }
+            }
+            .onFailure {
+                Log.e("AppState", "Cannot load countries", it)
+                updateUiState { loadError = true }
+            }
+    }
+
+    fun countryName(code: String, locale: Locale): String =
+        countriesByCode[code]?.localizedName(locale) ?: code
 
     fun refreshReferenceDate() {
         referenceDate = LocalDate.now()
     }
 
     fun eligibility(code: String): VisaEligibility {
-        val category = data.defaultVisas.firstOrNull { it.countryCode == code }?.category ?: VisaCategory.VisaRequired
-        return VisaEligibility.evaluate(code, category, data.personalVisas, referenceDate)
+        val current = data
+        val category = current.defaultVisasByCode[code]?.category ?: VisaCategory.VisaRequired
+        return VisaEligibility.evaluate(code, category, current.personalVisas, referenceDate)
     }
 
     fun completePassportSelection(code: String): Boolean {
         require(code in SupportedPassports)
         val bundled = policy(code) ?: return false
-        if (!update(data.copy(passportCode = code, defaultVisas = bundled.entries))) return false
-        bundledUpdatedAt = bundled.updatedAt
-        needsPassportSelection = false
+        if (!mutateData { it.copy(passportCode = code, defaultVisas = bundled.entries) }) return false
+        updateUiState {
+            bundledUpdatedAt = bundled.updatedAt
+            needsPassportSelection = false
+        }
         return true
     }
 
-    fun addPersonalVisa(visa: PersonalVisa) = update(data.copy(personalVisas = data.personalVisas + visa))
+    fun addPersonalVisa(visa: PersonalVisa) = mutateData { it.copy(personalVisas = it.personalVisas + visa) }
 
-    fun saveVisit(visit: Visit) = update(data.copy(visits = data.visits.upserting(visit.id, visit.toJson())))
-    internal fun addFlightyVisits(visits: List<Visit>) = update(data.copy(
-        visits = org.json.JSONArray(data.visits.objects() + visits.map { it.toJson() })))
-    fun savePlannedTrip(trip: PlannedTrip) = update(data.copy(plannedTrips = data.plannedTrips.upserting(trip.id, trip.toJson())))
-    fun removeVisits(ids: Set<String>) = update(data.copy(visits = data.visits.removingIds(ids)))
-    fun removePlans(ids: Set<String>) = update(data.copy(plannedTrips = data.plannedTrips.removingIds(ids)))
-    fun completePlannedTrip(id: String, visit: Visit): Boolean {
-        if (data.plannedTripRecords.none { it.id == id } || data.visitRecords.any { it.id == id }) {
-            operationError = R.string.plan_unavailable
-            return false
+    fun saveVisit(visit: Visit) = mutateData { it.copy(visits = it.visits.upserting(visit.id, visit.toJson())) }
+    internal fun addFlightyVisits(visits: List<Visit>) = mutateData {
+        it.copy(visits = JSONArray(it.visits.objects() + visits.map { visit -> visit.toJson() }))
+    }
+    fun savePlannedTrip(trip: PlannedTrip) =
+        mutateData { it.copy(plannedTrips = it.plannedTrips.upserting(trip.id, trip.toJson())) }
+    fun removeVisits(ids: Set<String>) = mutateData { it.copy(visits = it.visits.removingIds(ids)) }
+    fun removePlans(ids: Set<String>) = mutateData { it.copy(plannedTrips = it.plannedTrips.removingIds(ids)) }
+    fun completePlannedTrip(id: String, visit: Visit): Boolean = mutateData { current ->
+        if (current.plannedTripRecords.none { it.id == id } || current.visitRecords.any { it.id == id }) {
+            updateUiState { operationError = R.string.plan_unavailable }
+            return@mutateData null
         }
-        return update(data.copy(visits = data.visits.upserting(id, visit.copy(id = id).toJson()),
-            plannedTrips = data.plannedTrips.removingIds(setOf(id))))
+        current.copy(
+            visits = current.visits.upserting(id, visit.copy(id = id).toJson()),
+            plannedTrips = current.plannedTrips.removingIds(setOf(id)),
+        )
     }
 
     fun updatePersonalVisa(visa: PersonalVisa): Boolean {
-        check(data.personalVisas.any { it.id == visa.id })
-        if (!update(data.copy(personalVisas = data.personalVisas.map { if (it.id == visa.id) visa else it }))) return false
+        val updated = mutateData { current ->
+            if (current.personalVisas.none { it.id == visa.id }) {
+                updateUiState { operationError = R.string.save_data_error }
+                return@mutateData null
+            }
+            current.copy(personalVisas = current.personalVisas.map { if (it.id == visa.id) visa else it })
+        }
+        if (!updated) return false
         pruneAttachments(visa.id, visa.attachmentFileNames)
         return true
     }
 
     fun removePersonalVisa(id: String): Boolean {
-        if (!update(data.copy(personalVisas = data.personalVisas.filterNot { it.id == id }))) return false
+        if (!mutateData { it.copy(personalVisas = it.personalVisas.filterNot { visa -> visa.id == id }) }) return false
         pruneAttachments(id, emptyList())
         return true
     }
 
-    fun addDefaultVisa(entry: DefaultVisaEntry) =
-        update(data.copy(defaultVisas = data.defaultVisas.filterNot { it.countryCode == entry.countryCode } + entry))
+    fun addDefaultVisa(entry: DefaultVisaEntry) = mutateData { current ->
+        current.copy(defaultVisas = current.defaultVisas.filterNot { it.countryCode == entry.countryCode } + entry)
+    }
 
-    fun removeDefaultVisa(code: String) =
-        update(data.copy(defaultVisas = data.defaultVisas.filterNot { it.countryCode == code }))
+    fun removeDefaultVisa(code: String) = mutateData { current ->
+        current.copy(defaultVisas = current.defaultVisas.filterNot { it.countryCode == code })
+    }
 
     fun resetDefaultsToBundled(): Boolean {
         val bundled = policy(data.passportCode) ?: return false
-        if (!update(data.copy(defaultVisas = bundled.entries))) return false
-        bundledUpdatedAt = bundled.updatedAt
+        if (!mutateData { it.copy(defaultVisas = bundled.entries) }) return false
+        updateUiState { bundledUpdatedAt = bundled.updatedAt }
         return true
     }
 
     fun saveEntryPolicy(code: String, entry: DefaultVisaEntry?, visa: PersonalVisa?): Boolean {
-        val next = data.copy(
-            defaultVisas = data.defaultVisas.filterNot { it.countryCode == code } + listOfNotNull(entry),
-            personalVisas = data.personalVisas.map { if (visa != null && it.id == visa.id) visa else it },
-        )
-        if (!update(next)) return false
+        val saved = mutateData { current ->
+            current.copy(
+                defaultVisas = current.defaultVisas.filterNot { it.countryCode == code } + listOfNotNull(entry),
+                personalVisas = current.personalVisas.map { if (visa != null && it.id == visa.id) visa else it },
+            )
+        }
+        if (!saved) return false
         visa?.let { pruneAttachments(it.id, it.attachmentFileNames) }
         return true
     }
@@ -319,21 +395,16 @@ class AppState internal constructor(private val context: Context) {
                 .onFailure { reportError(R.string.entry_data_error, it) }
                 .getOrNull()?.also { policyCache = code to it }
 
-    private fun update(newData: AppData): Boolean {
+    private fun mutateData(transform: (AppData) -> AppData?): Boolean {
         synchronized(storeLock) {
             if (dataLoadFailed) {
                 updateUiState { operationError = R.string.saved_data_error }
                 return false
             }
-            val temp = File(dataFile.parentFile, "app_data.json.tmp")
+            val newData = transform(data) ?: return false
             try {
-                temp.outputStream().use {
-                    it.write(newData.toJson().toString(2).toByteArray(Charsets.UTF_8))
-                    it.fd.sync()
-                }
-                Files.move(temp.toPath(), dataFile.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                writeAtomic(dataFile, newData.toJson().toString(2))
             } catch (failure: Exception) {
-                if (temp.exists() && !temp.delete()) Log.e("AppState", "Cannot remove incomplete data file")
                 reportError(R.string.save_data_error, failure)
                 return false
             }
@@ -379,17 +450,49 @@ class AppState internal constructor(private val context: Context) {
 
 /** Port of iOS `VisaAttachmentStore`: files live in `files/visa_attachments/<visaID>/`. */
 object VisaAttachmentStore {
+    private val extensionPattern = Regex("^[A-Za-z0-9]{1,10}$")
+
     private fun root(context: Context) = File(context.filesDir, "visa_attachments")
 
-    fun folder(context: Context, visaId: String) = File(root(context), visaId)
+    internal fun validateSegment(value: String, label: String): String {
+        require(
+            value.isNotBlank() &&
+                value.length <= 255 &&
+                !value.startsWith(".") &&
+                !value.contains("..") &&
+                value.none { it == '/' || it == '\\' || it.isISOControl() },
+        ) { "Invalid $label" }
+        return value
+    }
 
-    fun file(context: Context, fileName: String, visaId: String) = File(folder(context, visaId), fileName)
+    internal fun validateExtension(extension: String): String {
+        val clean = extension.lowercase(Locale.ROOT)
+        require(extensionPattern.matches(clean)) { "Invalid attachment extension" }
+        return clean
+    }
+
+    private fun ensureWithin(base: File, target: File): File {
+        val basePath = base.canonicalFile.path + File.separator
+        val targetPath = target.canonicalFile.path
+        require(targetPath.startsWith(basePath)) { "Path escapes attachment storage" }
+        return target
+    }
+
+    fun folder(context: Context, visaId: String): File {
+        val base = root(context)
+        return ensureWithin(base, File(base, validateSegment(visaId, "visaId")))
+    }
+
+    fun file(context: Context, fileName: String, visaId: String): File {
+        val dir = folder(context, visaId)
+        return ensureWithin(dir, File(dir, validateSegment(fileName, "fileName")))
+    }
 
     fun save(context: Context, bytes: ByteArray, extension: String, visaId: String): String {
         val folder = folder(context, visaId)
         if (!folder.isDirectory && !folder.mkdirs()) throw IOException("Cannot create attachment folder")
-        val name = "${PersonalVisa.newId()}.$extension"
-        val file = File(folder, name)
+        val name = "${newRecordId()}.${validateExtension(extension)}"
+        val file = ensureWithin(folder, File(folder, name))
         try {
             file.writeBytes(bytes)
         } catch (failure: IOException) {

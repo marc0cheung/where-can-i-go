@@ -1,12 +1,15 @@
 package com.marcocheung.wherecanigo
 
-import android.graphics.Color
-import android.os.Bundle
-import android.content.Intent
 import android.content.BroadcastReceiver
+import android.content.ContentResolver
 import android.content.Context
+import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Color
+import android.net.Uri
+import android.os.Bundle
 import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -53,14 +56,13 @@ class MainActivity : ComponentActivity() {
         acceptTravelCard(intent)
     }
 
-    @Suppress("DEPRECATION")
     private fun acceptTravelCard(intent: Intent) {
         val uri = when (intent.action) {
             Intent.ACTION_VIEW -> intent.data
-            Intent.ACTION_SEND -> intent.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM)
+            Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
             else -> null
         }
-        if (uri != null) {
+        if (uri != null && uri.scheme == ContentResolver.SCHEME_CONTENT) {
             AppState.get(applicationContext).incomingTravelCard = uri
         }
     }

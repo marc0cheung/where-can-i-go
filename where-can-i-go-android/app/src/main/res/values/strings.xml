@@ -204,4 +204,12 @@ Use them for planning only. Always confirm the current rules with related author
         <item quantity="one">%1$d day</item>
         <item quantity="other">%1$d days</item>
     </plurals>
+    <string name="friend_save_error">Couldn\'t save friend.</string>
+    <string name="friend_remove_error">Couldn\'t remove friend.</string>
+    <string name="identity_reset_error">Couldn\'t reset identity.</string>
+    <string name="pdf_label">PDF</string>
+    <string name="delete_attachment_named">Delete attachment %1$s</string>
+    <string name="clear_search">Clear search</string>
+    <string name="diagnostics_label">Diagnostics</string>
+    <string name="license_mit">MIT</string>
 </resources>

@@ -38,13 +38,17 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.marcocheung.wherecanigo.R
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import kotlin.math.roundToInt
+
+private val profileCleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -66,7 +70,7 @@ fun ProfileEditorPage(state: AppState, onBack: () -> Unit) {
     var offsetY by rememberSaveable { mutableFloatStateOf(state.profile.photoCrop?.offsetY ?: 0f) }
     var busy by remember { mutableStateOf(false) }
     var cameraPath by rememberSaveable { mutableStateOf<String?>(null) }
-    val draftFolder = rememberSaveable { File(context.cacheDir, "profile-drafts/${PersonalVisa.newId()}").absolutePath }
+    val draftFolder = rememberSaveable { File(context.cacheDir, "profile-drafts/${newRecordId()}").absolutePath }
     val attached = remember { java.util.concurrent.atomic.AtomicBoolean(true) }
     fun clearDrafts() {
         val folder = File(draftFolder)
@@ -77,21 +81,25 @@ fun ProfileEditorPage(state: AppState, onBack: () -> Unit) {
         onDispose {
             if (activity?.isChangingConfigurations != true) {
                 attached.set(false)
-                clearDrafts()
+                profileCleanupScope.launch { clearDrafts() }
             }
         }
     }
-    fun stage(read: () -> ByteArray) {
+    fun stage(source: () -> ImageDecoder.Source, cleanup: (() -> Unit)? = null) {
         busy = true
         scope.launch {
             try {
                 val path = withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
-                    val folder = File(draftFolder)
-                    if (!folder.isDirectory && !folder.mkdirs()) throw IOException("Cannot create photo draft folder")
-                    val prepared = prepareProfilePhoto(read())
-                    val result = File(folder, "${PersonalVisa.newId()}.jpg").apply { writeBytes(prepared) }.absolutePath
-                    if (!attached.get()) clearDrafts()
-                    result
+                    try {
+                        val folder = File(draftFolder)
+                        if (!folder.isDirectory && !folder.mkdirs()) throw IOException("Cannot create photo draft folder")
+                        val prepared = prepareProfilePhoto(source())
+                        val result = File(folder, "${newRecordId()}.jpg").apply { writeBytes(prepared) }.absolutePath
+                        if (!attached.get()) clearDrafts()
+                        result
+                    } finally {
+                        cleanup?.invoke()
+                    }
                 }
                 photoToCrop = path
                 newPhoto = true
@@ -101,25 +109,41 @@ fun ProfileEditorPage(state: AppState, onBack: () -> Unit) {
         }
     }
     val album = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) stage { context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            ?: throw IOException("Cannot read profile photo") }
+        if (uri != null) stage({ ImageDecoder.createSource(context.contentResolver, uri) })
     }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
         val path = cameraPath
         cameraPath = null
         if (path != null) {
-            if (saved) stage {
-                val file = File(path)
-                try { file.readBytes() } finally { if (!file.delete()) android.util.Log.e("Profile", "Cannot delete camera photo") }
+            val file = File(path)
+            if (saved) stage(
+                source = { ImageDecoder.createSource(file) },
+                cleanup = { if (file.exists() && !file.delete()) android.util.Log.e("Profile", "Cannot delete camera photo") },
+            ) else scope.launch(Dispatchers.IO) {
+                if (file.exists() && !file.delete()) {
+                    state.reportError(R.string.attachment_delete_error, IOException("Cannot delete camera photo"))
+                }
             }
-            else File(path).takeIf(File::exists)?.let { if (!it.delete()) state.reportError(R.string.attachment_delete_error, IOException("Cannot delete camera photo")) }
         }
     }
     val avatar by produceState<ByteArray?>(if (removed) null else state.profile.photoData, avatarPath, removed, state.profile.photoData) {
         value = if (removed) null else if (avatarPath == null) state.profile.photoData
-            else withContext(Dispatchers.IO) { File(requireNotNull(avatarPath)).readBytes() }
+        else {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { File(requireNotNull(avatarPath)).readBytes() }
+            }
+            result.getOrElse { failure ->
+                if (failure is IOException) {
+                    android.util.Log.w("Profile", "Draft avatar evicted from cache", failure)
+                    avatarPath = null
+                    sourcePath = null
+                    state.reportError(R.string.profile_photo_error, failure)
+                    state.profile.photoData
+                } else throw failure
+            }
+        }
     }
-    androidx.activity.compose.BackHandler(onBack = onBack)
+    androidx.activity.compose.BackHandler(enabled = !busy, onBack = onBack)
     Scaffold(modifier = Modifier.testTag("page-profile"), containerColor = MaterialTheme.colorScheme.surfaceContainer, topBar = {
         FormAppBar(stringResource(R.string.edit_profile), onBack, doneEnabled = !busy && !state.profileLoadFailed,
             doneText = stringResource(R.string.save_profile), cancelTag = "page-back", doneTag = "profile-save", onDone = {
@@ -169,7 +193,7 @@ fun ProfileEditorPage(state: AppState, onBack: () -> Unit) {
                                 try {
                                     val path = withContext(Dispatchers.IO) {
                                         File(draftFolder).apply { if (!isDirectory && !mkdirs()) throw IOException("Cannot create draft folder") }
-                                        File(draftFolder, "${PersonalVisa.newId()}.jpg").apply {
+                                        File(draftFolder, "${newRecordId()}.jpg").apply {
                                             writeBytes(state.profile.photoSourceData ?: state.profile.photoData ?: throw IOException("No photo"))
                                         }.absolutePath
                                     }
@@ -183,7 +207,7 @@ fun ProfileEditorPage(state: AppState, onBack: () -> Unit) {
                         photoMenu = false
                         try {
                             val folder = File(context.cacheDir, "camera").apply { if (!isDirectory && !mkdirs()) throw IOException("Cannot create camera folder") }
-                            val file = File(folder, "${PersonalVisa.newId()}.jpg")
+                            val file = File(folder, "${newRecordId()}.jpg")
                             cameraPath = file.absolutePath
                             camera.launch(FileProvider.getUriForFile(context, "${context.packageName}.files", file))
                         } catch (failure: ActivityNotFoundException) { state.reportError(R.string.camera_unavailable, failure) }
@@ -203,7 +227,7 @@ fun ProfileEditorPage(state: AppState, onBack: () -> Unit) {
             if (busy) CircularProgressIndicator()
             Column(verticalArrangement = Arrangement.spacedBy(GroupedListGap)) {
                 FormCard(index = 0, count = 2) {
-                    OutlinedTextField(name, { name = it }, label = { Text(stringResource(R.string.profile_name)) },
+                    OutlinedTextField(name, { name = it.take(60) }, label = { Text(stringResource(R.string.profile_name)) },
                         singleLine = true, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).testTag("profile-name"))
                 }
                 Surface(onClick = { passportPicker = true }, modifier = Modifier.fillMaxWidth().testTag("change-passport"),
@@ -232,7 +256,9 @@ fun ProfileEditorPage(state: AppState, onBack: () -> Unit) {
                     val savedPath = withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
                         val folder = File(draftFolder)
                         if (!folder.isDirectory && !folder.mkdirs()) throw IOException("Cannot create photo draft folder")
-                        File(folder, "${PersonalVisa.newId()}.jpg").apply { writeBytes(bytes) }.absolutePath
+                        val result = File(folder, "${newRecordId()}.jpg").apply { writeBytes(bytes) }.absolutePath
+                        if (!attached.get()) clearDrafts()
+                        result
                     }
                     avatarPath = savedPath; sourcePath = path; removed = false
                     zoom = crop.zoom; offsetX = crop.offsetX; offsetY = crop.offsetY
@@ -249,24 +275,48 @@ fun ProfileEditorPage(state: AppState, onBack: () -> Unit) {
 private fun ProfileCropSheet(state: AppState, sourcePath: String, initial: ProfilePhotoCrop,
     onCancel: () -> Unit, onChoose: (ByteArray, ProfilePhotoCrop) -> Unit) {
     val bitmap by produceState<Bitmap?>(null, sourcePath) {
-        value = withContext(Dispatchers.IO) {
-            runCatching { decodeProfilePhoto(File(sourcePath).readBytes()) }
-                .onFailure { state.reportError(R.string.profile_photo_error, it) }.getOrNull()
+        val loaded = try {
+            withContext(Dispatchers.IO) {
+                decodeProfilePhoto(ImageDecoder.createSource(File(sourcePath)))
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            state.reportError(R.string.profile_photo_error, failure)
+            onCancel()
+            null
         }
+        value = loaded
     }
     var zoom by rememberSaveable(sourcePath) { mutableFloatStateOf(initial.zoom.coerceIn(1f, 6f)) }
     var x by rememberSaveable(sourcePath) { mutableFloatStateOf(initial.offsetX) }
     var y by rememberSaveable(sourcePath) { mutableFloatStateOf(initial.offsetY) }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val bitmapGuard = remember { Any() }
+    var cropping by remember { mutableStateOf(false) }
+    var disposed by remember { mutableStateOf(false) }
+    DisposableEffect(bitmap) {
+        val current = bitmap
+        onDispose {
+            if (current != null) {
+                synchronized(bitmapGuard) {
+                    disposed = true
+                    if (!cropping) current.recycle()
+                }
+            }
+        }
+    }
     fun clamp(image: Bitmap) {
         val scale = maxOf(1f / image.width, 1f / image.height) * zoom
         x = x.coerceIn(-(image.width * scale - 1f) / 2f, (image.width * scale - 1f) / 2f)
         y = y.coerceIn(-(image.height * scale - 1f) / 2f, (image.height * scale - 1f) / 2f)
     }
-    FullScreenSheet(stringResource(R.string.move_scale), onCancel, {
+    FullScreenSheet(stringResource(R.string.move_scale), onCancel = { if (!busy) onCancel() }, onDone = {
         val image = bitmap ?: return@FullScreenSheet
-        clamp(image); busy = true
+        clamp(image)
+        busy = true
+        synchronized(bitmapGuard) { cropping = true }
         scope.launch {
             try {
                 val crop = ProfilePhotoCrop(zoom, x, y)
@@ -274,13 +324,20 @@ private fun ProfileCropSheet(state: AppState, sourcePath: String, initial: Profi
                 onChoose(bytes, crop)
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
             catch (failure: Exception) { state.reportError(R.string.profile_photo_error, failure) }
-            finally { busy = false }
+            finally {
+                synchronized(bitmapGuard) {
+                    cropping = false
+                    if (disposed && !image.isRecycled) image.recycle()
+                }
+                busy = false
+            }
         }
     }, doneEnabled = bitmap != null && !busy, testTag = "photo-crop") {
         val image = bitmap
         if (image == null) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         else Column(Modifier.fillMaxSize().background(Color.Black).padding(16.dp)) {
             val imageBitmap = remember(image) { image.asImageBitmap() }
+            val mask = remember { Path().apply { fillType = PathFillType.EvenOdd } }
             Canvas(Modifier.fillMaxWidth().weight(1f).pointerInput(image) {
                 detectTransformGestures { _, pan, factor, _ ->
                     zoom = (zoom * factor).coerceIn(1f, 6f)
@@ -295,11 +352,10 @@ private fun ProfileCropSheet(state: AppState, sourcePath: String, initial: Profi
                 val clampedY = y.coerceIn(-(height / diameter - 1) / 2, (height / diameter - 1) / 2)
                 drawImage(imageBitmap, dstOffset = IntOffset((center.x + clampedX * diameter - width / 2).roundToInt(),
                     (center.y + clampedY * diameter - height / 2).roundToInt()), dstSize = IntSize(width.roundToInt(), height.roundToInt()))
-                val mask = Path().apply {
-                    fillType = PathFillType.EvenOdd
-                    addRect(Rect(Offset.Zero, size))
-                    addOval(Rect(center.x - diameter / 2, center.y - diameter / 2, center.x + diameter / 2, center.y + diameter / 2))
-                }
+                mask.reset()
+                mask.fillType = PathFillType.EvenOdd
+                mask.addRect(Rect(Offset.Zero, size))
+                mask.addOval(Rect(center.x - diameter / 2, center.y - diameter / 2, center.x + diameter / 2, center.y + diameter / 2))
                 drawPath(mask, Color.Black.copy(alpha = 0.6f))
             }
             val label = stringResource(R.string.photo_zoom)
@@ -310,17 +366,23 @@ private fun ProfileCropSheet(state: AppState, sourcePath: String, initial: Profi
     }
 }
 
-internal fun decodeProfilePhoto(bytes: ByteArray, maximumPixelSize: Int = 2048): Bitmap =
-    ImageDecoder.decodeBitmap(ImageDecoder.createSource(java.nio.ByteBuffer.wrap(bytes))) { decoder, info, _ ->
+internal fun decodeProfilePhoto(source: ImageDecoder.Source, maximumPixelSize: Int = 2048): Bitmap =
+    ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
         decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
         val ratio = minOf(1f, maximumPixelSize.toFloat() / maxOf(info.size.width, info.size.height))
         decoder.setTargetSize((info.size.width * ratio).toInt().coerceAtLeast(1), (info.size.height * ratio).toInt().coerceAtLeast(1))
     }
 
-internal fun prepareProfilePhoto(bytes: ByteArray, maximumPixelSize: Int = 2048): ByteArray {
-    val bitmap = decodeProfilePhoto(bytes, maximumPixelSize)
+internal fun decodeProfilePhoto(bytes: ByteArray, maximumPixelSize: Int = 2048): Bitmap =
+    decodeProfilePhoto(ImageDecoder.createSource(java.nio.ByteBuffer.wrap(bytes)), maximumPixelSize)
+
+internal fun prepareProfilePhoto(source: ImageDecoder.Source, maximumPixelSize: Int = 2048): ByteArray {
+    val bitmap = decodeProfilePhoto(source, maximumPixelSize)
     try { return jpegProfile(bitmap) } finally { bitmap.recycle() }
 }
+
+internal fun prepareProfilePhoto(bytes: ByteArray, maximumPixelSize: Int = 2048): ByteArray =
+    prepareProfilePhoto(ImageDecoder.createSource(java.nio.ByteBuffer.wrap(bytes)), maximumPixelSize)
 
 internal fun cropProfilePhoto(image: Bitmap, crop: ProfilePhotoCrop): ByteArray {
     val output = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888)

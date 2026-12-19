@@ -26,7 +26,7 @@ enum class PlannedDurationMode(@param:StringRes val label: Int) {
 }
 
 data class Visit(
-    val id: String = PersonalVisa.newId(),
+    val id: String = newRecordId(),
     val countryCode: String,
     val startDate: LocalDate? = null,
     val endDate: LocalDate? = null,
@@ -34,14 +34,14 @@ data class Visit(
     val location: String? = null,
     val notes: String? = null,
 ) {
-    val dayCount: Long? get() = if (startDate != null && endDate != null)
-        ChronoUnit.DAYS.between(startDate, endDate).coerceAtLeast(0) + 1 else null
+    val dayCount: Long? get() = if (startDate != null && endDate != null && !endDate.isBefore(startDate))
+        ChronoUnit.DAYS.between(startDate, endDate) + 1 else null
 
     fun toJson(portable: Boolean = false) = JSONObject().put("id", id).put("countryCode", countryCode)
-        .putOpt("startDate", startDate?.let { if (portable) it.toString() else it.toIsoInstant() })
-        .putOpt("endDate", endDate?.let { if (portable) it.toString() else it.toIsoInstant() })
+        .putOpt("startDate", startDate?.toIsoDate())
+        .putOpt("endDate", endDate?.toIsoDate())
         .put("purpose", purpose.name).putOpt("location", location?.trim()?.takeIf(String::isNotEmpty))
-        .putOpt("notes", notes)
+        .putOpt("notes", notes?.trim()?.takeIf(String::isNotEmpty))
 
     companion object {
         fun fromJson(json: JSONObject, portable: Boolean = false) = Visit(
@@ -49,13 +49,13 @@ data class Visit(
             startDate = json.nullableString("startDate")?.let { if (portable) LocalDate.parse(it) else parseIsoDate(it) },
             endDate = json.nullableString("endDate")?.let { if (portable) LocalDate.parse(it) else parseIsoDate(it) },
             purpose = VisitPurpose.decode(json.nullableString("purpose")), location = json.nullableString("location"),
-            notes = json.nullableString("notes"),
+            notes = json.nullableString("notes")?.trim()?.takeIf(String::isNotEmpty),
         )
     }
 }
 
 data class PlannedTrip(
-    val id: String = PersonalVisa.newId(),
+    val id: String = newRecordId(),
     val countryCode: String,
     val createdAt: Instant = Instant.now(),
     val location: String? = null,
@@ -95,7 +95,7 @@ data class PlannedTrip(
 }
 
 data class TravelDraft(
-    val id: String = PersonalVisa.newId(),
+    val id: String = newRecordId(),
     val countryCode: String? = null,
     val createdAt: Instant = Instant.now(),
     val location: String = "",
@@ -109,9 +109,9 @@ data class TravelDraft(
     val validDates get() = startDate == null || endDate == null || !endDate.isBefore(startDate)
     val canSaveVisit get() = countryCode != null && validDates
     val canSavePlan get() = countryCode != null && validDates &&
-        (durationMode != PlannedDurationMode.estimatedDays || (estimatedDays.toLongOrNull() ?: 0) > 0)
+        (durationMode != PlannedDurationMode.estimatedDays || (estimatedDays.toLongOrNull() ?: 0) in 1L..36_500L)
     fun visit() = Visit(id, requireNotNull(countryCode), startDate, endDate, purpose,
-        location.trim().takeIf(String::isNotEmpty), notes.takeIf { it.isNotBlank() })
+        location.trim().takeIf(String::isNotEmpty), notes.trim().takeIf(String::isNotEmpty))
     fun plan() = PlannedTrip(id, requireNotNull(countryCode), createdAt, location.trim().takeIf(String::isNotEmpty),
         purpose, notes.trim().takeIf(String::isNotEmpty), durationMode,
         if (durationMode == PlannedDurationMode.estimatedDays) estimatedDays.toLongOrNull() else null,
@@ -141,17 +141,18 @@ data class TravelStats(val countryCodes: Set<String>, val tripCount: Int, val to
             plans.map { if (it.durationMode == PlannedDurationMode.dates) it.plannedDayCount else null }, emptyList())
         internal fun shared(records: List<TravelCardRecord>, wishlist: Boolean = false) = build(
             records.map { it.countryCode }, records.map { record ->
-                if (!wishlist && record.days != null) record.days.toLong()
+                if (!wishlist && record.days != null) record.days.takeIf { it > 0 }?.toLong()
                 else {
                     val start = record.startDate?.let(LocalDate::parse)
                     val end = record.endDate?.let(LocalDate::parse)
-                    if (start != null && end != null && (!wishlist || !end.isBefore(start)))
-                        ChronoUnit.DAYS.between(start, end).coerceAtLeast(0) + 1 else null
+                    if (start != null && end != null && !end.isBefore(start))
+                        ChronoUnit.DAYS.between(start, end) + 1 else null
                 }
             }, if (wishlist) emptyList() else records.mapNotNull { it.startDate?.let(LocalDate::parse) })
         private fun build(codes: List<String>, days: List<Long?>, starts: List<LocalDate>) = TravelStats(
-            codes.toSet(), codes.size, days.filterNotNull().fold(0L) { sum, day -> if (Long.MAX_VALUE - sum < day) Long.MAX_VALUE else sum + day },
-            codes.mapNotNull(Continent::of).toSet(), starts.minOrNull(), starts.maxOrNull(), days.count { it != null })
+            codes.toSet(), codes.size,
+            days.filterNotNull().filter { it > 0 }.fold(0L) { sum, day -> if (Long.MAX_VALUE - sum < day) Long.MAX_VALUE else sum + day },
+            codes.mapNotNull(Continent::of).toSet(), starts.minOrNull(), starts.maxOrNull(), days.count { it != null && it > 0 })
     }
 }
 

@@ -74,14 +74,14 @@ class GlobeProjectionTest {
         }
         val rot = GlobeRotationMatrix.fromCenter(0.0, 0.0)
         val clipped = HorizonClipper.clipRing(xyz, rot)
-        if (clipped is HorizonClipResult.Clipped) {
-            for (loop in clipped.fillLoops) {
-                for (segment in loop) {
-                    assertTrue(
-                        "Inverted grazing ring wrapped to ${segment.arcSweepDeg}°",
-                        abs(segment.arcSweepDeg) <= 180f,
-                    )
-                }
+        assertTrue("Expected clipped horizon result", clipped is HorizonClipResult.Clipped)
+        val result = clipped as HorizonClipResult.Clipped
+        for (loop in result.fillLoops) {
+            for (segment in loop) {
+                assertTrue(
+                    "Inverted grazing ring wrapped to ${segment.arcSweepDeg}°",
+                    abs(segment.arcSweepDeg) <= 180f,
+                )
             }
         }
     }

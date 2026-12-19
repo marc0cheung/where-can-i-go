@@ -10,6 +10,7 @@ import org.json.JSONObject
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.IllformedLocaleException
 import java.util.Locale
 import java.util.UUID
 
@@ -54,8 +55,10 @@ enum class Continent(@param:StringRes val label: Int) {
         }
 
         /** Same fallback as iOS: HKG and MAC count as Asia. */
-        fun of(code: String): Continent? =
-            lookup[code.uppercase()] ?: if (code == "HKG" || code == "MAC") Asia else null
+        fun of(code: String): Continent? {
+            val upper = code.uppercase(Locale.ROOT)
+            return lookup[upper] ?: if (upper == "HKG" || upper == "MAC") Asia else null
+        }
     }
 }
 
@@ -66,7 +69,11 @@ data class Country(
     val flag: String,
 ) {
     fun localizedName(locale: Locale): String =
-        Locale.Builder().setRegion(iso2).build().getDisplayCountry(locale).ifBlank { name }
+        try {
+            Locale.Builder().setRegion(iso2).build().getDisplayCountry(locale).ifBlank { name }
+        } catch (_: IllformedLocaleException) {
+            name
+        }
 
     fun matches(search: String, locale: Locale): Boolean =
         search.isBlank() || localizedName(locale).contains(search, ignoreCase = true) ||
@@ -166,15 +173,15 @@ data class PersonalVisa(
         put("countryCode", countryCode)
         put("visaType", visaType)
         put("duration", duration)
-        put("expiryDate", expiryDate.toIsoInstant())
-        effectiveDate?.let { put("effectiveDate", it.toIsoInstant()) }
+        put("expiryDate", expiryDate.toIsoDate())
+        effectiveDate?.let { put("effectiveDate", it.toIsoDate()) }
         notes?.let { put("notes", it) }
         put("attachmentFileNames", JSONArray(attachmentFileNames))
         put("coverage", coverage.jsonValue)
     }
 
     companion object {
-        fun newId(): String = UUID.randomUUID().toString().uppercase()
+        fun newId(): String = newRecordId()
 
         fun create(
             id: String,
@@ -217,10 +224,20 @@ data class AppData(
     val visits: JSONArray = JSONArray(),
     val plannedTrips: JSONArray = JSONArray(),
 ) {
-    val visitRecords get() = visits.objects().map { Visit.fromJson(it) }
-    val plannedTripRecords get() = plannedTrips.objects().map { PlannedTrip.fromJson(it) }
-    val visitedCountryCodes: Set<String>
-        get() = (0 until visits.length()).mapNotNull { visits.optJSONObject(it)?.optString("countryCode") }.toSet()
+    val defaultVisasByCode: Map<String, DefaultVisaEntry> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        defaultVisas.associateBy { it.countryCode }
+    }
+    val visitRecords: List<Visit> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        visits.objects().map { Visit.fromJson(it) }
+    }
+    val plannedTripRecords: List<PlannedTrip> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        plannedTrips.objects().map { PlannedTrip.fromJson(it) }
+    }
+    val visitedCountryCodes: Set<String> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        (0 until visits.length())
+            .mapNotNull { visits.optJSONObject(it)?.nullableString("countryCode")?.takeIf(String::isNotBlank) }
+            .toSet()
+    }
 
     fun toJson(): JSONObject = JSONObject()
         .put("passportCode", passportCode)
@@ -319,14 +336,27 @@ object BundledRepository {
     }
 }
 
-internal fun JSONObject.nullableString(key: String): String? = if (isNull(key)) null else getString(key)
+internal fun newRecordId(): String = UUID.randomUUID().toString().uppercase(Locale.ROOT)
 
+internal fun JSONObject.requireString(key: String): String {
+    if (!has(key) || isNull(key)) throw JSONException("Missing or null string for '$key'")
+    val raw = opt(key)
+    if (raw !is String) throw JSONException("Expected string for '$key'")
+    return raw
+}
+
+internal fun JSONObject.nullableString(key: String): String? =
+    if (!has(key) || isNull(key)) null else requireString(key)
+
+private val isoDateOnlyRegex = Regex("""^\d{4}-\d{2}-\d{2}$""")
 
 internal fun parseIsoDate(value: String): LocalDate =
-    Instant.parse(value).atZone(ZoneId.systemDefault()).toLocalDate()
+    if (isoDateOnlyRegex.matches(value)) LocalDate.parse(value)
+    else Instant.parse(value).atZone(ZoneId.systemDefault()).toLocalDate()
 
 private fun parseIsoDateUtc(value: String): LocalDate =
-    runCatching { Instant.parse(value).atZone(ZoneId.of("UTC")).toLocalDate() }
+    if (isoDateOnlyRegex.matches(value)) LocalDate.parse(value)
+    else runCatching { Instant.parse(value).atZone(ZoneId.of("UTC")).toLocalDate() }
         .getOrElse { LocalDate.parse(value.take(10)) }
 
-internal fun LocalDate.toIsoInstant(): String = atStartOfDay(ZoneId.systemDefault()).toInstant().toString()
+internal fun LocalDate.toIsoDate(): String = toString()

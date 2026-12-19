@@ -68,15 +68,17 @@ class DiceOptions {
     var includeAll by mutableStateOf(false)
 
     companion object {
-        val Saver = listSaver<DiceOptions, String>(
-            save = { listOf(it.continents.joinToString(",") { continent -> continent.name },
-                it.airlines.joinToString(","), it.includeAll.toString()) },
-            restore = {
-                DiceOptions().apply {
-                    continents = it[0].split(",").filter(String::isNotEmpty).map(Continent::valueOf).toSet()
-                    airlines = it[1].split(",").filter(String::isNotEmpty).toSet()
-                    includeAll = it[2].toBoolean()
-                }
+        val Saver = listSaver<DiceOptions, Any>(
+            save = { listOf(it.continents.joinToString(",") { continent -> continent.name }, it.includeAll) + it.airlines.toList() },
+            restore = { saved ->
+                runCatching {
+                    DiceOptions().apply {
+                        val continentsRaw = saved[0] as String
+                        continents = continentsRaw.split(",").filter(String::isNotEmpty).map(Continent::valueOf).toSet()
+                        includeAll = saved[1] as Boolean
+                        airlines = saved.drop(2).filterIsInstance<String>().toSet()
+                    }
+                }.getOrElse { DiceOptions() }
             },
         )
     }
@@ -116,18 +118,18 @@ fun SheetHeader(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DiceButton(state: AppState, dice: DiceOptions, menu: Boolean, onMenuChange: (Boolean) -> Unit, onPicked: (String) -> Unit) {
-    var noMatch by remember { mutableStateOf(false) }
-    var airlineError by remember { mutableStateOf(false) }
+    var noMatch by rememberSaveable { mutableStateOf(false) }
+    var airlineError by rememberSaveable { mutableStateOf(false) }
     var expandedSection by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(menu) { if (!menu) expandedSection = null }
     val badge = dice.continents.size + dice.airlines.size
     val description = stringResource(R.string.random_country)
     val optionsDescription = stringResource(R.string.dice_options)
+    val continentLabels = dice.continents.map { stringResource(it.label) }
+    val airlineLabels = state.airlines.orEmpty().filter { it.id in dice.airlines }.map { airlineName(it) }
     val selectedOptions = buildList {
-        add(if (dice.continents.isEmpty()) stringResource(R.string.all_continents)
-            else dice.continents.joinToString { state.appContext.getString(it.label) })
-        add(if (dice.airlines.isEmpty()) stringResource(R.string.no_airline_restriction) else
-            state.airlines.orEmpty().filter { it.id in dice.airlines }.joinToString { it.name })
+        add(if (dice.continents.isEmpty()) stringResource(R.string.all_continents) else continentLabels.joinToString())
+        add(if (dice.airlines.isEmpty()) stringResource(R.string.no_airline_restriction) else airlineLabels.joinToString())
         add(stringResource(if (dice.includeAll) R.string.include_all_requirements else R.string.accessible_only))
     }.joinToString(", ")
     fun roll() {
@@ -190,11 +192,11 @@ private fun DiceButton(state: AppState, dice: DiceOptions, menu: Boolean, onMenu
             ) { expandedSection = if (expandedSection == "continent") null else "continent" }
             AnimatedVisibility(expandedSection == "continent") {
                 Column {
-                    Check(stringResource(R.string.all_continents), dice.continents.isEmpty()) { dice.continents = emptySet() }
+                    SelectableMenuItem(stringResource(R.string.all_continents), dice.continents.isEmpty(), onClick = { dice.continents = emptySet() })
                     Continent.entries.forEach { continent ->
-                        Check(stringResource(continent.label), continent in dice.continents) {
+                        SelectableMenuItem(stringResource(continent.label), continent in dice.continents, onClick = {
                             dice.continents = if (continent in dice.continents) dice.continents - continent else dice.continents + continent
-                        }
+                        })
                     }
                 }
             }
@@ -206,15 +208,15 @@ private fun DiceButton(state: AppState, dice: DiceOptions, menu: Boolean, onMenu
             AnimatedVisibility(expandedSection == "airlines") {
                 Column {
                     if (airlines.isNotEmpty()) {
-                        Check(stringResource(R.string.no_airline_restriction), dice.airlines.isEmpty()) { dice.airlines = emptySet() }
+                        SelectableMenuItem(stringResource(R.string.no_airline_restriction), dice.airlines.isEmpty(), onClick = { dice.airlines = emptySet() })
                         val allIds = airlines.map { it.id }.toSet()
-                        Check(stringResource(R.string.all_airlines), dice.airlines.containsAll(allIds)) {
+                        SelectableMenuItem(stringResource(R.string.all_airlines), dice.airlines.containsAll(allIds), onClick = {
                             dice.airlines = if (dice.airlines.containsAll(allIds)) emptySet() else allIds
-                        }
+                        })
                         airlines.forEach { airline ->
-                            Check(airlineName(airline), airline.id in dice.airlines) {
+                            SelectableMenuItem(airlineName(airline), airline.id in dice.airlines, onClick = {
                                 dice.airlines = if (airline.id in dice.airlines) dice.airlines - airline.id else dice.airlines + airline.id
-                            }
+                            })
                         }
                     } else {
                         DropdownMenuItem(
@@ -225,8 +227,8 @@ private fun DiceButton(state: AppState, dice: DiceOptions, menu: Boolean, onMenu
                 }
             }
             HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-            Check(stringResource(R.string.accessible_only), !dice.includeAll) { dice.includeAll = !dice.includeAll }
-            Check(stringResource(R.string.include_all_requirements), dice.includeAll) { dice.includeAll = !dice.includeAll }
+            SelectableMenuItem(stringResource(R.string.accessible_only), !dice.includeAll, onClick = { dice.includeAll = !dice.includeAll })
+            SelectableMenuItem(stringResource(R.string.include_all_requirements), dice.includeAll, onClick = { dice.includeAll = !dice.includeAll })
         }
     }
     if (noMatch) {
@@ -279,11 +281,6 @@ private fun DiceSection(text: String, icon: Int, expanded: Boolean, tag: String,
 }
 
 @Composable
-private fun Check(text: String, checked: Boolean, onClick: () -> Unit) {
-    SelectableMenuItem(text = text, selected = checked, onClick = onClick)
-}
-
-@Composable
 private fun ProfileButton(onOpenProfile: () -> Unit, onOpenSettings: () -> Unit) {
     var menu by rememberSaveable { mutableStateOf(false) }
     val description = stringResource(R.string.profile)
@@ -322,18 +319,5 @@ private fun ProfileButton(onOpenProfile: () -> Unit, onOpenSettings: () -> Unit)
                 modifier = Modifier.testTag("menu-settings"),
             )
         }
-    }
-}
-
-@Composable
-fun Avatar(size: Int, photo: ByteArray? = null) {
-    val bitmap = remember(photo) { photo?.let { decodeProfilePhoto(it, 512) } }
-    Box(
-        Modifier.size(size.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (bitmap != null) androidx.compose.foundation.Image(bitmap.asImageBitmap(), null,
-            Modifier.size(size.dp), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-        else AppIcon(R.drawable.ic_person, Modifier.size((size * 0.6f).dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
     }
 }

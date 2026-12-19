@@ -5,6 +5,7 @@ import com.marcocheung.wherecanigo.R
 import org.json.JSONObject
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
+import java.util.Locale
 
 internal data class FlightAirport(val country: String, val city: String = "") {
     companion object {
@@ -13,7 +14,7 @@ internal data class FlightAirport(val country: String, val city: String = "") {
             buildMap {
                 for (key in data.keys()) {
                     val row = data.getJSONArray(key)
-                    val code = key.uppercase()
+                    val code = key.uppercase(Locale.ROOT)
                     val country = row.getString(0)
                     if (FlightyCsv.validCode(code) && FlightyCsv.validCode(country))
                         put(code, FlightAirport(country, row.getString(1)))
@@ -27,7 +28,7 @@ internal data class FlightStay(
     val country: String, val start: LocalDate, val end: LocalDate,
     val cities: List<String>, val flights: List<FlightLeg>, val purpose: VisitPurpose,
     val transitMinutes: Long? = null, val openJaw: Boolean = false, val notes: String = "",
-    val customLocation: String? = null, val id: String = PersonalVisa.newId(),
+    val customLocation: String? = null, val id: String = newRecordId(),
 ) {
     val location get() = customLocation ?: cities.joinToString(", ")
     val days get() = ChronoUnit.DAYS.between(start, end) + 1
@@ -121,7 +122,7 @@ internal object FlightyStays {
                 finish(openJaw = gap)
                 if (from != null) stays += FlightStay(from.country, leg.departure.day, leg.departure.day,
                     listOf(from.city).filter(String::isNotEmpty), listOf(leg), leg.purpose ?: VisitPurpose.leisure,
-                    openJaw = gap && to != null)
+                    openJaw = gap)
             }
             if (to != null) current = Current(to.country, leg.arrival, leg.arrival.day, from?.country,
                 null, 0, leg.purpose).apply { this.flights += leg; city(to) }

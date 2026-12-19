@@ -12,6 +12,10 @@ internal fun mapCountryCode(code: String?, name: String?): String? =
     code?.takeIf { it.length == 3 && it.all { letter -> letter in 'A'..'Z' } } ?: mapCodeByName[name]
 
 internal fun readMapCountryCode(reader: JsonReader): String? {
+    if (reader.peek() == JsonToken.NULL) {
+        reader.skipValue()
+        return null
+    }
     var code: String? = null
     var name: String? = null
     reader.beginObject()

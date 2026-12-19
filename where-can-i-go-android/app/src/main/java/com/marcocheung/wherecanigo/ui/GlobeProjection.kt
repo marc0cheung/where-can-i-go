@@ -8,8 +8,6 @@ import kotlin.math.abs
 import kotlin.math.asin
 import kotlin.math.atan2
 import kotlin.math.cos
-import kotlin.math.floor
-import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -24,24 +22,26 @@ internal const val MAP_MIN_ZOOM = 1.6
 internal data class GeoPoint(val longitude: Double, val latitude: Double)
 
 internal class GlobeRotationMatrix(
-    val m00: Float, val m01: Float, val m02: Float,
-    val m10: Float, val m11: Float, val m12: Float,
-    val m20: Float, val m21: Float, val m22: Float,
+    var m00: Float = 1f, var m01: Float = 0f, var m02: Float = 0f,
+    var m10: Float = 0f, var m11: Float = 1f, var m12: Float = 0f,
+    var m20: Float = 0f, var m21: Float = 0f, var m22: Float = 1f,
 ) {
+    fun setCenter(latDeg: Double, lonDeg: Double): GlobeRotationMatrix {
+        val latRad = Math.toRadians(latDeg)
+        val lonRad = Math.toRadians(lonDeg)
+        val sinLat = sin(latRad).toFloat()
+        val cosLat = cos(latRad).toFloat()
+        val sinLon = sin(lonRad).toFloat()
+        val cosLon = cos(lonRad).toFloat()
+        m00 = cosLon; m01 = 0f; m02 = -sinLon
+        m10 = -sinLat * sinLon; m11 = cosLat; m12 = -sinLat * cosLon
+        m20 = cosLat * sinLon; m21 = sinLat; m22 = cosLat * cosLon
+        return this
+    }
+
     companion object {
-        fun fromCenter(latDeg: Double, lonDeg: Double): GlobeRotationMatrix {
-            val latRad = Math.toRadians(latDeg)
-            val lonRad = Math.toRadians(lonDeg)
-            val sinLat = sin(latRad).toFloat()
-            val cosLat = cos(latRad).toFloat()
-            val sinLon = sin(lonRad).toFloat()
-            val cosLon = cos(lonRad).toFloat()
-            return GlobeRotationMatrix(
-                m00 = cosLon, m01 = 0f, m02 = -sinLon,
-                m10 = -sinLat * sinLon, m11 = cosLat, m12 = -sinLat * cosLon,
-                m20 = cosLat * sinLon, m21 = sinLat, m22 = cosLat * cosLon,
-            )
-        }
+        fun fromCenter(latDeg: Double, lonDeg: Double): GlobeRotationMatrix =
+            GlobeRotationMatrix().setCenter(latDeg, lonDeg)
     }
 }
 
@@ -139,18 +139,6 @@ internal object GlobeCameraMath {
         val lat = Math.toDegrees(asin(py.coerceIn(-1.0, 1.0)))
         val lon = normalizeLongitude(Math.toDegrees(atan2(px, pz)))
         return GeoPoint(lon, lat)
-    }
-
-    /** Preferred zoom level to frame a country's mainland bounds comfortably. */
-    fun preferredZoomForBounds(bounds: MainlandBounds): Double {
-        val latSpan = abs(bounds.north - bounds.south).coerceAtLeast(1.2)
-        val rawLonSpan = abs(bounds.east - bounds.west)
-        val lonSpan = (if (rawLonSpan > 180.0) 360.0 - rawLonSpan else rawLonSpan).coerceAtLeast(1.2)
-        val midLatRad = Math.toRadians(((bounds.north + bounds.south) * 0.5).coerceIn(-75.0, 75.0))
-        val effectiveLonSpan = lonSpan * cos(midLatRad).coerceAtLeast(0.25)
-        val maxSpan = max(latSpan, effectiveLonSpan)
-        val zoom = ln(165.0 / maxSpan) / ln(2.0)
-        return zoom.coerceIn(GLOBE_TO_MAP_ZOOM + 0.15, 6.5)
     }
 }
 
@@ -265,6 +253,8 @@ internal object HorizonClipper {
         val chainBuf = FloatArray((n + 2) * 2)
         var chainCount = 0
         var entryAngle = 0f
+        var hitX = 0f
+        var hitY = 0f
 
         fun appendPoint(px: Float, py: Float) {
             val idx = chainCount * 2
@@ -273,7 +263,7 @@ internal object HorizonClipper {
             chainCount++
         }
 
-        fun horizonIntersection(idxA: Int, idxB: Int): Pair<Float, Float> {
+        fun computeHorizonIntersection(idxA: Int, idxB: Int) {
             val a = idxA * 3
             val b = idxB * 3
             val za = projected[a + 2]
@@ -283,7 +273,13 @@ internal object HorizonClipper {
             val hx = projected[a] + t * (projected[b] - projected[a])
             val hy = projected[a + 1] + t * (projected[b + 1] - projected[a + 1])
             val len = sqrt(hx * hx + hy * hy)
-            return if (len > EPS) (hx / len) to (hy / len) else 1f to 0f
+            if (len > EPS) {
+                hitX = hx / len
+                hitY = hy / len
+            } else {
+                hitX = 1f
+                hitY = 0f
+            }
         }
 
         for (step in 0 until n) {
@@ -294,20 +290,20 @@ internal object HorizonClipper {
 
             if (zCurr < 0f && zNext >= 0f) {
                 // Entering front hemisphere
-                val (hx, hy) = horizonIntersection(curr, next)
+                computeHorizonIntersection(curr, next)
                 chainCount = 0
                 inChain = true
-                entryAngle = screenAngleDeg(hx, hy)
-                appendPoint(hx, hy)
+                entryAngle = screenAngleDeg(hitX, hitY)
+                appendPoint(hitX, hitY)
                 appendPoint(projected[next * 3], projected[next * 3 + 1])
             } else if (zCurr >= 0f && zNext >= 0f && inChain) {
                 // Continuing inside front hemisphere
                 appendPoint(projected[next * 3], projected[next * 3 + 1])
             } else if (zCurr >= 0f && zNext < 0f && inChain) {
                 // Exiting front hemisphere
-                val (hx, hy) = horizonIntersection(curr, next)
-                appendPoint(hx, hy)
-                val exitAngle = screenAngleDeg(hx, hy)
+                computeHorizonIntersection(curr, next)
+                appendPoint(hitX, hitY)
+                val exitAngle = screenAngleDeg(hitX, hitY)
                 chains.add(
                     VisibleChain(
                         coords = chainBuf.copyOf(chainCount * 2),
@@ -619,12 +615,25 @@ internal object GlobeGeometryLoader {
         code: String,
         rawRings: List<List<Pair<Float, Float>>>,
     ): GlobeCountry? {
-        // Keep significant rings; always preserve the largest ring so tiny countries stay visible.
-        val ringsWithSpan = rawRings.map { ring ->
-            val minLon = ring.minOf { it.first }
-            val maxLon = ring.maxOf { it.first }
-            val minLat = ring.minOf { it.second }
-            val maxLat = ring.maxOf { it.second }
+        // Compute spans on unwrapped longitudes so tiny antimeridian islets don't appear ~360° wide.
+        val ringsWithSpan = rawRings.mapNotNull { ring ->
+            if (ring.size < 3) return@mapNotNull null
+            var prevLon = ring[0].first
+            var minLon = prevLon
+            var maxLon = prevLon
+            var minLat = ring[0].second
+            var maxLat = ring[0].second
+            for (i in 1 until ring.size) {
+                var lon = ring[i].first
+                while (lon - prevLon > 180f) lon -= 360f
+                while (lon - prevLon < -180f) lon += 360f
+                if (lon < minLon) minLon = lon
+                if (lon > maxLon) maxLon = lon
+                val lat = ring[i].second
+                if (lat < minLat) minLat = lat
+                if (lat > maxLat) maxLat = lat
+                prevLon = lon
+            }
             val span = max(maxLon - minLon, maxLat - minLat)
             ring to span
         }
@@ -640,13 +649,22 @@ internal object GlobeGeometryLoader {
 
         val mainRing = kept.maxBy { it.area }
         val totalArea = kept.sumOf { it.area }
-        val rawWest = mainRing.minLon.toDouble().coerceIn(-180.0, 180.0)
-        val rawEast = mainRing.maxLon.toDouble().coerceIn(-180.0, 180.0)
+        val lonSpan = mainRing.maxLon - mainRing.minLon
+        val (west, east) = if (lonSpan > 180f) {
+            -180.0 to 180.0
+        } else {
+            val w = GlobeCameraMath.normalizeLongitude(mainRing.minLon.toDouble())
+            val e = GlobeCameraMath.normalizeLongitude(mainRing.maxLon.toDouble())
+            if (w <= e) w to e else {
+                // Keep antimeridian-crossing small bounds within [-180, 180] using the wider side.
+                if (180.0 - w >= e + 180.0) w to 180.0 else -180.0 to e
+            }
+        }
         val mainland = MainlandBounds(
             north = mainRing.maxLat.toDouble().coerceIn(-85.0, 85.0),
-            east = max(rawEast, rawWest),
+            east = max(west, east),
             south = mainRing.minLat.toDouble().coerceIn(-85.0, 85.0),
-            west = min(rawEast, rawWest),
+            west = min(west, east),
         )
         val marker = representativePoint(mainRing)
         val markerVec = GlobeCameraMath.toUnitVector(marker.longitude, marker.latitude)
@@ -685,7 +703,7 @@ internal object GlobeGeometryLoader {
         )
     }
 
-    private fun simplifyRing(
+    internal fun simplifyRing(
         ring: List<Pair<Float, Float>>,
         tolDeg: Float,
     ): List<Pair<Float, Float>> {
@@ -695,7 +713,7 @@ internal object GlobeGeometryLoader {
         var keptIndices = ArrayList<Int>(rawSize / 4 + 4)
         keptIndices.add(0)
         var last = ring[0]
-        for (i in 1 until rawSize - 1) {
+        for (i in 1 until rawSize) {
             val p = ring[i]
             val dx = p.first - last.first
             val dy = p.second - last.second
@@ -704,7 +722,10 @@ internal object GlobeGeometryLoader {
                 last = p
             }
         }
-        if (keptIndices.size < 3) return ring.take(max(3, min(rawSize, 6)))
+        if (keptIndices.size < 3) {
+            val target = max(3, min(rawSize, 6))
+            return List(target) { k -> ring[(k.toLong() * rawSize / target).toInt().coerceAtMost(rawSize - 1)] }
+        }
 
         // Locally refine any simplified edges that cross each other so narrow peninsulas and islets
         // never form reversed-winding bowties that would flicker when crossing the globe horizon.
@@ -823,7 +844,8 @@ internal object GlobeGeometryLoader {
                         while (reader.hasNext()) readPolygonOuterRing(reader, outRings)
                         reader.endArray()
                     }
-                    else -> readUnknownCoordinateDepth(reader, outRings)
+                    null -> readUnknownCoordinateDepth(reader, outRings)
+                    else -> reader.skipValue()
                 }
                 else -> reader.skipValue()
             }
@@ -870,9 +892,13 @@ internal object GlobeGeometryLoader {
                 val lat = reader.nextDouble().toFloat()
                 while (reader.hasNext()) reader.skipValue()
                 reader.endArray()
-                ring.add(lon to lat)
-                while (reader.hasNext()) ring.add(readPoint(reader))
+                if (lon.isFinite() && lat.isFinite()) ring.add(lon to lat)
+                while (reader.hasNext()) {
+                    val pt = readPoint(reader)
+                    if (pt.first.isFinite() && pt.second.isFinite()) ring.add(pt)
+                }
                 reader.endArray()
+                if (ring.size > 1 && ring.first() == ring.last()) ring.removeAt(ring.lastIndex)
                 if (ring.size >= 3) outRings.add(ring)
                 while (reader.hasNext()) reader.skipValue() // holes
                 reader.endArray()
@@ -880,8 +906,12 @@ internal object GlobeGeometryLoader {
             } else {
                 // MultiPolygon: we are inside polygon[0]'s outer ring
                 val ring = mutableListOf<Pair<Float, Float>>()
-                while (reader.hasNext()) ring.add(readPoint(reader))
+                while (reader.hasNext()) {
+                    val pt = readPoint(reader)
+                    if (pt.first.isFinite() && pt.second.isFinite()) ring.add(pt)
+                }
                 reader.endArray()
+                if (ring.size > 1 && ring.first() == ring.last()) ring.removeAt(ring.lastIndex)
                 if (ring.size >= 3) outRings.add(ring)
                 while (reader.hasNext()) reader.skipValue() // holes of polygon[0]
                 reader.endArray()
@@ -896,22 +926,25 @@ internal object GlobeGeometryLoader {
         reader.endArray()
     }
 
+    private fun readPoint(reader: JsonReader): Pair<Float, Float> {
+        reader.beginArray()
+        val lon = if (reader.hasNext()) reader.nextDouble().toFloat() else Float.NaN
+        val lat = if (reader.hasNext()) reader.nextDouble().toFloat() else Float.NaN
+        while (reader.hasNext()) reader.skipValue()
+        reader.endArray()
+        return lon to lat
+    }
+
     private fun readCoordinateRing(reader: JsonReader): List<Pair<Float, Float>> {
         val ring = mutableListOf<Pair<Float, Float>>()
         reader.beginArray()
-        while (reader.hasNext()) ring.add(readPoint(reader))
+        while (reader.hasNext()) {
+            val pt = readPoint(reader)
+            if (pt.first.isFinite() && pt.second.isFinite()) ring.add(pt)
+        }
         reader.endArray()
         // Drop closing duplicate vertex if identical to first
         if (ring.size > 1 && ring.first() == ring.last()) ring.removeAt(ring.lastIndex)
         return ring
-    }
-
-    private fun readPoint(reader: JsonReader): Pair<Float, Float> {
-        reader.beginArray()
-        val lon = reader.nextDouble().toFloat()
-        val lat = reader.nextDouble().toFloat()
-        while (reader.hasNext()) reader.skipValue()
-        reader.endArray()
-        return lon to lat
     }
 }

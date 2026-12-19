@@ -55,7 +55,7 @@ import java.time.LocalDate
 fun MyVisasTab(state: AppState, retainDraftOnDispose: () -> Boolean) {
     val locale = currentLocale()
     val activity = LocalActivity.current
-    var draftId by rememberSaveable { mutableStateOf(PersonalVisa.newId()) }
+    var draftId by rememberSaveable { mutableStateOf(newRecordId()) }
     var draft by rememberSaveable(stateSaver = VisaDraft.Saver) { mutableStateOf(VisaDraft()) }
     var error by rememberSaveable { mutableStateOf<Int?>(null) }
     var editingDraft by rememberSaveable { mutableStateOf(false) }
@@ -83,7 +83,7 @@ fun MyVisasTab(state: AppState, retainDraftOnDispose: () -> Boolean) {
         !draft.hasValidPeriod -> R.string.error_effective_after
         else -> null
     }
-    val visibleError = error?.takeIf { validation() != null }
+    val visibleError = if (error != null) validation() else null
 
     LazyColumn(
         Modifier.fillMaxSize().testTag("content-Visas"),
@@ -145,7 +145,7 @@ fun MyVisasTab(state: AppState, retainDraftOnDispose: () -> Boolean) {
                             if (state.addPersonalVisa(draft.toVisa(draftId, draft.countryCode!!))) {
                                 state.pruneAttachments(draftId, draft.attachments)
                                 draft = VisaDraft()
-                                draftId = PersonalVisa.newId()
+                                draftId = newRecordId()
                                 error = null
                             }
                         }
@@ -303,29 +303,14 @@ private fun VisaDetailsSheet(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Column {
-                SectionLabel(stringResource(R.string.issuing_country).uppercase(locale))
-                Surface(
-                    onClick = { picking = true },
-                    shape = groupedShape(0, 1),
-                    color = listItemColor(),
-                    modifier = Modifier.testTag("visa-country"),
-                ) {
-                    Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            country?.let { "${it.flag}  ${it.localizedName(locale)}" } ?: stringResource(R.string.select_a_country),
-                            Modifier.weight(1f).padding(vertical = 16.dp),
-                            color = if (country == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                        )
-                        if (country != null) {
-                            androidx.compose.material3.IconButton(onClick = { draft = draft.copy(countryCode = null, coverage = VisaCoverage.IssuingCountry) }) {
-                                androidx.compose.material3.Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_clear),
-                                    "${stringResource(R.string.delete)}: ${stringResource(R.string.issuing_country)}", Modifier.size(18.dp))
-                            }
-                        } else AppIcon(R.drawable.ic_chevron_right, Modifier.padding(end = 16.dp))
-                    }
-                }
-            }
+            CountryPickerCard(
+                state = state,
+                code = draft.countryCode,
+                label = stringResource(R.string.issuing_country).uppercase(locale),
+                testTag = "visa-country",
+                onClick = { picking = true },
+                onClear = if (country != null) ({ draft = draft.copy(countryCode = null, coverage = VisaCoverage.IssuingCountry) }) else null,
+            )
             PersonalVisaFields(draft, visaId) { draft = it }
         }
     }

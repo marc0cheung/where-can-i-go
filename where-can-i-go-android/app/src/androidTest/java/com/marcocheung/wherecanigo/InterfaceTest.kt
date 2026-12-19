@@ -5,7 +5,6 @@ import android.content.res.Configuration
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.view.inputmethod.InputMethodManager
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
@@ -22,6 +21,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import com.marcocheung.wherecanigo.ui.MapCameraProviderKey
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -206,6 +206,7 @@ class InterfaceTest {
         compose.onNodeWithTag("dice-airlines").performClick()
         compose.onNodeWithText(compose.activity.getString(R.string.no_airline_restriction)).assertDoesNotExist()
         compose.onNodeWithTag("dice-continent").performClick()
+        compose.onNodeWithText(compose.activity.getString(R.string.asia)).assertIsSelected()
         compose.onNodeWithText(compose.activity.getString(R.string.all_continents)).performClick()
     }
 
@@ -242,6 +243,14 @@ class InterfaceTest {
         compose.onNodeWithTag("page-settings").assertIsDisplayed()
         compose.onNodeWithTag("change-passport").assertDoesNotExist()
         compose.onNodeWithTag("page-back").performClick()
+        // Restore default passport so later tests start from HKG.
+        compose.onNodeWithTag("profile-button").performClick()
+        compose.onNodeWithTag("menu-profile").performClick()
+        compose.onNodeWithTag("change-passport").performClick()
+        compose.onNodeWithTag("passport-HKG").performClick()
+        compose.onNodeWithTag("use-passport").performClick()
+        compose.onNodeWithTag("profile-save").performClick()
+        compose.waitForIdle()
     }
 
     @Test
@@ -323,6 +332,17 @@ class InterfaceTest {
     @Test
     fun countryTapOpensDetailsAndReturnsToPanel() {
         waitForMap()
+        // Transition out of 3D globe mode so MapLibre is visible and interactive for the projection tap.
+        repeat(4) {
+            if (compose.onAllNodes(hasTestTag("interactive-globe")).fetchSemanticsNodes().isNotEmpty()) {
+                compose.onNodeWithTag("map-zoom-in").performClick()
+                compose.waitForIdle()
+                SystemClock.sleep(350)
+            }
+        }
+        compose.waitUntil(10_000) {
+            compose.onAllNodes(hasTestTag("interactive-globe")).fetchSemanticsNodes().isEmpty()
+        }
         var point: android.graphics.PointF? = null
         compose.runOnUiThread {
             fun findMap(view: View): MapView? {
@@ -375,11 +395,14 @@ class InterfaceTest {
         val screenshot = requireNotNull(
             InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot(),
         )
-        assertEquals(
-            screenshot.getPixel(20, screenshot.height - bottomInset - 10),
-            screenshot.getPixel(20, screenshot.height - 10),
-        )
-        screenshot.recycle()
+        try {
+            assertEquals(
+                screenshot.getPixel(20, screenshot.height - bottomInset - 10),
+                screenshot.getPixel(20, screenshot.height - 10),
+            )
+        } finally {
+            screenshot.recycle()
+        }
     }
 
     private fun waitForMap() {
@@ -391,7 +414,7 @@ class InterfaceTest {
 
     private fun mapCamera(): String =
         compose.onNodeWithTag("world-map").fetchSemanticsNode()
-            .config[SemanticsProperties.StateDescription]
+            .config[MapCameraProviderKey].invoke()
 
     private fun dragNativeMap() {
         // Native gesture recognition uses the device clock, not Compose's virtual animation clock.
