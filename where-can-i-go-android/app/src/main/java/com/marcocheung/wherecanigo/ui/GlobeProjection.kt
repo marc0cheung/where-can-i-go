@@ -3,6 +3,7 @@ package com.marcocheung.wherecanigo.ui
 import android.content.Context
 import android.util.JsonReader
 import android.util.JsonToken
+import androidx.compose.runtime.Immutable
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.asin
@@ -201,6 +202,7 @@ internal object HorizonClipper {
         xyz: FloatArray,
         rot: GlobeRotationMatrix,
         scratch: FloatArray? = null,
+        chainScratch: FloatArray? = null,
     ): HorizonClipResult {
         val n = xyz.size / 3
         if (n < 3) return HorizonClipResult.AllHidden
@@ -250,7 +252,12 @@ internal object HorizonClipper {
 
         val chains = mutableListOf<VisibleChain>()
         var inChain = false
-        val chainBuf = FloatArray((n + 2) * 2)
+        val requiredChainSize = (n + 2) * 2
+        val chainBuf = if (chainScratch != null && chainScratch.size >= requiredChainSize) {
+            chainScratch
+        } else {
+            FloatArray(requiredChainSize)
+        }
         var chainCount = 0
         var entryAngle = 0f
         var hitX = 0f
@@ -387,6 +394,7 @@ internal object HorizonClipper {
     }
 }
 
+@Immutable
 internal class GlobeRing(
     val xyz: FloatArray,
     val lonLat: FloatArray,
@@ -439,6 +447,7 @@ internal class GlobeRing(
     }
 }
 
+@Immutable
 internal class GlobeCountry(
     val code: String,
     val rings: List<GlobeRing>,

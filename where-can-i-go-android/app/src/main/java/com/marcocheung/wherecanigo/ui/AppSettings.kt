@@ -268,9 +268,9 @@ fun AppSettingsPage(state: AppState, onBack: () -> Unit) {
             modifier = Modifier.padding(padding).fillMaxSize(),
             transitionSpec = {
                 val direction = if (targetState.depth >= initialState.depth) 1 else -1
-                (slideInHorizontally(tween(320, easing = FastOutSlowInEasing)) { direction * it / 5 } +
-                    fadeIn(tween(210, delayMillis = 90, easing = LinearOutSlowInEasing))) togetherWith
-                    (slideOutHorizontally(tween(320, easing = FastOutSlowInEasing)) { -direction * it / 5 } +
+                (slideInHorizontally(tween(260, easing = EmphasizedDecelerateEasing)) { direction * it / 5 } +
+                    fadeIn(tween(180, delayMillis = 60, easing = LinearOutSlowInEasing))) togetherWith
+                    (slideOutHorizontally(tween(260, easing = EmphasizedDecelerateEasing)) { -direction * it / 5 } +
                         fadeOut(tween(90, easing = FastOutLinearInEasing)))
             },
             label = "settings-section",

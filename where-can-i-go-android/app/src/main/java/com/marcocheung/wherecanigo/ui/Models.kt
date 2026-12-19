@@ -2,6 +2,7 @@ package com.marcocheung.wherecanigo.ui
 
 import android.content.Context
 import androidx.annotation.StringRes
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import com.marcocheung.wherecanigo.R
 import org.json.JSONArray
@@ -13,6 +14,7 @@ import java.time.ZoneId
 import java.util.IllformedLocaleException
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 val SupportedPassports = setOf("CHN", "HKG", "MAC", "TWN")
 
@@ -62,24 +64,34 @@ enum class Continent(@param:StringRes val label: Int) {
     }
 }
 
+@Immutable
 data class Country(
     val code: String,
     val iso2: String,
     val name: String,
     val flag: String,
 ) {
-    fun localizedName(locale: Locale): String =
-        try {
-            Locale.Builder().setRegion(iso2).build().getDisplayCountry(locale).ifBlank { name }
-        } catch (_: IllformedLocaleException) {
-            name
+    fun localizedName(locale: Locale): String {
+        val key = "$iso2|${locale.toLanguageTag()}"
+        return localizedNameCache.getOrPut(key) {
+            try {
+                Locale.Builder().setRegion(iso2).build().getDisplayCountry(locale).ifBlank { name }
+            } catch (_: IllformedLocaleException) {
+                name
+            }
         }
+    }
 
     fun matches(search: String, locale: Locale): Boolean =
         search.isBlank() || localizedName(locale).contains(search, ignoreCase = true) ||
             name.contains(search, ignoreCase = true)
+
+    companion object {
+        private val localizedNameCache = ConcurrentHashMap<String, String>()
+    }
 }
 
+@Immutable
 data class DefaultVisaEntry(
     val countryCode: String,
     val category: VisaCategory,
@@ -152,6 +164,7 @@ enum class VisaCoverage(val jsonValue: String) {
     }
 }
 
+@Immutable
 data class PersonalVisa(
     val id: String,
     val countryCode: String,
@@ -262,6 +275,7 @@ data class AppData(
 }
 
 /** Port of iOS `VisaEligibility`. */
+@Immutable
 data class VisaEligibility(val category: VisaCategory, val sourceVisa: PersonalVisa?) {
     val isAccessible: Boolean
         get() = category == VisaCategory.VisaFree || category == VisaCategory.VisaOnArrival ||
@@ -288,6 +302,7 @@ data class VisaEligibility(val category: VisaCategory, val sourceVisa: PersonalV
     }
 }
 
+@Immutable
 data class Airline(val id: String, val name: String, val destinationCountryCodes: Set<String>)
 
 object BundledRepository {

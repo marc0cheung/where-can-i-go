@@ -5,7 +5,9 @@ import android.content.ClipboardManager
 import android.os.Build
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -35,7 +37,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -57,33 +60,7 @@ internal fun FaqSettings(onFeedback: () -> Unit) {
     )
     SettingsGroup(null) {
         items.forEachIndexed { index, (q, a) ->
-            var expanded by rememberSaveable(q) { mutableStateOf(false) }
-            val rotation by animateFloatAsState(if (expanded) 180f else 0f, label = "faq-chevron")
-            Surface(
-                onClick = { expanded = !expanded },
-                shape = groupedShape(index, items.size),
-                color = listItemColor(),
-                modifier = Modifier.fillMaxWidth().testTag("faq-$q"),
-            ) {
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(q), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                        AppIcon(
-                            R.drawable.ic_dropdown,
-                            Modifier.padding(start = 8.dp).rotate(rotation),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    AnimatedVisibility(expanded, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-                        Text(
-                            stringResource(a),
-                            Modifier.padding(top = 8.dp),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
+            FaqItem(question = q, answer = a, shape = groupedShape(index, items.size))
         }
     }
     SettingsGroup(null, footer = stringResource(R.string.faq_footer)) {
@@ -91,6 +68,45 @@ internal fun FaqSettings(onFeedback: () -> Unit) {
             R.drawable.ic_send, stringResource(R.string.send_feedback), groupedShape(0, 1),
             tag = "faq-feedback", chevron = true, onClick = onFeedback,
         )
+    }
+}
+
+@Composable
+private fun FaqItem(question: Int, answer: Int, shape: Shape) {
+    var expanded by rememberSaveable(question) { mutableStateOf(false) }
+    val rotation = animateFloatAsState(
+        if (expanded) 180f else 0f,
+        animationSpec = tween(200, easing = FastOutSlowInEasing),
+        label = "faq-chevron",
+    )
+    Surface(
+        onClick = { expanded = !expanded },
+        shape = shape,
+        color = listItemColor(),
+        modifier = Modifier.fillMaxWidth().testTag("faq-$question"),
+    ) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(question), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                AppIcon(
+                    R.drawable.ic_dropdown,
+                    Modifier.padding(start = 8.dp).graphicsLayer { rotationZ = rotation.value },
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            AnimatedVisibility(
+                expanded,
+                enter = expandVertically(tween(220, easing = EmphasizedDecelerateEasing)) + fadeIn(tween(180)),
+                exit = shrinkVertically(tween(220, easing = EmphasizedDecelerateEasing)) + fadeOut(tween(120)),
+            ) {
+                Text(
+                    stringResource(answer),
+                    Modifier.padding(top = 8.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }
 

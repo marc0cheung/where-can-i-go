@@ -98,10 +98,10 @@ fun TravelsTab(state: AppState) {
                     targetState = wishlist,
                     transitionSpec = {
                         val dir = if (targetState) 1 else -1
-                        (slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { dir * it / 8 } +
-                            fadeIn(tween(180, delayMillis = 40, easing = LinearOutSlowInEasing))) togetherWith
-                            (slideOutHorizontally(tween(200, easing = FastOutLinearInEasing)) { -dir * it / 8 } +
-                                fadeOut(tween(100, easing = FastOutLinearInEasing)))
+                        (slideInHorizontally(tween(220, easing = EmphasizedDecelerateEasing)) { dir * it / 8 } +
+                            fadeIn(tween(170, delayMillis = 30, easing = LinearOutSlowInEasing))) togetherWith
+                            (slideOutHorizontally(tween(220, easing = EmphasizedDecelerateEasing)) { -dir * it / 8 } +
+                                fadeOut(tween(90, easing = FastOutLinearInEasing)))
                     },
                     label = "travel-segment-content",
                 ) { isWishlist ->
@@ -176,12 +176,26 @@ internal fun TravelSegments(wishlist: Boolean, onSelect: (Boolean) -> Unit) {
     val options = listOf(false to R.string.been, true to R.string.wishlist)
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
         options.forEachIndexed { index, (value, label) ->
+            val selected = wishlist == value
             SegmentedButton(
-                selected = wishlist == value,
+                selected = selected,
                 onClick = { onSelect(value) },
                 shape = SegmentedButtonDefaults.itemShape(index, options.size),
+                icon = {},
+                colors = SegmentedButtonDefaults.colors(
+                    activeContainerColor = MaterialTheme.colorScheme.primary,
+                    activeContentColor = MaterialTheme.colorScheme.onPrimary,
+                    inactiveContainerColor = listItemColor(),
+                    inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                ),
                 modifier = Modifier.testTag("segment-${if (value) "Wishlist" else "Been"}"),
-            ) { Text(stringResource(label), maxLines = 1) }
+            ) {
+                Text(
+                    stringResource(label),
+                    maxLines = 1,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                )
+            }
         }
     }
 }
@@ -416,96 +430,121 @@ fun TravelEditorSheet(state: AppState, wishlist: Boolean, initial: TravelDraft, 
         }
         if (saved) onDismiss()
     }, doneEnabled = if (wishlist) draft.canSavePlan else draft.canSaveVisit, testTag = "travel-editor") {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            TravelCountryField(state, draft.countryCode) { picking = true }
-            Column {
+            Box(Modifier.padding(horizontal = 16.dp)) {
+                TravelCountryField(state, draft.countryCode) { picking = true }
+            }
+            Column(Modifier.padding(horizontal = 16.dp)) {
                 SectionLabel(stringResource(R.string.location_optional))
                 FormCard { FormTextField(draft.location, { draft = draft.copy(location = it) },
                     stringResource(R.string.location_hint), Modifier.testTag("trip-location"), clearable = true) }
             }
             Column {
-                SectionLabel(stringResource(R.string.purpose))
-                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SectionLabel(stringResource(R.string.purpose), Modifier.padding(horizontal = 16.dp))
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     VisitPurpose.entries.forEach { purpose ->
-                        FilterChip(selected = draft.purpose == purpose, onClick = { draft = draft.copy(purpose = purpose) },
-                            label = { Text(stringResource(purpose.label)) }, modifier = Modifier.testTag("purpose-${purpose.name}"))
+                        val selected = draft.purpose == purpose
+                        FilterChip(
+                            selected = selected,
+                            onClick = { draft = draft.copy(purpose = purpose) },
+                            label = { Text(stringResource(purpose.label), maxLines = 1) },
+                            leadingIcon = null,
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            ),
+                            modifier = Modifier.testTag("purpose-${purpose.name}"),
+                        )
                     }
                 }
             }
             if (wishlist) {
-                SectionLabel(stringResource(R.string.trip_duration))
-                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    PlannedDurationMode.entries.forEach { mode ->
-                        FilterChip(selected = draft.durationMode == mode, onClick = {
-                            if (draft.durationMode != mode) draft = draft.copy(durationMode = mode,
-                                estimatedDays = if (mode == PlannedDurationMode.estimatedDays) "1" else "", startDate = null, endDate = null)
-                        }, label = { Text(stringResource(mode.label)) }, modifier = Modifier.testTag("duration-${mode.name}"))
-                    }
-                }
-                if (draft.durationMode == PlannedDurationMode.estimatedDays) {
-                    val decreaseDaysLabel = stringResource(R.string.decrease_days)
-                    val parsedDays = draft.estimatedDays.toLongOrNull()
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(
-                            draft.estimatedDays,
-                            { input ->
-                                val digits = input.filter(Char::isDigit).take(5)
-                                draft = draft.copy(estimatedDays = digits)
-                            },
-                            label = { Text(stringResource(R.string.estimated_days)) },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.weight(1f).testTag("estimated-days"),
-                        )
-                        IconButton(
-                            enabled = (parsedDays ?: 1) > 1,
-                            onClick = { draft = draft.copy(estimatedDays = maxOf(1L, (parsedDays ?: 1L) - 1L).toString()) },
-                        ) {
-                            Text("−", modifier = Modifier.semantics { contentDescription = decreaseDaysLabel })
-                        }
-                        IconButton(
-                            enabled = (parsedDays ?: 0L) < 36_500L,
-                            onClick = { draft = draft.copy(estimatedDays = ((parsedDays ?: 0L) + 1L).coerceIn(1L, 36_500L).toString()) },
-                        ) {
-                            Icon(painterResource(R.drawable.ic_add), stringResource(R.string.increase_days))
+                Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    SectionLabel(stringResource(R.string.trip_duration))
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        PlannedDurationMode.entries.forEach { mode ->
+                            FilterChip(selected = draft.durationMode == mode, onClick = {
+                                if (draft.durationMode != mode) draft = draft.copy(durationMode = mode,
+                                    estimatedDays = if (mode == PlannedDurationMode.estimatedDays) "1" else "", startDate = null, endDate = null)
+                            }, label = { Text(stringResource(mode.label)) }, modifier = Modifier.testTag("duration-${mode.name}"))
                         }
                     }
-                    if (parsedDays == null || parsedDays !in 1L..36_500L) ErrorText(stringResource(R.string.positive_days))
+                    if (draft.durationMode == PlannedDurationMode.estimatedDays) {
+                        val decreaseDaysLabel = stringResource(R.string.decrease_days)
+                        val parsedDays = draft.estimatedDays.toLongOrNull()
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(
+                                draft.estimatedDays,
+                                { input ->
+                                    val digits = input.filter(Char::isDigit).take(5)
+                                    draft = draft.copy(estimatedDays = digits)
+                                },
+                                label = { Text(stringResource(R.string.estimated_days)) },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.weight(1f).testTag("estimated-days"),
+                            )
+                            IconButton(
+                                enabled = (parsedDays ?: 1) > 1,
+                                onClick = { draft = draft.copy(estimatedDays = maxOf(1L, (parsedDays ?: 1L) - 1L).toString()) },
+                            ) {
+                                Text("−", modifier = Modifier.semantics { contentDescription = decreaseDaysLabel })
+                            }
+                            IconButton(
+                                enabled = (parsedDays ?: 0L) < 36_500L,
+                                onClick = { draft = draft.copy(estimatedDays = ((parsedDays ?: 0L) + 1L).coerceIn(1L, 36_500L).toString()) },
+                            ) {
+                                Icon(painterResource(R.drawable.ic_add), stringResource(R.string.increase_days))
+                            }
+                        }
+                        if (parsedDays == null || parsedDays !in 1L..36_500L) ErrorText(stringResource(R.string.positive_days))
+                    }
                 }
             }
             if (!wishlist || draft.durationMode == PlannedDurationMode.dates) {
-                Column {
-                    SectionLabel(stringResource(R.string.share_dates))
-                    Column(verticalArrangement = Arrangement.spacedBy(GroupedListGap)) {
-                        FormCard(index = 0, count = 2) {
-                            DateInputRow(stringResource(R.string.start_date), draft.startDate, { draft = draft.copy(startDate = it) },
-                                stringResource(R.string.clear_start), maxDate = draft.endDate, testTag = "trip-start")
-                        }
-                        FormCard(index = 1, count = 2) {
-                            DateInputRow(stringResource(R.string.end_date), draft.endDate, { draft = draft.copy(endDate = it) },
-                                stringResource(R.string.clear_end), minDate = draft.startDate,
-                                defaultDate = draft.startDate ?: LocalDate.now(), testTag = "trip-end")
+                Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Column {
+                        SectionLabel(stringResource(R.string.share_dates))
+                        Column(verticalArrangement = Arrangement.spacedBy(GroupedListGap)) {
+                            FormCard(index = 0, count = 2) {
+                                DateInputRow(stringResource(R.string.start_date), draft.startDate, { draft = draft.copy(startDate = it) },
+                                    stringResource(R.string.clear_start), maxDate = draft.endDate, testTag = "trip-start")
+                            }
+                            FormCard(index = 1, count = 2) {
+                                DateInputRow(stringResource(R.string.end_date), draft.endDate, { draft = draft.copy(endDate = it) },
+                                    stringResource(R.string.clear_end), minDate = draft.startDate,
+                                    defaultDate = draft.startDate ?: LocalDate.now(), testTag = "trip-end")
+                            }
                         }
                     }
-                }
-                if (!draft.validDates) ErrorText(stringResource(R.string.date_order_error))
-                else if (wishlist && draft.countryCode != null) draft.plan().plannedDayCount?.let {
-                    Text(pluralStringResource(R.plurals.days_count, it.coerceIn(0, Int.MAX_VALUE.toLong()).toInt(), it), style = MaterialTheme.typography.bodySmall)
+                    if (!draft.validDates) ErrorText(stringResource(R.string.date_order_error))
+                    else if (wishlist && draft.countryCode != null) draft.plan().plannedDayCount?.let {
+                        Text(pluralStringResource(R.plurals.days_count, it.coerceIn(0, Int.MAX_VALUE.toLong()).toInt(), it), style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
-            Column {
+            Column(Modifier.padding(horizontal = 16.dp)) {
                 SectionLabel(stringResource(R.string.notes_optional))
                 FormCard { FormTextField(draft.notes, { draft = draft.copy(notes = it) }, stringResource(R.string.remark_hint),
                     Modifier.testTag("trip-notes"), singleLine = false) }
             }
             if (existing) {
-                if (wishlist) TextButton(enabled = draft.canSavePlan, onClick = { completing = true }) {
-                    Text(stringResource(R.string.mark_completed))
+                Column(Modifier.padding(horizontal = 16.dp)) {
+                    if (wishlist) TextButton(enabled = draft.canSavePlan, onClick = { completing = true }) {
+                        Text(stringResource(R.string.mark_completed))
+                    }
+                    TextButton(onClick = {
+                        if (if (wishlist) state.removePlans(setOf(draft.id)) else state.removeVisits(setOf(draft.id))) onDismiss()
+                    }) { Text(stringResource(if (wishlist) R.string.delete_plan else R.string.delete_visit), color = MaterialTheme.colorScheme.error) }
                 }
-                TextButton(onClick = {
-                    if (if (wishlist) state.removePlans(setOf(draft.id)) else state.removeVisits(setOf(draft.id))) onDismiss()
-                }) { Text(stringResource(if (wishlist) R.string.delete_plan else R.string.delete_visit), color = MaterialTheme.colorScheme.error) }
             }
         }
     }

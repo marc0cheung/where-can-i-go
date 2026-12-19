@@ -7,6 +7,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Looper
 import android.util.Log
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -22,10 +23,12 @@ import java.io.File
 import java.io.IOException
 import java.time.LocalDate
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 private const val DEFAULT_PASSPORT_CODE = "HKG"
 
 /** Port of iOS `AppState`; one instance per process so it survives configuration changes. */
+@Stable
 class AppState internal constructor(private val context: Context) {
     val appContext: Context get() = context
     var data by mutableStateOf(AppData(DEFAULT_PASSPORT_CODE, emptyList(), emptyList()))
@@ -86,6 +89,8 @@ class AppState internal constructor(private val context: Context) {
     private val legacyBackupFile = File(context.filesDir, "${LocalStore.APP_DATA_FILE}.bak")
     @Volatile
     private var policyCache: Pair<String, BundledEntryPolicy>? = null
+    @Volatile
+    private var eligibilityCache: Triple<AppData, LocalDate, ConcurrentHashMap<String, VisaEligibility>>? = null
     internal val storeLock = Any()
 
     private inline fun updateUiState(crossinline block: () -> Unit) {
@@ -304,8 +309,19 @@ class AppState internal constructor(private val context: Context) {
 
     fun eligibility(code: String): VisaEligibility {
         val current = data
-        val category = current.defaultVisasByCode[code]?.category ?: VisaCategory.VisaRequired
-        return VisaEligibility.evaluate(code, category, current.personalVisas, referenceDate)
+        val date = referenceDate
+        val existing = eligibilityCache
+        val map = if (existing != null && existing.first === current && existing.second == date) {
+            existing.third
+        } else {
+            ConcurrentHashMap<String, VisaEligibility>().also {
+                eligibilityCache = Triple(current, date, it)
+            }
+        }
+        return map.getOrPut(code) {
+            val category = current.defaultVisasByCode[code]?.category ?: VisaCategory.VisaRequired
+            VisaEligibility.evaluate(code, category, current.personalVisas, date)
+        }
     }
 
     fun completePassportSelection(code: String): Boolean {

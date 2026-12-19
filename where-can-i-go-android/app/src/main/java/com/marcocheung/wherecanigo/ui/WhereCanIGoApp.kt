@@ -3,7 +3,7 @@ package com.marcocheung.wherecanigo.ui
 import android.app.Activity
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -11,19 +11,20 @@ import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -31,10 +32,15 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
@@ -76,11 +82,15 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.saveable.SaveableStateHolder
@@ -93,9 +103,16 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Placeable
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.res.painterResource
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -149,6 +166,7 @@ fun WhereCanIGoApp() {
         val state = remember { AppState.get(context) }
         val locale = currentLocale()
         LaunchedEffect(locale) { state.ensureCountriesAsync(locale) }
+        LaunchedEffect(state) { withContext(Dispatchers.IO) { state.friendStore } }
         val lifecycle = LocalLifecycleOwner.current.lifecycle
         DisposableEffect(lifecycle) {
             val observer = LifecycleEventObserver { _, event ->
@@ -191,7 +209,9 @@ fun WhereCanIGoApp() {
             }
             state.needsPassportSelection -> PassportGate(state)
             else -> {
-                MainScreen(state, onOpenProfile = { page = Page.Profile }, onOpenSettings = { page = Page.Settings })
+                val openProfile = remember { { page = Page.Profile } }
+                val openSettings = remember { { page = Page.Settings } }
+                MainScreen(state, onOpenProfile = openProfile, onOpenSettings = openSettings)
                 if (page != Page.Main) {
                     androidx.compose.ui.window.Dialog(
                         onDismissRequest = { page = Page.Main },
@@ -245,11 +265,10 @@ fun WhereCanIGoApp() {
 }
 
 /** Callbacks and state shared by the phone and wide layouts. */
+@Stable
 private class MainActions(
     val state: AppState,
     val dice: DiceOptions,
-    val destination: Destination,
-    val selectedCode: String?,
     val select: (String?) -> Unit,
     val locate: (String) -> Unit,
     val openPolicy: (String) -> Unit,
@@ -279,43 +298,51 @@ private fun MainScreen(state: AppState, onOpenProfile: () -> Unit, onOpenSetting
     var policyCode by rememberSaveable { mutableStateOf<String?>(null) }
     var flyRequest by remember { mutableStateOf<FlyRequest?>(null) }
     val camera = rememberSaveable(saver = MapCamera.Saver) { MapCamera() }
-    fun showTab(tab: Destination) {
-        destination = tab
-        selectedCode = null
+    val currentDestination by rememberUpdatedState(destination)
+    val currentOpenProfile by rememberUpdatedState(onOpenProfile)
+    val currentOpenSettings by rememberUpdatedState(onOpenSettings)
+    val onTab: (Destination) -> Unit = remember {
+        { tab ->
+            destination = tab
+            selectedCode = null
+        }
     }
     val categoryByCode by remember(state) {
         derivedStateOf { state.countries.associate { it.code to state.eligibility(it.code).category } }
     }
-    val actions = MainActions(
-        state = state,
-        dice = dice,
-        destination = destination,
-        selectedCode = selectedCode,
-        select = { selectedCode = it },
-        locate = {
-            selectedCode = it
-            flyRequest = FlyRequest(it)
-        },
-        openPolicy = { policyCode = it },
-        addVisa = {
-            state.pendingAddVisaCountryCode = it
-            showTab(Destination.Visas)
-        },
-        addVisit = {
-            state.pendingAddVisitCountryCode = it; showTab(Destination.Travels)
-        },
-        addWishlist = {
-            state.pendingAddWishlistCountryCode = it; showTab(Destination.Travels)
-        },
-        reviewWishlist = {
-            state.pendingReviewWishlistCountryCode = it; showTab(Destination.Travels)
-        },
-        openProfile = onOpenProfile,
-        openSettings = onOpenSettings,
-        panelState = panelState,
-        retainVisaDraft = { destination == Destination.Visas },
-    )
-    val onCountrySelected: (MapCountry) -> Unit = { selectedCode = it.code }
+    val actions = remember(state, dice, panelState) {
+        MainActions(
+            state = state,
+            dice = dice,
+            select = { selectedCode = it },
+            locate = {
+                selectedCode = it
+                flyRequest = FlyRequest(it)
+            },
+            openPolicy = { policyCode = it },
+            addVisa = {
+                state.pendingAddVisaCountryCode = it
+                onTab(Destination.Visas)
+            },
+            addVisit = {
+                state.pendingAddVisitCountryCode = it
+                onTab(Destination.Travels)
+            },
+            addWishlist = {
+                state.pendingAddWishlistCountryCode = it
+                onTab(Destination.Travels)
+            },
+            reviewWishlist = {
+                state.pendingReviewWishlistCountryCode = it
+                onTab(Destination.Travels)
+            },
+            openProfile = { currentOpenProfile() },
+            openSettings = { currentOpenSettings() },
+            panelState = panelState,
+            retainVisaDraft = { currentDestination == Destination.Visas },
+        )
+    }
+    val onCountrySelected: (MapCountry) -> Unit = remember { { selectedCode = it.code } }
     BackHandler(enabled = selectedCode != null) { selectedCode = null }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -337,11 +364,13 @@ private fun MainScreen(state: AppState, onOpenProfile: () -> Unit, onOpenSetting
             }
             PhoneContent(
                 actions = actions,
+                destination = destination,
+                selectedCode = selectedCode,
                 camera = camera,
                 categoryByCode = categoryByCode,
                 flyRequest = flyRequest,
                 onCountrySelected = onCountrySelected,
-                onTab = ::showTab,
+                onTab = onTab,
                 sideSheetWidth = if (isSideSheet) sideSheetWidth else null,
                 modifier = Modifier.fillMaxSize().testTag(if (isSideSheet) "wide-layout" else "compact-layout"),
             )
@@ -355,12 +384,13 @@ private fun MainScreen(state: AppState, onOpenProfile: () -> Unit, onOpenSetting
 @Composable
 private fun AnimatedCountryCardHost(
     actions: MainActions,
+    selectedCode: String?,
     visible: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    var displayedCode by remember { mutableStateOf(actions.selectedCode) }
+    var displayedCode by remember { mutableStateOf(selectedCode) }
     SideEffect {
-        if (actions.selectedCode != null) displayedCode = actions.selectedCode
+        if (selectedCode != null) displayedCode = selectedCode
     }
     AnimatedVisibility(
         visible = visible && displayedCode != null,
@@ -379,7 +409,8 @@ private fun AnimatedCountryCardHost(
                 (fadeIn(tween(220, delayMillis = 40, easing = LinearOutSlowInEasing)) +
                     scaleIn(tween(240, easing = FastOutSlowInEasing), initialScale = 0.96f)) togetherWith
                     (fadeOut(tween(120, easing = FastOutLinearInEasing)) +
-                        scaleOut(tween(140, easing = FastOutLinearInEasing), targetScale = 0.96f))
+                        scaleOut(tween(140, easing = FastOutLinearInEasing), targetScale = 0.96f)) using
+                    SizeTransform(clip = false)
             },
             label = "country-card-switch",
         ) { currentCode ->
@@ -407,11 +438,14 @@ private val FloatingBarHeight = 64.dp
 private val FloatingBarMargin = 12.dp
 private val DefaultHeaderHeight = 78.dp
 private val DefaultPeekContent = 120.dp
+private val NavBarSpring = spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 550f)
 
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
 private fun PhoneContent(
     actions: MainActions,
+    destination: Destination,
+    selectedCode: String?,
     camera: MapCamera,
     categoryByCode: Map<String, VisaCategory>,
     flyRequest: FlyRequest?,
@@ -452,35 +486,56 @@ private fun PhoneContent(
         }
     }
     val dragState = rememberDraggableState { delta -> sheet.applyDragDelta(delta) }
-    LaunchedEffect(actions.destination) {
-        if (actions.destination == Destination.Travels || actions.destination == Destination.Friends) {
+    LaunchedEffect(destination) {
+        if (destination == Destination.Travels || destination == Destination.Friends) {
             sheet.detent = PanelDetent.Expanded
         }
     }
-    BackHandler(enabled = sheet.detent != PanelDetent.Peek && actions.selectedCode == null) { sheet.collapse() }
+    BackHandler(enabled = sheet.detent != PanelDetent.Peek && selectedCode == null) { sheet.collapse() }
     val reportPeek = remember { { value: Dp -> if (value > 0.dp) peekContent = value } }
+    val onHeaderSizeChanged = remember(density) { { heightPx: Int -> headerHeight = with(density) { heightPx.toDp() } } }
+    val onLocateFromPanel: (String) -> Unit = remember(actions, sheet) {
+        { code ->
+            actions.locate(code)
+            sheet.detent = PanelDetent.Peek
+        }
+    }
     val settledVisibleHeight = with(density) { (sheet.containerHeightPx - targetOffset).coerceAtLeast(0f).toDp() }
+    var lastNonExpandedHeight by remember { mutableStateOf(0.dp) }
+    if (sheet.containerHeightPx > 0f && (isSideSheet || sheet.detent != PanelDetent.Expanded)) {
+        lastNonExpandedHeight = settledVisibleHeight
+    }
+    val mapVisibleHeight = when {
+        isSideSheet -> settledVisibleHeight
+        lastNonExpandedHeight > 0.dp -> lastNonExpandedHeight
+        else -> settledVisibleHeight
+    }
+    val isMapOccluded: () -> Boolean = remember(isSideSheet, sheet) {
+        { !isSideSheet && sheet.containerHeightPx > 0f && sheet.currentOffset() <= 0.5f }
+    }
     Box(
         modifier.fillMaxSize().clipToBounds().testTag("bottom-sheet")
             .onSizeChanged { sheet.updateBounds(it.height.toFloat(), expandedOffset, peekHeightPx) },
     ) {
         WorldMap(
             camera,
-            actions.selectedCode,
+            selectedCode,
             categoryByCode,
             onCountrySelected,
             Modifier.fillMaxSize(),
             flyRequest = flyRequest,
             cameraBottomPadding = if (isSideSheet) {
-                if (actions.selectedCode != null) cardHeight + navInset + 24.dp else navInset + 24.dp
+                if (selectedCode != null) cardHeight + navInset + 24.dp else navInset + 24.dp
             } else {
-                settledVisibleHeight + if (actions.selectedCode != null) cardHeight + 16.dp else 12.dp
+                mapVisibleHeight + if (selectedCode != null) cardHeight + 16.dp else 12.dp
             },
             visitedCodes = actions.state.data.visitedCountryCodes,
+            isOccluded = isMapOccluded,
         ) {
             AnimatedCountryCardHost(
-                actions,
-                visible = actions.selectedCode != null && (isSideSheet || sheet.detent != PanelDetent.Expanded),
+                actions = actions,
+                selectedCode = selectedCode,
+                visible = selectedCode != null && (isSideSheet || sheet.detent != PanelDetent.Expanded),
                 modifier = if (sideSheetWidth != null) {
                     Modifier.align(Alignment.BottomEnd)
                         .padding(start = sheetStartMargin + sideSheetWidth + 16.dp, end = 16.dp, bottom = navInset + 16.dp)
@@ -498,37 +553,104 @@ private fun PhoneContent(
                 },
             )
         }
-        val sheetHeight = with(density) { (sheet.containerHeightPx - expandedOffset).coerceAtLeast(0f).toDp() }
-        val topStatusPadding by remember(isSideSheet, statusInsetPx) {
-            derivedStateOf {
-                if (isSideSheet || statusInsetPx <= 0f) 0.dp
-                else with(density) { (statusInsetPx - sheet.currentOffset()).coerceAtLeast(0f).toDp() }
-            }
+        if (sheet.containerHeightPx > 0f) {
+            val sheetHeight = with(density) { (sheet.containerHeightPx - expandedOffset).coerceAtLeast(0f).toDp() }
+            SheetPanel(
+                actions = actions,
+                destination = destination,
+                sheet = sheet,
+                dragState = dragState,
+                isSideSheet = isSideSheet,
+                sheetHeight = sheetHeight,
+                statusInset = statusInset,
+                statusInsetPx = statusInsetPx,
+                barZone = barZone,
+                reportPeek = reportPeek,
+                onHeaderSizeChanged = onHeaderSizeChanged,
+                onLocate = onLocateFromPanel,
+                modifier = if (sideSheetWidth != null) {
+                    Modifier.align(Alignment.TopStart).padding(start = sheetStartMargin).width(sideSheetWidth)
+                } else {
+                    Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                },
+            )
         }
-        val sheetCorner by remember(isSideSheet, statusInsetPx) {
-            derivedStateOf {
-                if (isSideSheet || statusInsetPx <= 0f) 28.dp
-                else {
+        if (sideSheetWidth != null) {
+            Box(
+                Modifier.align(Alignment.BottomStart)
+                    .padding(start = sheetStartMargin, bottom = navInset + FloatingBarMargin)
+                    .width(sideSheetWidth),
+                contentAlignment = Alignment.Center,
+            ) {
+                FloatingNavBar(
+                    selected = destination,
+                    onSelect = onTab,
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                )
+            }
+        } else {
+            FloatingNavBar(
+                selected = destination,
+                onSelect = onTab,
+                modifier = Modifier.align(Alignment.BottomCenter)
+                    .padding(bottom = navInset + FloatingBarMargin, start = 16.dp, end = 16.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SheetPanel(
+    actions: MainActions,
+    destination: Destination,
+    sheet: SheetController,
+    dragState: androidx.compose.foundation.gestures.DraggableState,
+    isSideSheet: Boolean,
+    sheetHeight: Dp,
+    statusInset: Dp,
+    statusInsetPx: Float,
+    barZone: Dp,
+    reportPeek: (Dp) -> Unit,
+    onHeaderSizeChanged: (Int) -> Unit,
+    onLocate: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val contentHeight = if (isSideSheet) sheetHeight else (sheetHeight - statusInset).coerceAtLeast(0.dp)
+    Box(
+        modifier
+            .height(sheetHeight)
+            .offset { IntOffset(0, sheet.currentOffset().roundToInt()) }
+            .graphicsLayer {
+                val maxCornerPx = 28.dp.toPx()
+                val cornerPx = if (isSideSheet || statusInsetPx <= 0f) {
+                    maxCornerPx
+                } else {
                     val expandedFraction = (1f - (sheet.currentOffset() / statusInsetPx)).coerceIn(0f, 1f)
-                    28.dp * (1f - expandedFraction)
+                    maxCornerPx * (1f - expandedFraction)
+                }
+                if (cornerPx <= 0.5f) {
+                    shadowElevation = 0f
+                    shape = RectangleShape
+                    clip = false
+                } else {
+                    shadowElevation = 8.dp.toPx()
+                    shape = RoundedCornerShape(topStart = cornerPx, topEnd = cornerPx, bottomEnd = 0f, bottomStart = 0f)
+                    clip = true
                 }
             }
-        }
-        val sheetShape = RoundedCornerShape(topStart = sheetCorner, topEnd = sheetCorner)
-        if (sheet.containerHeightPx > 0f) Column(
-            (if (sideSheetWidth != null) {
-                Modifier.align(Alignment.TopStart).padding(start = sheetStartMargin).width(sideSheetWidth)
-            } else {
-                Modifier.align(Alignment.TopCenter).fillMaxWidth()
-            })
-                .height(sheetHeight)
-                .offset { IntOffset(0, sheet.currentOffset().roundToInt()) }
-                .shadow(8.dp, sheetShape, clip = false)
-                .clip(sheetShape)
-                .background(MaterialTheme.colorScheme.surfaceContainer)
-                .padding(top = topStatusPadding)
-                .nestedScroll(sheet.nestedScrollConnection)
-                .testTag("sheet-panel"),
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .nestedScroll(sheet.nestedScrollConnection)
+            .testTag("sheet-panel"),
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .height(contentHeight)
+                .offset {
+                    val padPx = if (isSideSheet || statusInsetPx <= 0f) 0
+                    else (statusInsetPx - sheet.currentOffset()).coerceAtLeast(0f).roundToInt()
+                    IntOffset(0, padPx)
+                },
         ) {
             val handleLabel = stringResource(R.string.sheet_drag_handle)
             val detentLabel = stringResource(when (sheet.detent) {
@@ -543,7 +665,7 @@ private fun PhoneContent(
                         orientation = Orientation.Vertical,
                         onDragStopped = { velocity -> sheet.settleWithVelocity(velocity) },
                     )
-                    .onSizeChanged { headerHeight = with(density) { it.height.toDp() } },
+                    .onSizeChanged { onHeaderSizeChanged(it.height) },
             ) {
                 Box(
                     Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 8.dp).clickable { sheet.cycleDetent() }
@@ -562,7 +684,7 @@ private fun PhoneContent(
                 }
                 SheetHeader(
                     actions.state, actions.dice,
-                    onDicePicked = { actions.locate(it); sheet.detent = PanelDetent.Peek },
+                    onDicePicked = onLocate,
                     onOpenProfile = actions.openProfile,
                     onOpenSettings = actions.openSettings,
                 )
@@ -572,42 +694,79 @@ private fun PhoneContent(
                 LocalPeekContentReporter provides reportPeek,
             ) {
                 PanelContent(
-                    actions,
-                    onLocate = { actions.locate(it); sheet.detent = PanelDetent.Peek },
+                    actions = actions,
+                    destination = destination,
+                    onLocate = onLocate,
                     modifier = Modifier.weight(1f),
                 )
             }
-        }
-        if (sideSheetWidth != null) {
-            Box(
-                Modifier.align(Alignment.BottomStart)
-                    .padding(start = sheetStartMargin, bottom = navInset + FloatingBarMargin)
-                    .width(sideSheetWidth),
-                contentAlignment = Alignment.Center,
-            ) {
-                FloatingNavBar(
-                    selected = actions.destination,
-                    onSelect = onTab,
-                    modifier = Modifier.padding(horizontal = 12.dp),
-                )
-            }
-        } else {
-            FloatingNavBar(
-                selected = actions.destination,
-                onSelect = onTab,
-                modifier = Modifier.align(Alignment.BottomCenter)
-                    .padding(bottom = navInset + FloatingBarMargin, start = 16.dp, end = 16.dp),
-            )
         }
     }
 }
 
 /**
  * Material 3 Expressive style floating navigation bar: a compact pill that floats over the
- * panel; the selected destination expands into a tonal pill showing icon and label.
+ * panel; a single continuous tonal pill glides between destinations while the selected tab
+ * expands smoothly with zero per-frame recomposition.
  */
 @Composable
 private fun FloatingNavBar(selected: Destination, onSelect: (Destination) -> Unit, modifier: Modifier = Modifier) {
+    val entries = Destination.entries
+    val titles = entries.map { stringResource(it.title) }
+    val density = LocalDensity.current
+    val textMeasurer = rememberTextMeasurer()
+    val labelStyle = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+    val measuredLabelWidths = remember(titles, labelStyle, density) {
+        titles.map { title ->
+            textMeasurer.measure(
+                AnnotatedString(title),
+                style = labelStyle,
+                maxLines = 1,
+                softWrap = false,
+            ).size.width + 2
+        }
+    }
+    val collapsedWidthPx = with(density) { 48.dp.roundToPx() }
+    val gapPx = with(density) { 4.dp.roundToPx() }
+    val selectedPadPx = with(density) { 16.dp.toPx() }
+    val unselectedPadPx = with(density) { 13.dp.toPx() }
+    val iconSizePx = with(density) { 22.dp.roundToPx() }
+    val iconLabelGapPx = with(density) { 8.dp.roundToPx() }
+    val expandedWidthsPx = remember(measuredLabelWidths, collapsedWidthPx, selectedPadPx, iconSizePx, iconLabelGapPx) {
+        measuredLabelWidths.map { labelW ->
+            maxOf(collapsedWidthPx, (selectedPadPx * 2f).roundToInt() + iconSizePx + iconLabelGapPx + labelW)
+        }
+    }
+    val selectedIndex = selected.ordinal
+    val targetLeft = (selectedIndex * (collapsedWidthPx + gapPx)).toFloat()
+    val targetRight = targetLeft + expandedWidthsPx[selectedIndex].toFloat()
+    val expansions = remember {
+        List(entries.size) { index -> Animatable(if (index == selectedIndex) 1f else 0f) }
+    }
+    val pillLeft = remember { Animatable(targetLeft) }
+    val pillRight = remember { Animatable(targetRight) }
+    var lastAnimatedIndex by remember { mutableIntStateOf(selectedIndex) }
+    LaunchedEffect(selectedIndex, targetLeft, targetRight) {
+        if (selectedIndex == lastAnimatedIndex) {
+            pillLeft.snapTo(targetLeft)
+            pillRight.snapTo(targetRight)
+            expansions.forEachIndexed { index, anim ->
+                anim.snapTo(if (index == selectedIndex) 1f else 0f)
+            }
+            return@LaunchedEffect
+        }
+        lastAnimatedIndex = selectedIndex
+        coroutineScope {
+            launch { pillLeft.animateTo(targetLeft, NavBarSpring) }
+            launch { pillRight.animateTo(targetRight, NavBarSpring) }
+            expansions.forEachIndexed { index, anim ->
+                launch { anim.animateTo(if (index == selectedIndex) 1f else 0f, NavBarSpring) }
+            }
+        }
+    }
+    val pillColor = MaterialTheme.colorScheme.primaryContainer
+    val selectedContentColor = MaterialTheme.colorScheme.onPrimaryContainer
+    val unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant
     Surface(
         modifier = modifier.height(FloatingBarHeight),
         shape = CircleShape,
@@ -616,60 +775,138 @@ private fun FloatingNavBar(selected: Destination, onSelect: (Destination) -> Uni
         shadowElevation = 4.dp,
         tonalElevation = 0.dp,
     ) {
-        Row(
-            Modifier.fillMaxHeight()
+        Layout(
+            modifier = Modifier
+                .fillMaxHeight()
                 .selectableGroup()
-                .padding(6.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Destination.entries.forEach { item ->
-                val isSelected = item == selected
-                val title = stringResource(item.title)
-                val container by animateColorAsState(
-                    if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                    animationSpec = tween(200),
-                    label = "nav-container",
-                )
-                val content by animateColorAsState(
-                    if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                    animationSpec = tween(200),
-                    label = "nav-content",
-                )
-                Row(
-                    Modifier
-                        .fillMaxHeight()
-                        .widthIn(min = 48.dp)
-                        .clip(CircleShape)
-                        .background(container)
-                        .selectable(selected = isSelected, role = Role.Tab, onClick = { onSelect(item) })
-                        .padding(horizontal = if (isSelected) 16.dp else 13.dp)
-                        .semantics { if (!isSelected) contentDescription = title }
-                        .testTag("tab-${item.name}"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
-                ) {
-                    AnimatedNavIcon(item, isSelected, content)
-                    AnimatedVisibility(
-                        visible = isSelected,
-                        enter = expandHorizontally(tween(220, easing = FastOutSlowInEasing)) +
-                            fadeIn(tween(180, delayMillis = 40, easing = LinearOutSlowInEasing)),
-                        exit = shrinkHorizontally(tween(180, easing = FastOutLinearInEasing)) +
-                            fadeOut(tween(100, easing = FastOutLinearInEasing)),
-                    ) {
-                        Row {
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                title,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = content,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
+                .padding(6.dp)
+                .drawBehind {
+                    val rawLeft = pillLeft.value
+                    val rawRight = pillRight.value
+                    val left = if (layoutDirection == LayoutDirection.Rtl) size.width - rawRight else rawLeft
+                    val right = if (layoutDirection == LayoutDirection.Rtl) size.width - rawLeft else rawRight
+                    val clampedLeft = left.coerceIn(0f, size.width)
+                    val clampedRight = right.coerceIn(clampedLeft, size.width)
+                    val pillWidth = clampedRight - clampedLeft
+                    if (pillWidth > 0f) {
+                        val radius = size.height / 2f
+                        drawRoundRect(
+                            color = pillColor,
+                            topLeft = Offset(clampedLeft, 0f),
+                            size = Size(pillWidth, size.height),
+                            cornerRadius = CornerRadius(radius, radius),
+                        )
                     }
+                },
+            content = {
+                entries.forEachIndexed { index, item ->
+                    val expansion = expansions[index]
+                    val onItemClick = remember(onSelect, item) { { onSelect(item) } }
+                    FloatingNavItem(
+                        item = item,
+                        title = titles[index],
+                        isSelected = index == selectedIndex,
+                        unselectedContentColor = unselectedContentColor,
+                        selectedContentColor = selectedContentColor,
+                        labelStyle = labelStyle,
+                        selectedPadPx = selectedPadPx,
+                        unselectedPadPx = unselectedPadPx,
+                        iconSizePx = iconSizePx,
+                        iconLabelGapPx = iconLabelGapPx,
+                        expansion = { expansion.value },
+                        onClick = onItemClick,
+                    )
                 }
+            },
+        ) { measurables, constraints ->
+            val gapsTotal = (measurables.size - 1).coerceAtLeast(0) * gapPx
+            val rawWidths = measurables.indices.map { i ->
+                collapsedWidthPx + (expandedWidthsPx[i] - collapsedWidthPx) * expansions[i].value.coerceIn(0f, 1f)
+            }
+            val rawTotal = rawWidths.sum() + gapsTotal
+            val scale = if (constraints.hasBoundedWidth && rawTotal > constraints.maxWidth && rawTotal > gapsTotal) {
+                ((constraints.maxWidth - gapsTotal).coerceAtLeast(0)).toFloat() / (rawTotal - gapsTotal).toFloat()
+            } else 1f
+            val itemWidths = rawWidths.map { (it * scale).roundToInt().coerceAtLeast(0) }
+            val totalWidth = itemWidths.sum() + gapsTotal
+            val height = if (constraints.hasBoundedHeight) constraints.maxHeight else 0
+            val placeables = measurables.mapIndexed { index, measurable ->
+                val itemWidth = itemWidths[index]
+                measurable.measure(Constraints.fixed(itemWidth, height))
+            }
+            layout(totalWidth, height) {
+                var x = 0
+                placeables.forEachIndexed { index, placeable ->
+                    placeable.placeRelative(x, 0)
+                    x += placeable.width
+                    if (index < placeables.lastIndex) x += gapPx
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FloatingNavItem(
+    item: Destination,
+    title: String,
+    isSelected: Boolean,
+    unselectedContentColor: Color,
+    selectedContentColor: Color,
+    labelStyle: androidx.compose.ui.text.TextStyle,
+    selectedPadPx: Float,
+    unselectedPadPx: Float,
+    iconSizePx: Int,
+    iconLabelGapPx: Int,
+    expansion: () -> Float,
+    onClick: () -> Unit,
+) {
+    val showLabel by remember(isSelected) {
+        derivedStateOf { isSelected || expansion() > 0.01f }
+    }
+    Layout(
+        modifier = Modifier
+            .fillMaxHeight()
+            .clip(CircleShape)
+            .selectable(selected = isSelected, role = Role.Tab, onClick = onClick)
+            .semantics { if (!isSelected) contentDescription = title }
+            .testTag("tab-${item.name}"),
+        content = {
+            AnimatedNavIcon(
+                item = item,
+                selected = isSelected,
+                unselectedTint = unselectedContentColor,
+                selectedTint = selectedContentColor,
+                expansion = expansion,
+            )
+            if (showLabel) {
+                Text(
+                    text = title,
+                    modifier = Modifier.graphicsLayer {
+                        alpha = ((expansion() - 0.2f) / 0.8f).coerceIn(0f, 1f)
+                    },
+                    style = labelStyle,
+                    color = selectedContentColor,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        },
+    ) { measurables, constraints ->
+        val width = constraints.maxWidth
+        val height = constraints.maxHeight
+        val iconPlaceable = measurables[0].measure(Constraints.fixed(iconSizePx, iconSizePx))
+        val labelPlaceable = measurables.getOrNull(1)?.measure(Constraints(maxHeight = height))
+        val t = expansion().coerceIn(0f, 1f)
+        val iconX = (unselectedPadPx + (selectedPadPx - unselectedPadPx) * t).roundToInt()
+        val iconY = (height - iconPlaceable.height) / 2
+        layout(width, height) {
+            iconPlaceable.placeRelative(iconX, iconY)
+            if (labelPlaceable != null) {
+                val labelX = iconX + iconPlaceable.width + iconLabelGapPx
+                val labelY = (height - labelPlaceable.height) / 2
+                labelPlaceable.placeRelative(labelX, labelY)
             }
         }
     }
@@ -678,42 +915,148 @@ private fun FloatingNavBar(selected: Destination, onSelect: (Destination) -> Uni
 @Composable
 private fun PanelContent(
     actions: MainActions,
+    destination: Destination,
     modifier: Modifier = Modifier,
     onLocate: (String) -> Unit = actions.locate,
 ) {
-    AnimatedContent(
-        targetState = actions.destination,
+    var mountedTabs by remember { mutableStateOf(setOf(destination)) }
+    val warmedTabs = remember { mutableSetOf<Destination>() }
+    var displayedDestination by remember { mutableStateOf(destination) }
+    var exitingDestination by remember { mutableStateOf<Destination?>(null) }
+    var direction by remember { mutableIntStateOf(1) }
+    val transition = remember { Animatable(1f) }
+
+    // Gently pre-warm unmounted tabs after startup so first switches don't hitch.
+    LaunchedEffect(Unit) {
+        withFrameNanos {}
+        delay(250)
+        Destination.entries.forEach { tab ->
+            if (tab !in mountedTabs) {
+                mountedTabs = mountedTabs + tab
+                withFrameNanos {}
+                withFrameNanos {}
+            }
+        }
+    }
+
+    val onWishlist: (String) -> Unit = remember(actions) {
+        { code ->
+            if (actions.state.data.plannedTripRecords.any { it.countryCode == code }) {
+                actions.reviewWishlist(code)
+            } else {
+                actions.addWishlist(code)
+            }
+        }
+    }
+
+    LaunchedEffect(destination) {
+        if (destination !in mountedTabs) mountedTabs = mountedTabs + destination
+        if (destination == displayedDestination) return@LaunchedEffect
+        exitingDestination = displayedDestination
+        direction = if (destination.ordinal > displayedDestination.ordinal) 1 else -1
+        displayedDestination = destination
+        transition.snapTo(0f)
+        transition.animateTo(1f, tween(240, easing = EmphasizedDecelerateEasing))
+        exitingDestination = null
+    }
+
+    val activeTabs = mountedTabs + destination + displayedDestination
+    Layout(
         modifier = modifier.fillMaxSize(),
-        transitionSpec = {
-            val direction = if (targetState.ordinal > initialState.ordinal) 1 else -1
-            (slideInHorizontally(tween(200, easing = FastOutSlowInEasing)) { direction * it / 12 } +
-                fadeIn(tween(180, easing = LinearOutSlowInEasing))) togetherWith
-                fadeOut(tween(100, easing = FastOutLinearInEasing))
+        content = {
+            Destination.entries.forEach { tab ->
+                if (tab in activeTabs) {
+                    key(tab) {
+                        val isCurrent = tab == displayedDestination
+                        val isExiting = tab == exitingDestination
+                        val isAnimating = exitingDestination != null
+                        Box(
+                            Modifier
+                                .layoutId(tab)
+                                .graphicsLayer {
+                                    compositingStrategy = if (isAnimating && (isCurrent || isExiting)) {
+                                        CompositingStrategy.ModulateAlpha
+                                    } else {
+                                        CompositingStrategy.Auto
+                                    }
+                                    val p = transition.value
+                                    when {
+                                        isCurrent -> {
+                                            alpha = ((p - 0.10f) / 0.75f).coerceIn(0f, 1f)
+                                            translationX = (1f - p) * direction * size.width * 0.045f
+                                        }
+                                        isExiting -> {
+                                            alpha = (1f - p / 0.40f).coerceIn(0f, 1f)
+                                            translationX = -p * direction * size.width * 0.03f
+                                        }
+                                        else -> {
+                                            alpha = 0f
+                                            translationX = 0f
+                                        }
+                                    }
+                                },
+                        ) {
+                            TabSlot(tab, actions, onLocate, onWishlist)
+                        }
+                    }
+                }
+            }
         },
-        label = "tab-content",
-    ) { destination ->
-      actions.panelState.SaveableStateProvider("panel-${destination.name}") {
+    ) { measurables, constraints ->
+        val width = constraints.maxWidth
+        val height = constraints.maxHeight
+        val childConstraints = constraints.copy(minWidth = width, minHeight = height)
+        val placed = ArrayList<Pair<Destination, Placeable>>(2)
+        measurables.forEach { measurable ->
+            val tab = measurable.layoutId as Destination
+            if (tab == displayedDestination || tab == exitingDestination) {
+                placed.add(tab to measurable.measure(childConstraints))
+                warmedTabs.add(tab)
+            } else if (tab !in warmedTabs && width > 0 && height > 0) {
+                measurable.measure(childConstraints)
+                warmedTabs.add(tab)
+            }
+        }
+        layout(width, height) {
+            placed.forEach { (tab, placeable) ->
+                placeable.placeRelative(0, 0, zIndex = if (tab == displayedDestination) 1f else 0f)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TabSlot(
+    tab: Destination,
+    actions: MainActions,
+    onLocate: (String) -> Unit,
+    onWishlist: (String) -> Unit,
+) {
+    actions.panelState.SaveableStateProvider("panel-${tab.name}") {
         Box(Modifier.fillMaxSize()) {
-            when (destination) {
+            when (tab) {
                 Destination.Overview -> if (actions.state.loadError) {
                     val locale = currentLocale()
                     Column(Modifier.padding(20.dp).testTag("content-Overview")) {
                         ErrorText(stringResource(R.string.entry_data_error))
-                        TextButton(onClick = { actions.state.ensureCountries(locale) }) { Text(stringResource(R.string.retry)) }
+                        TextButton(onClick = { actions.state.ensureCountries(locale) }) {
+                            Text(stringResource(R.string.retry))
+                        }
                     }
                 } else {
-                    OverviewTab(actions.state, onOpenPolicy = actions.openPolicy, onLocate = onLocate,
-                        onAddVisit = actions.addVisit, onWishlist = { code ->
-                            if (actions.state.data.plannedTripRecords.any { it.countryCode == code }) actions.reviewWishlist(code)
-                            else actions.addWishlist(code)
-                        })
+                    OverviewTab(
+                        actions.state,
+                        onOpenPolicy = actions.openPolicy,
+                        onLocate = onLocate,
+                        onAddVisit = actions.addVisit,
+                        onWishlist = onWishlist,
+                    )
                 }
                 Destination.Visas -> MyVisasTab(actions.state, actions.retainVisaDraft)
                 Destination.Travels -> TravelsTab(actions.state)
                 Destination.Friends -> FriendsTab(actions.state)
             }
         }
-      }
     }
 }
 
@@ -722,7 +1065,14 @@ private fun PanelContent(
  * the globe spins, the visa card pops, and the plane flies off and lands again.
  */
 @Composable
-private fun AnimatedNavIcon(item: Destination, selected: Boolean, tint: Color, modifier: Modifier = Modifier) {
+private fun AnimatedNavIcon(
+    item: Destination,
+    selected: Boolean,
+    unselectedTint: Color,
+    selectedTint: Color,
+    expansion: () -> Float,
+    modifier: Modifier = Modifier,
+) {
     val rotation = remember { Animatable(0f) }
     val scale = remember { Animatable(1f) }
     val travel = remember { Animatable(0f) }
@@ -738,7 +1088,7 @@ private fun AnimatedNavIcon(item: Destination, selected: Boolean, tint: Color, m
         when (item) {
             Destination.Overview -> {
                 rotation.snapTo(0f)
-                rotation.animateTo(360f, tween(900, easing = FastOutSlowInEasing))
+                rotation.animateTo(360f, tween(600, easing = EmphasizedDecelerateEasing))
                 rotation.snapTo(0f)
             }
             Destination.Visas -> {
@@ -762,18 +1112,25 @@ private fun AnimatedNavIcon(item: Destination, selected: Boolean, tint: Color, m
             }
         }
     }
-    AppIcon(
-        item.icon,
-        modifier.size(22.dp).graphicsLayer {
-            rotationY = rotation.value
-            cameraDistance = 12f * density
-            scaleX = scale.value
-            scaleY = scale.value
-            val distance = 22.dp.toPx() * 1.4f
-            translationX = travel.value * distance
-            translationY = -travel.value * distance
-            this.alpha = alpha.value
-        },
-        tint = tint,
+    val painter = painterResource(item.icon)
+    Box(
+        modifier
+            .size(22.dp)
+            .graphicsLayer {
+                rotationY = rotation.value
+                cameraDistance = 12f * density
+                scaleX = scale.value
+                scaleY = scale.value
+                val distance = 22.dp.toPx() * 1.4f
+                translationX = travel.value * distance
+                translationY = -travel.value * distance
+                this.alpha = alpha.value
+            }
+            .drawBehind {
+                val tint = lerp(unselectedTint, selectedTint, expansion().coerceIn(0f, 1f))
+                with(painter) {
+                    draw(size = size, colorFilter = ColorFilter.tint(tint))
+                }
+            },
     )
 }

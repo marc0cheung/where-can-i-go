@@ -1,6 +1,7 @@
 package com.marcocheung.wherecanigo.ui
 
 import android.util.Base64
+import androidx.compose.runtime.Immutable
 import org.json.JSONObject
 
 data class ProfilePhotoCrop(val zoom: Float = 1f, val offsetX: Float = 0f, val offsetY: Float = 0f) {
@@ -22,6 +23,7 @@ data class ProfilePhotoCrop(val zoom: Float = 1f, val offsetX: Float = 0f, val o
     }
 }
 
+@Immutable
 data class UserProfile(
     val name: String = "",
     val photoData: ByteArray? = null,

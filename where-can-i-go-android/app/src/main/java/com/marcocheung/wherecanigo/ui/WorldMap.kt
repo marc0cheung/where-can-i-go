@@ -18,6 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableDoubleStateOf
@@ -30,6 +31,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
@@ -90,6 +92,7 @@ data class FlyRequest(val code: String, val id: Long = System.nanoTime())
 private const val DEFAULT_CAMERA_LAT = 20.0
 private const val DEFAULT_CAMERA_LON = 15.0
 
+@Stable
 class MapCamera {
     var latitude by mutableDoubleStateOf(DEFAULT_CAMERA_LAT)
     var longitude by mutableDoubleStateOf(DEFAULT_CAMERA_LON)
@@ -181,6 +184,7 @@ fun WorldMap(
     flyRequest: FlyRequest? = null,
     cameraBottomPadding: Dp = 0.dp,
     visitedCodes: Set<String> = emptySet(),
+    isOccluded: () -> Boolean = { false },
     overlay: @Composable BoxScope.() -> Unit = {},
 ) {
     if (LocalInspectionMode.current) {
@@ -612,6 +616,18 @@ fun WorldMap(
 
     val controlsReady = !loading && (rendered || (isGlobeMode && globeCountries != null)) && error == null
 
+    val currentCountryNames by rememberUpdatedState(countryNames)
+    val currentEnterMapMode by rememberUpdatedState<(Double) -> Boolean>({ enterMapMode(it) })
+    val currentCancelCameraAnim by rememberUpdatedState<() -> Unit>({ cameraAnim.cancel() })
+    val onGlobeCountryTap: (String) -> Unit = remember {
+        { code -> currentCountryNames?.get(code)?.let { name -> onSelected(MapCountry(code, name)) } }
+    }
+    val onGlobeZoomCrossedToMap: () -> Boolean = remember(camera) {
+        { currentEnterMapMode(camera.zoom) }
+    }
+    val onGlobeInteractionStart: () -> Unit = remember {
+        { currentCancelCameraAnim() }
+    }
     Box(
         modifier
             .onSizeChanged { containerSize = it }
@@ -620,41 +636,48 @@ fun WorldMap(
                 this[MapCameraProviderKey] = { "${camera.latitude},${camera.longitude},${camera.zoom}" }
             },
     ) {
-        key(mapView) {
-            val blockMapTouches = isGlobeMode || error != null
-            AndroidView(
-                factory = { mapView },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { alpha = if (isGlobeMode) 0f else 1f }
-                    .pointerInteropFilter { blockMapTouches },
-            )
-        }
-        val loadedGlobe = globeCountries
-        if (isGlobeMode && loadedGlobe != null && error == null) {
-            InteractiveGlobe(
-                countries = loadedGlobe,
-                camera = camera,
-                selectedCode = selectedCode,
-                categoryByCode = categoryByCode,
-                visitedCodes = visitedCodes,
-                topPaddingPx = topPaddingPx,
-                bottomPaddingPx = animatedBottomPaddingPx,
-                isDark = isDark,
-                oceanColor = oceanColor,
-                backdropCenterColor = backdropCenterColor,
-                backdropEdgeColor = backdropEdgeColor,
-                borderColor = borderColor,
-                rimColor = rimColor,
-                highlightColor = highlightColor,
-                onCountryTap = { code ->
-                    countryNames?.get(code)?.let { name -> onSelected(MapCountry(code, name)) }
-                },
-                onZoomCrossedToMap = { enterMapMode(camera.zoom) },
-                onUserInteractionStart = { cameraAnim.cancel() },
-                cancelInertiaToken = cancelInertiaToken,
-                modifier = Modifier.fillMaxSize().testTag("interactive-globe"),
-            )
+        Box(
+            Modifier.fillMaxSize().drawWithContent {
+                if (!isOccluded()) drawContent()
+            },
+        ) {
+            key(mapView) {
+                val blockMapTouches = isGlobeMode || error != null
+                AndroidView(
+                    factory = { mapView },
+                    update = { view ->
+                        view.visibility = if (isGlobeMode && !loading) android.view.View.INVISIBLE else android.view.View.VISIBLE
+                    },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = if (isGlobeMode) 0f else 1f }
+                        .pointerInteropFilter { blockMapTouches },
+                )
+            }
+            val loadedGlobe = globeCountries
+            if (isGlobeMode && loadedGlobe != null && error == null) {
+                InteractiveGlobe(
+                    countries = loadedGlobe,
+                    camera = camera,
+                    selectedCode = selectedCode,
+                    categoryByCode = categoryByCode,
+                    visitedCodes = visitedCodes,
+                    topPaddingPx = topPaddingPx,
+                    bottomPaddingPx = animatedBottomPaddingPx,
+                    isDark = isDark,
+                    oceanColor = oceanColor,
+                    backdropCenterColor = backdropCenterColor,
+                    backdropEdgeColor = backdropEdgeColor,
+                    borderColor = borderColor,
+                    rimColor = rimColor,
+                    highlightColor = highlightColor,
+                    onCountryTap = onGlobeCountryTap,
+                    onZoomCrossedToMap = onGlobeZoomCrossedToMap,
+                    onUserInteractionStart = onGlobeInteractionStart,
+                    cancelInertiaToken = cancelInertiaToken,
+                    modifier = Modifier.fillMaxSize().testTag("interactive-globe"),
+                )
+            }
         }
         WorldMapControls(
             visible = controlsReady,

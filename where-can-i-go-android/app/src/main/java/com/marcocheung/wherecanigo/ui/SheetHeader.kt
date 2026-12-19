@@ -4,6 +4,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -36,6 +37,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,8 +48,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -62,6 +64,7 @@ import androidx.compose.ui.unit.sp
 import com.marcocheung.wherecanigo.R
 
 /** Dice options, kept for the process like the iOS `@State` in ContentView. */
+@Stable
 class DiceOptions {
     var continents by mutableStateOf(emptySet<Continent>())
     var airlines by mutableStateOf(emptySet<String>())
@@ -121,6 +124,8 @@ private fun DiceButton(state: AppState, dice: DiceOptions, menu: Boolean, onMenu
     var noMatch by rememberSaveable { mutableStateOf(false) }
     var airlineError by rememberSaveable { mutableStateOf(false) }
     var expandedSection by rememberSaveable { mutableStateOf<String?>(null) }
+    var everOpened by remember { mutableStateOf(false) }
+    if (menu) everOpened = true
     LaunchedEffect(menu) { if (!menu) expandedSection = null }
     val badge = dice.continents.size + dice.airlines.size
     val description = stringResource(R.string.random_country)
@@ -185,7 +190,7 @@ private fun DiceButton(state: AppState, dice: DiceOptions, menu: Boolean, onMenu
                 }
             }
         }
-        AppDropdownMenu(expanded = menu, onDismissRequest = { onMenuChange(false) }, modifier = Modifier.testTag("dice-menu")) {
+        if (everOpened) AppDropdownMenu(expanded = menu, onDismissRequest = { onMenuChange(false) }, modifier = Modifier.testTag("dice-menu")) {
             DiceSection(
                 stringResource(R.string.continent), R.drawable.ic_globe,
                 expandedSection == "continent", "dice-continent",
@@ -264,11 +269,17 @@ private fun DiceButton(state: AppState, dice: DiceOptions, menu: Boolean, onMenu
 
 @Composable
 private fun DiceSection(text: String, icon: Int, expanded: Boolean, tag: String, onClick: () -> Unit) {
-    val rotation by animateFloatAsState(if (expanded) 180f else 0f, label = "dice-section-arrow")
+    val rotation = animateFloatAsState(
+        if (expanded) 180f else 0f,
+        animationSpec = tween(200, easing = FastOutSlowInEasing),
+        label = "dice-section-arrow",
+    )
     DropdownMenuItem(
         text = { Text(text, fontWeight = FontWeight.Medium) },
         leadingIcon = { AppIcon(icon) },
-        trailingIcon = { AppIcon(R.drawable.ic_dropdown, Modifier.size(20.dp).rotate(rotation)) },
+        trailingIcon = {
+            AppIcon(R.drawable.ic_dropdown, Modifier.size(20.dp).graphicsLayer { rotationZ = rotation.value })
+        },
         onClick = onClick,
         modifier = Modifier.testTag(tag).semantics {
             if (expanded) {
@@ -283,11 +294,12 @@ private fun DiceSection(text: String, icon: Int, expanded: Boolean, tag: String,
 @Composable
 private fun ProfileButton(onOpenProfile: () -> Unit, onOpenSettings: () -> Unit) {
     var menu by rememberSaveable { mutableStateOf(false) }
+    var everOpened by remember { mutableStateOf(false) }
     val description = stringResource(R.string.profile)
     val profile = AppState.get(androidx.compose.ui.platform.LocalContext.current).profile
     Box {
         Surface(
-            onClick = { menu = true },
+            onClick = { everOpened = true; menu = true },
             shape = CircleShape,
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             modifier = Modifier.size(56.dp).testTag("profile-button")
@@ -295,7 +307,7 @@ private fun ProfileButton(onOpenProfile: () -> Unit, onOpenSettings: () -> Unit)
         ) {
             Box(contentAlignment = Alignment.Center) { Avatar(40, profile.photoData) }
         }
-        AppDropdownMenu(expanded = menu, onDismissRequest = { menu = false }, modifier = Modifier.widthIn(max = 248.dp).testTag("profile-menu")) {
+        if (everOpened) AppDropdownMenu(expanded = menu, onDismissRequest = { menu = false }, modifier = Modifier.widthIn(max = 248.dp).testTag("profile-menu")) {
             DropdownMenuItem(
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

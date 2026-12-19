@@ -16,7 +16,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -64,6 +63,7 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -430,30 +430,38 @@ private fun FilterMenu(
     content: @Composable () -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
+    var everOpened by remember { mutableStateOf(false) }
+    var availableWidthPx by remember { mutableIntStateOf(Int.MAX_VALUE) }
     val label = if (count > 0) "$title $count" else title
     val labelStyle = MaterialTheme.typography.labelLarge
-    val labelWidth = with(LocalDensity.current) {
-        rememberTextMeasurer().measure(AnnotatedString(label), style = labelStyle, maxLines = 1).size.width.toDp()
+    val density = LocalDensity.current
+    val textMeasurer = rememberTextMeasurer()
+    val labelWidth = remember(label, labelStyle, density) {
+        with(density) {
+            textMeasurer.measure(AnnotatedString(label), style = labelStyle, maxLines = 1).size.width.toDp()
+        }
     }
+    val thresholdPx = with(density) { (labelWidth + 58.dp).roundToPx() }
+    val showArrow = availableWidthPx == Int.MAX_VALUE || availableWidthPx >= thresholdPx
+    val arrowWidth by animateDpAsState(
+        if (showArrow) 20.dp else 0.dp,
+        animationSpec = tween(200, easing = EmphasizedDecelerateEasing),
+        label = "filter-arrow-width",
+    )
     val container by animateColorAsState(
         if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-        animationSpec = tween(200),
+        animationSpec = tween(180),
         label = "filter-menu-bg",
     )
     val contentColor by animateColorAsState(
         if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-        animationSpec = tween(200),
+        animationSpec = tween(180),
         label = "filter-menu-fg",
     )
-    BoxWithConstraints(modifier) {
+    Box(modifier.onSizeChanged { availableWidthPx = it.width }) {
         // The category icon is always kept; when space is tight the trailing arrow yields first.
-        val arrowWidth by animateDpAsState(
-            if (maxWidth >= labelWidth + 58.dp) 20.dp else 0.dp,
-            animationSpec = tween(220),
-            label = "filter-arrow-width",
-        )
         Surface(
-            onClick = { open = true },
+            onClick = { everOpened = true; open = true },
             shape = RoundedCornerShape(14.dp),
             color = container,
             contentColor = contentColor,
@@ -483,7 +491,9 @@ private fun FilterMenu(
                 }
             }
         }
-        AppDropdownMenu(expanded = open, onDismissRequest = { open = false }) { content() }
+        if (everOpened) {
+            AppDropdownMenu(expanded = open, onDismissRequest = { open = false }) { content() }
+        }
     }
 }
 
@@ -516,8 +526,10 @@ fun SwipeAction(
             customActions = listOf(CustomAccessibilityAction(description) { action(); true })
         },
         backgroundContent = {
-            Box(Modifier.fillMaxSize().background(color).padding(horizontal = 20.dp), contentAlignment = Alignment.CenterEnd) {
-                Icon(painterResource(icon), contentDescription = description, tint = Color.White)
+            if (swipe.dismissDirection != SwipeToDismissBoxValue.Settled) {
+                Box(Modifier.fillMaxSize().background(color).padding(horizontal = 20.dp), contentAlignment = Alignment.CenterEnd) {
+                    Icon(painterResource(icon), contentDescription = description, tint = Color.White)
+                }
             }
         },
     ) { content() }
@@ -526,6 +538,7 @@ fun SwipeAction(
 @Composable
 private fun CountryRow(state: AppState, country: Country, hasPlans: Boolean, modifier: Modifier, onVisit: () -> Unit, onWishlist: () -> Unit, onLocate: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
+    var everOpened by remember { mutableStateOf(false) }
     val visitLabel = stringResource(R.string.log_visit)
     val wishlistLabel = stringResource(if (hasPlans) R.string.review_wishlist else R.string.add_wishlist)
     val locale = currentLocale()
@@ -572,11 +585,11 @@ private fun CountryRow(state: AppState, country: Country, hasPlans: Boolean, mod
                 }
             }
             Box {
-                IconButton(onClick = { menu = true }, modifier = Modifier.testTag("country-travel-menu-${country.code}")) {
+                IconButton(onClick = { everOpened = true; menu = true }, modifier = Modifier.testTag("country-travel-menu-${country.code}")) {
                     Icon(painterResource(R.drawable.ic_more), stringResource(R.string.country_actions),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                AppDropdownMenu(menu, { menu = false }) {
+                if (everOpened) AppDropdownMenu(menu, { menu = false }) {
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.locate_on_map)) },
                         leadingIcon = { AppIcon(R.drawable.ic_pin) },

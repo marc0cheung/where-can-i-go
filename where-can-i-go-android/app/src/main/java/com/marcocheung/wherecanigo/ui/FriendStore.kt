@@ -3,6 +3,7 @@ package com.marcocheung.wherecanigo.ui
 import android.content.Context
 import android.os.Looper
 import android.util.Log
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -13,6 +14,7 @@ import java.io.File
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 
+@Stable
 internal class FriendStore(context: Context) {
     private val file = File(context.filesDir, LocalStore.FRIENDS_FILE)
     private val lock = Any()

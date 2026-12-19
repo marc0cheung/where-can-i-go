@@ -44,6 +44,9 @@ class InterfaceTest {
     fun completePassportGate() {
         compose.waitForIdle()
         if (compose.onAllNodes(hasTestTag("passport-gate")).fetchSemanticsNodes().isNotEmpty()) {
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(hasTestTag("passport-HKG")).fetchSemanticsNodes().isNotEmpty()
+            }
             compose.onNodeWithTag("passport-HKG").performClick()
             compose.onNodeWithTag("use-passport").performClick()
             compose.onNodeWithTag("i-understand").performScrollTo().performClick()

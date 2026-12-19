@@ -1,6 +1,7 @@
 package com.marcocheung.wherecanigo.ui
 
 import androidx.annotation.StringRes
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.saveable.listSaver
 import com.marcocheung.wherecanigo.R
 import org.json.JSONArray
@@ -25,6 +26,7 @@ enum class PlannedDurationMode(@param:StringRes val label: Int) {
     }
 }
 
+@Immutable
 data class Visit(
     val id: String = newRecordId(),
     val countryCode: String,
@@ -54,6 +56,7 @@ data class Visit(
     }
 }
 
+@Immutable
 data class PlannedTrip(
     val id: String = newRecordId(),
     val countryCode: String,
@@ -133,6 +136,7 @@ data class TravelDraft(
     }
 }
 
+@Immutable
 data class TravelStats(val countryCodes: Set<String>, val tripCount: Int, val totalDays: Long,
     val continents: Set<Continent>, val firstTrip: LocalDate?, val lastTrip: LocalDate?, val datedTrips: Int) {
     companion object {

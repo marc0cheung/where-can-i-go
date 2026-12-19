@@ -2,6 +2,7 @@ package com.marcocheung.wherecanigo.ui
 
 import android.app.Activity
 import android.content.ClipData
+import androidx.compose.runtime.Immutable
 import android.content.Context
 import android.content.Intent
 import android.util.Base64
@@ -230,6 +231,7 @@ internal data class VerifiedTravelCard(val publicKey: ByteArray, val payload: Tr
     override fun hashCode(): Int = 31 * publicKey.contentHashCode() + payload.hashCode()
 }
 
+@Immutable
 internal data class TravelCardFriend(
     val sharerID: String,
     val publicKey: ByteArray,

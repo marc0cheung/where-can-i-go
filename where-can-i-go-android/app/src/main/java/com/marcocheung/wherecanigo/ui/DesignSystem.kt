@@ -1,12 +1,9 @@
 package com.marcocheung.wherecanigo.ui
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,14 +22,17 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.selected as semanticsSelected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -41,6 +41,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import com.marcocheung.wherecanigo.R
+
+/** Material 3 Emphasized Decelerate easing curve for crisp, native-feeling transitions. */
+val EmphasizedDecelerateEasing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
 
 /** Space the floating navigation bar occupies over the bottom of the phone panel. */
 val LocalSheetBottomPadding = compositionLocalOf { 0.dp }
@@ -85,16 +88,16 @@ fun SelectableMenuItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val container by animateColorAsState(
-        if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
-        animationSpec = tween(180),
-        label = "menu-item-bg",
+    val selectedBg = MaterialTheme.colorScheme.secondaryContainer
+    val contentColor = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
+    val progress = animateFloatAsState(
+        if (selected) 1f else 0f,
+        animationSpec = tween(150, easing = FastOutSlowInEasing),
+        label = "menu-item-selected",
     )
-    val contentColor by animateColorAsState(
-        if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
-        animationSpec = tween(180),
-        label = "menu-item-fg",
-    )
+    val showCheck by remember(selected) {
+        derivedStateOf { selected || progress.value > 0.01f }
+    }
     DropdownMenuItem(
         text = {
             Text(
@@ -105,12 +108,18 @@ fun SelectableMenuItem(
         },
         trailingIcon = {
             Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
-                AnimatedVisibility(
-                    visible = selected,
-                    enter = fadeIn(tween(150)) + scaleIn(tween(180), initialScale = 0.65f),
-                    exit = fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.65f),
-                ) {
-                    AppIcon(R.drawable.ic_check, Modifier.size(18.dp), tint = contentColor)
+                if (showCheck) {
+                    AppIcon(
+                        R.drawable.ic_check,
+                        Modifier.size(18.dp).graphicsLayer {
+                            val p = progress.value
+                            alpha = p
+                            val s = 0.65f + 0.35f * p
+                            scaleX = s
+                            scaleY = s
+                        },
+                        tint = contentColor,
+                    )
                 }
             }
         },
@@ -120,7 +129,10 @@ fun SelectableMenuItem(
             .semantics { semanticsSelected = selected }
             .padding(horizontal = 6.dp, vertical = 1.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(container),
+            .drawBehind {
+                val p = progress.value
+                if (p > 0.005f) drawRect(selectedBg.copy(alpha = selectedBg.alpha * p))
+            },
     )
 }
 

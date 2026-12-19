@@ -79,7 +79,7 @@ fun PassportGate(state: AppState) {
                     transitionSpec = {
                         val forward = targetState != null
                         val dir = if (forward) 1 else -1
-                        (slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { dir * it / 5 } +
+                        (slideInHorizontally(tween(260, easing = EmphasizedDecelerateEasing)) { dir * it / 5 } +
                             fadeIn(tween(200, delayMillis = 60, easing = LinearOutSlowInEasing))) togetherWith
                             (slideOutHorizontally(tween(240, easing = FastOutLinearInEasing)) { -dir * it / 5 } +
                                 fadeOut(tween(100, easing = FastOutLinearInEasing)))
@@ -188,14 +188,19 @@ fun CountryCard(
     Surface(
         onClick = onOpen,
         modifier = modifier.widthIn(max = 480.dp).fillMaxWidth()
-            .animateContentSize(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow))
             .testTag("country-card"),
         shape = groupedShape(0, 1),
         color = listItemColor(),
         contentColor = MaterialTheme.colorScheme.onSurface,
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
         shadowElevation = 4.dp,
     ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(GroupedListGap)) {
+        Column(
+            Modifier
+                .animateContentSize(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(GroupedListGap),
+        ) {
           Row(verticalAlignment = Alignment.CenterVertically) {
             Text(country.flag, fontSize = 28.sp)
             Spacer(Modifier.width(8.dp))
