@@ -187,6 +187,7 @@ internal sealed class HorizonClipResult {
 
 internal object HorizonClipper {
     private const val EPS = 1e-6f
+    private const val MAX_HORIZON_ARC_SWEEP_DEG = 180f
 
     /** Screen angle in degrees matching Android Canvas `arcTo` (0° = +X right, +90° = down, -90° = up). */
     private fun screenAngleDeg(xPrime: Float, yPrime: Float): Float =
@@ -328,38 +329,49 @@ internal object HorizonClipper {
     /**
      * Pairs each chain's exit on the horizon with the nearest entry encountered when
      * traveling CCW along the horizon circle (decreasing screen angle).
+     *
+     * Pairs globally by smallest CCW arc first so simple multi-chain rings follow the exact
+     * circular exit->entry alternation around the horizon, and clamps any wraparound arc
+     * (> 180° from numerical horizon grazing or pinched loops) so a ring can never sweep a
+     * ~360° arc across the whole globe.
      */
     private fun stitchChainsAlongHorizon(chains: List<VisibleChain>): List<List<ClippedFillSegment>> {
         val k = chains.size
         if (k == 1) {
             val c = chains[0]
-            val sweep = -ccwDeltaDeg(c.exitAngleDeg, c.entryAngleDeg)
+            val delta = ccwDeltaDeg(c.exitAngleDeg, c.entryAngleDeg)
+            val sweep = if (delta <= MAX_HORIZON_ARC_SWEEP_DEG) -delta else 0f
             return listOf(listOf(ClippedFillSegment(c, c.exitAngleDeg, sweep)))
         }
 
-        // For each exit i, find the entry j with minimal positive CCW distance from exit_i.
-        val nextChain = IntArray(k)
+        val nextChain = IntArray(k) { -1 }
         val arcSweeps = FloatArray(k)
+        val exitUsed = BooleanArray(k)
         val entryUsed = BooleanArray(k)
-        for (i in 0 until k) {
+
+        repeat(k) {
+            var bestI = -1
             var bestJ = -1
             var bestDelta = Float.MAX_VALUE
-            val exitAngle = chains[i].exitAngleDeg
-            for (j in 0 until k) {
-                if (entryUsed[j]) continue
-                val delta = ccwDeltaDeg(exitAngle, chains[j].entryAngleDeg)
-                if (delta < bestDelta) {
-                    bestDelta = delta
-                    bestJ = j
+            for (i in 0 until k) {
+                if (exitUsed[i]) continue
+                val exitAngle = chains[i].exitAngleDeg
+                for (j in 0 until k) {
+                    if (entryUsed[j]) continue
+                    val delta = ccwDeltaDeg(exitAngle, chains[j].entryAngleDeg)
+                    if (delta < bestDelta) {
+                        bestDelta = delta
+                        bestI = i
+                        bestJ = j
+                    }
                 }
             }
-            if (bestJ == -1) {
-                bestJ = i
-                bestDelta = ccwDeltaDeg(exitAngle, chains[i].entryAngleDeg)
+            if (bestI >= 0 && bestJ >= 0) {
+                exitUsed[bestI] = true
+                entryUsed[bestJ] = true
+                nextChain[bestI] = bestJ
+                arcSweeps[bestI] = if (bestDelta <= MAX_HORIZON_ARC_SWEEP_DEG) -bestDelta else 0f
             }
-            entryUsed[bestJ] = true
-            nextChain[i] = bestJ
-            arcSweeps[i] = -bestDelta
         }
 
         val visited = BooleanArray(k)
@@ -368,7 +380,7 @@ internal object HorizonClipper {
             if (visited[start]) continue
             val loop = mutableListOf<ClippedFillSegment>()
             var curr = start
-            while (!visited[curr]) {
+            while (curr >= 0 && !visited[curr]) {
                 visited[curr] = true
                 loop.add(ClippedFillSegment(chains[curr], chains[curr].exitAngleDeg, arcSweeps[curr]))
                 curr = nextChain[curr]
@@ -394,6 +406,7 @@ internal class GlobeRing(
 ) {
     /** Fast 1-dot-product check: returns false if the entire ring is guaranteed on the back hemisphere. */
     fun mayBeVisible(rot: GlobeRotationMatrix): Boolean {
+        if (cosBoundingRadius <= 0f) return true
         val cz = rot.m20 * centerX + rot.m21 * centerY + rot.m22 * centerZ
         // Visible if angular distance from center to front pole < pi/2 + boundingRadius,
         // i.e. cz > -sin(boundingRadius) = -sqrt(1 - cos^2).
@@ -507,20 +520,21 @@ internal object GlobeGeometryLoader {
 
     internal fun buildGlobeRing(rawPoints: List<Pair<Float, Float>>, simplifyToleranceDeg: Float): GlobeRing? {
         if (rawPoints.size < 3) return null
-        val simplified = simplifyRing(rawPoints, simplifyToleranceDeg)
-        if (simplified.size < 3) return null
 
-        // Unwrap longitudes consecutively so antimeridian-crossing rings stay continuous.
-        val unwrapped = ArrayList<Pair<Float, Float>>(simplified.size)
-        var prevLon = simplified[0].first
-        unwrapped.add(prevLon to simplified[0].second)
-        for (i in 1 until simplified.size) {
-            var lon = simplified[i].first
+        // Unwrap longitudes consecutively before simplifying so antimeridian-crossing rings stay continuous.
+        val rawUnwrapped = ArrayList<Pair<Float, Float>>(rawPoints.size)
+        var prevLon = rawPoints[0].first
+        rawUnwrapped.add(prevLon to rawPoints[0].second)
+        for (i in 1 until rawPoints.size) {
+            var lon = rawPoints[i].first
             while (lon - prevLon > 180f) lon -= 360f
             while (lon - prevLon < -180f) lon += 360f
-            unwrapped.add(lon to simplified[i].second)
+            rawUnwrapped.add(lon to rawPoints[i].second)
             prevLon = lon
         }
+
+        val unwrapped = simplifyRing(rawUnwrapped, simplifyToleranceDeg)
+        if (unwrapped.size < 3) return null
 
         // Compute signed area in unwrapped (lon, lat); enforce CCW (signedArea > 0).
         var signedArea2 = 0.0
@@ -675,21 +689,118 @@ internal object GlobeGeometryLoader {
         ring: List<Pair<Float, Float>>,
         tolDeg: Float,
     ): List<Pair<Float, Float>> {
-        if (ring.size <= 6 || tolDeg <= 0f) return ring
+        val rawSize = ring.size
+        if (rawSize <= 6 || tolDeg <= 0f) return ring
         val tol2 = tolDeg * tolDeg
-        val out = ArrayList<Pair<Float, Float>>(ring.size / 4 + 4)
+        var keptIndices = ArrayList<Int>(rawSize / 4 + 4)
+        keptIndices.add(0)
         var last = ring[0]
-        out.add(last)
-        for (i in 1 until ring.size - 1) {
+        for (i in 1 until rawSize - 1) {
             val p = ring[i]
             val dx = p.first - last.first
             val dy = p.second - last.second
             if (dx * dx + dy * dy >= tol2) {
-                out.add(p)
+                keptIndices.add(i)
                 last = p
             }
         }
-        return if (out.size >= 3) out else ring.take(max(3, min(ring.size, 6)))
+        if (keptIndices.size < 3) return ring.take(max(3, min(rawSize, 6)))
+
+        // Locally refine any simplified edges that cross each other so narrow peninsulas and islets
+        // never form reversed-winding bowties that would flicker when crossing the globe horizon.
+        for (pass in 0 until 12) {
+            val badEdges = findSelfIntersectingEdges(ring, keptIndices) ?: break
+            val refined = ArrayList<Int>(keptIndices.size + badEdges.size)
+            val m = keptIndices.size
+            var changed = false
+            for (e in 0 until m) {
+                val i0 = keptIndices[e]
+                refined.add(i0)
+                if (badEdges[e]) {
+                    val span = if (e < m - 1) keptIndices[e + 1] - i0 else rawSize - i0
+                    if (span > 1) {
+                        val mid = i0 + span / 2
+                        if (mid < rawSize) {
+                            refined.add(mid)
+                            changed = true
+                        }
+                    }
+                }
+            }
+            if (!changed) break
+            keptIndices = refined
+        }
+        return keptIndices.map { ring[it] }
+    }
+
+    /** Returns a per-edge flag array marking edges involved in a proper crossing, or null if simple. */
+    private fun findSelfIntersectingEdges(
+        ring: List<Pair<Float, Float>>,
+        indices: List<Int>,
+    ): BooleanArray? {
+        val n = indices.size
+        if (n < 4) return null
+        val xMin = FloatArray(n)
+        val xMax = FloatArray(n)
+        val yMin = FloatArray(n)
+        val yMax = FloatArray(n)
+        val order = Array(n) { it }
+        for (i in 0 until n) {
+            val a = ring[indices[i]]
+            val b = ring[indices[(i + 1) % n]]
+            xMin[i] = min(a.first, b.first)
+            xMax[i] = max(a.first, b.first)
+            yMin[i] = min(a.second, b.second)
+            yMax[i] = max(a.second, b.second)
+        }
+        order.sortWith { a, b -> xMin[a].compareTo(xMin[b]) }
+
+        var bad: BooleanArray? = null
+        for (idx in 0 until n) {
+            val i = order[idx]
+            val iMaxX = xMax[i]
+            val iMinY = yMin[i]
+            val iMaxY = yMax[i]
+            val a = ring[indices[i]]
+            val b = ring[indices[(i + 1) % n]]
+            for (jdx in idx + 1 until n) {
+                val j = order[jdx]
+                if (xMin[j] > iMaxX) break
+                val diff = abs(i - j)
+                if (diff <= 1 || diff == n - 1) continue
+                if (yMax[j] < iMinY || yMin[j] > iMaxY) continue
+                val c = ring[indices[j]]
+                val d = ring[indices[(j + 1) % n]]
+                if (segmentsProperlyIntersect(a, b, c, d)) {
+                    val flags = bad ?: BooleanArray(n).also { bad = it }
+                    flags[i] = true
+                    flags[j] = true
+                }
+            }
+        }
+        return bad
+    }
+
+    private fun segmentsProperlyIntersect(
+        a: Pair<Float, Float>,
+        b: Pair<Float, Float>,
+        c: Pair<Float, Float>,
+        d: Pair<Float, Float>,
+    ): Boolean {
+        val ax = a.first.toDouble()
+        val ay = a.second.toDouble()
+        val bx = b.first.toDouble()
+        val by = b.second.toDouble()
+        val cx = c.first.toDouble()
+        val cy = c.second.toDouble()
+        val dx = d.first.toDouble()
+        val dy = d.second.toDouble()
+        val d1 = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+        val d2 = (bx - ax) * (dy - ay) - (by - ay) * (dx - ax)
+        if ((d1 >= 0.0 && d2 >= 0.0) || (d1 <= 0.0 && d2 <= 0.0)) return false
+        val d3 = (dx - cx) * (ay - cy) - (dy - cy) * (ax - cx)
+        val d4 = (dx - cx) * (by - cy) - (dy - cy) * (bx - cx)
+        return (d3 < 0.0 && d4 > 0.0) || (d3 > 0.0 && d4 < 0.0)
     }
 
     private fun readGeometryOuterRings(

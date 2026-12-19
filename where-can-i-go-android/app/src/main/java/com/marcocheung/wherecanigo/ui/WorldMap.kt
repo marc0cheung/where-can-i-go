@@ -78,6 +78,7 @@ import org.maplibre.android.style.layers.BackgroundLayer
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.MapLibreMapOptions
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
@@ -324,7 +325,8 @@ fun WorldMap(
 
     val mapView = remember(context, retry) {
         MapLibre.getInstance(context)
-        MapView(context).apply { onCreate(null) }
+        val options = MapLibreMapOptions.createFromAttributes(context).textureMode(true)
+        MapView(context, options).apply { onCreate(null) }
     }
     LaunchedEffect(countryNames, selectedCode) {
         selectedCode?.let { code ->

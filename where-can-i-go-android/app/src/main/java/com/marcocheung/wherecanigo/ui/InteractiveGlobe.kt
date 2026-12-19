@@ -437,7 +437,7 @@ internal fun InteractiveGlobe(
                                 for (i in 1 until count) {
                                     fillPath.lineTo(cx + radius * c[i * 2], cy - radius * c[i * 2 + 1])
                                 }
-                                if (segment.arcSweepDeg < -0.05f) {
+                                if (segment.arcSweepDeg < -0.05f && segment.arcSweepDeg > -180.05f) {
                                     fillPath.arcTo(
                                         rect = horizonOval,
                                         startAngleDegrees = segment.arcStartDeg,
