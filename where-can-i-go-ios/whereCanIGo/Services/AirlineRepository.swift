@@ -1,7 +1,7 @@
 import Foundation
 import OSLog
 
-struct Airline: Decodable, Identifiable {
+nonisolated struct Airline: Decodable, Identifiable, Sendable {
     let id: String
     let name: String
     let destinationCountryCodes: Set<String>
@@ -11,7 +11,7 @@ struct Airline: Decodable, Identifiable {
     }
 }
 
-enum AirlineRepository {
+nonisolated enum AirlineRepository {
     private static let logger = Logger(subsystem: "com.marcocheung.whereCanIGo", category: "AirlineRepository")
 
     static let catalog: Result<[Airline], Error> = Result {
@@ -33,9 +33,7 @@ enum AirlineRepository {
               airlines.allSatisfy({ airline in
                   !airline.id.isEmpty && !airline.name.isEmpty &&
                   !airline.destinationCountryCodes.isEmpty &&
-                  airline.destinationCountryCodes.allSatisfy { code in
-                      code.utf8.count == 3 && code.utf8.allSatisfy { (65...90).contains($0) }
-                  }
+                  airline.destinationCountryCodes.allSatisfy(ISO3Code.isValid)
               }) else {
             throw DecodingError.dataCorrupted(.init(
                 codingPath: [],

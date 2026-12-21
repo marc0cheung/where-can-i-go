@@ -1,6 +1,6 @@
 import Foundation
 
-struct AppData: Codable {
+nonisolated struct AppData: Codable, Sendable {
     var passportCode: String           // ISO3, defaults to "HKG"
     var defaultVisas: [DefaultVisaEntry]
     var personalVisas: [PersonalVisa]
@@ -30,9 +30,10 @@ struct AppData: Codable {
     }
 
     mutating func completePlannedTrip(_ id: UUID, with visit: Visit) throws {
-        guard plannedTrips.contains(where: { $0.id == id }) else { throw PlannedTripError.notFound }
+        guard let trip = plannedTrips.first(where: { $0.id == id }) else { throw PlannedTripError.notFound }
         guard !visits.contains(where: { $0.id == id }) else { throw PlannedTripError.alreadyCompleted }
-        visits.append(Visit(id: id, countryCode: visit.countryCode,
+        let countryCode = visit.countryCode.isEmpty ? trip.countryCode : visit.countryCode
+        visits.append(Visit(id: id, countryCode: countryCode,
                             startDate: visit.startDate, endDate: visit.endDate,
                             purpose: visit.purpose, location: visit.location, notes: visit.notes))
         plannedTrips.removeAll { $0.id == id }

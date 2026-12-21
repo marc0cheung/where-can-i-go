@@ -1,7 +1,13 @@
 import Foundation
+import ImageIO
 import OSLog
+import UIKit
+import UniformTypeIdentifiers
 
-enum VisaAttachmentStore {
+nonisolated enum VisaAttachmentStore {
+    static let maxAttachmentByteCount = BackupMediaPolicy.maxAttachmentByteCount
+    private static let protectionFlagKey = "visaAttachmentsProtectedV1"
+
     private static var rootURL: URL {
         URL.documentsDirectory.appendingPathComponent("visa_attachments", isDirectory: true)
     }
@@ -10,14 +16,18 @@ enum VisaAttachmentStore {
         rootURL.appendingPathComponent(".restore-tmp", isDirectory: true)
     }
 
-    private static let logger = Logger(subsystem: "com.marcocheung.whereCanIGo", category: "AttachmentRestore")
+    private static let logger = Logger(subsystem: "com.marcocheung.whereCanIGo", category: "VisaAttachmentStore")
 
     static func folderURL(for visaID: UUID) -> URL {
         rootURL.appendingPathComponent(visaID.uuidString, isDirectory: true)
     }
 
-    static func fileURL(fileName: String, visaID: UUID) -> URL {
-        folderURL(for: visaID).appendingPathComponent(fileName)
+    static func fileURL(fileName: String, visaID: UUID) -> URL? {
+        guard SafeFileName.isValid(fileName) else {
+            logger.error("Rejected unsafe attachment filename: \(fileName, privacy: .private)")
+            return nil
+        }
+        return folderURL(for: visaID).appendingPathComponent(fileName)
     }
 
     private static func createProtectedDirectory(at url: URL) throws {
@@ -27,17 +37,111 @@ enum VisaAttachmentStore {
         )
     }
 
+    /// Saves validated attachment data under `visa_attachments/<visaID>/`.
     static func save(data: Data, fileExtension ext: String, for visaID: UUID) throws -> String {
+        guard let safeExt = SafeFileName.sanitizedExtension(ext) else {
+            throw AttachmentError.unsupportedType
+        }
+        guard !data.isEmpty, data.count <= maxAttachmentByteCount else {
+            throw AttachmentError.fileTooLarge
+        }
+        guard let utType = UTType(filenameExtension: safeExt),
+              BackupMediaPolicy.attachmentTypes.contains(where: { utType.conforms(to: $0) }),
+              MediaMagicBytes.matchesExtension(safeExt, data: data) else {
+            throw AttachmentError.unsupportedType
+        }
         let folder = folderURL(for: visaID)
         try createProtectedDirectory(at: folder)
-        let name = "\(UUID().uuidString).\(ext.lowercased())"
+        let name = "\(UUID().uuidString).\(safeExt)"
         try data.write(to: folder.appendingPathComponent(name), options: [.atomic, .completeFileProtection])
         return name
     }
 
-    static func protectExistingFiles() throws {
-        guard FileManager.default.fileExists(atPath: rootURL.path) else { return }
+    /// Off-main-thread import helper: validates size/magic bytes, re-encodes images (stripping EXIF/GPS),
+    /// and writes with `.completeFileProtection`.
+    @concurrent
+    static func importImage(data: Data, for visaID: UUID) async throws -> String {
+        guard !data.isEmpty, data.count <= maxAttachmentByteCount else {
+            throw AttachmentError.fileTooLarge
+        }
+        let stripped = try stripImageMetadata(data)
+        return try save(data: stripped, fileExtension: "jpg", for: visaID)
+    }
+
+    /// Off-main-thread file import helper for PDFs and images picked from Files.
+    @concurrent
+    static func importFile(from url: URL, for visaID: UUID) async throws -> String {
+        let data: Data
+        do {
+            data = try await CoordinatedFileReader.readData(from: url, maxBytes: maxAttachmentByteCount)
+        } catch CoordinatedFileReader.ReadError.fileTooLarge {
+            throw AttachmentError.fileTooLarge
+        }
+        guard let safeExt = SafeFileName.sanitizedExtension(url.pathExtension),
+              let utType = UTType(filenameExtension: safeExt),
+              BackupMediaPolicy.attachmentTypes.contains(where: { utType.conforms(to: $0) }) else {
+            throw AttachmentError.unsupportedType
+        }
+        if utType.conforms(to: .image) {
+            let stripped = try stripImageMetadata(data)
+            return try save(data: stripped, fileExtension: "jpg", for: visaID)
+        }
+        return try save(data: data, fileExtension: safeExt, for: visaID)
+    }
+
+    /// Re-encodes image data via ImageIO to strip EXIF/GPS metadata and keep dimensions reasonable.
+    static func stripImageMetadata(_ data: Data, maxPixelSize: Int = 2400) throws -> Data {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
+              ] as CFDictionary),
+              let jpeg = UIImage(cgImage: image).jpegData(compressionQuality: 0.85) else {
+            throw AttachmentError.unsupportedType
+        }
+        return jpeg
+    }
+
+    /// Creates a temporary share copy so ShareLink never exposes the raw `Documents/visa_attachments/` path.
+    @concurrent
+    static func makeShareCopy(fileName: String, for visaID: UUID) async throws -> URL {
+        guard let sourceURL = fileURL(fileName: fileName, visaID: visaID) else {
+            throw AttachmentError.invalidFileName
+        }
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("VisaAttachmentShares", isDirectory: true)
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let destination = dir.appendingPathComponent(fileName)
+        try FileManager.default.copyItem(at: sourceURL, to: destination)
+        return destination
+    }
+
+    static func cleanupShareDirectory(containing url: URL) {
+        let dir = url.deletingLastPathComponent()
+        let sharesRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("VisaAttachmentShares", isDirectory: true)
+            .resolvingSymlinksInPath()
+            .standardizedFileURL
+        let resolvedDir = dir.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL
+        guard resolvedDir == sharesRoot else { return }
+        try? FileManager.default.removeItem(at: dir)
+    }
+
+    /// Upgrades existing attachment files to `.completeFileProtection` once (tracked by UserDefaults flag)
+    /// unless explicitly forced via retry. Runs off `@MainActor`.
+    @concurrent
+    static func protectExistingFiles(force: Bool = false) async throws {
+        if !force && UserDefaults.standard.bool(forKey: protectionFlagKey) {
+            return
+        }
+        guard FileManager.default.fileExists(atPath: rootURL.path) else {
+            UserDefaults.standard.set(true, forKey: protectionFlagKey)
+            return
+        }
         try protect(rootURL)
+        UserDefaults.standard.set(true, forKey: protectionFlagKey)
     }
 
     private static func protect(_ url: URL) throws {
@@ -49,20 +153,58 @@ enum VisaAttachmentStore {
         }
     }
 
+    /// Removes orphaned `.restore-tmp/<UUID>` folders left behind by a prior crash or terminated import.
+    @concurrent
+    static func cleanupStaleRestoreWorkspaces() async {
+        let manager = FileManager.default
+        guard manager.fileExists(atPath: restoreRoot.path),
+              let children = try? manager.contentsOfDirectory(
+                at: restoreRoot,
+                includingPropertiesForKeys: [.contentModificationDateKey]
+              ) else {
+            return
+        }
+        let cutoff = Date().addingTimeInterval(-3600)
+        for child in children {
+            guard UUID(uuidString: child.lastPathComponent) != nil else { continue }
+            let modified = (try? child.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            if modified < cutoff {
+                cleanup(child)
+            }
+        }
+    }
+
     static func delete(fileName: String, for visaID: UUID) {
-        try? FileManager.default.removeItem(at: fileURL(fileName: fileName, visaID: visaID))
+        guard let url = fileURL(fileName: fileName, visaID: visaID) else { return }
+        do {
+            try FileManager.default.removeItem(at: url)
+            VisaAttachmentThumbnailCache.shared.remove(fileName: fileName, visaID: visaID)
+        } catch CocoaError.fileNoSuchFile {
+            return
+        } catch {
+            logger.error("Failed to delete attachment \(fileName, privacy: .private): \(error.localizedDescription)")
+        }
     }
 
     static func deleteFolder(for visaID: UUID) {
-        try? FileManager.default.removeItem(at: folderURL(for: visaID))
+        do {
+            try FileManager.default.removeItem(at: folderURL(for: visaID))
+        } catch CocoaError.fileNoSuchFile {
+            return
+        } catch {
+            logger.error("Failed to delete attachment folder for \(visaID.uuidString, privacy: .public): \(error.localizedDescription)")
+        }
     }
 
     static func exportAttachmentFiles(for visa: PersonalVisa) throws -> [BackupFile] {
         var files: [BackupFile] = []
         for fileName in visa.attachmentFileNames {
-            try validateFileName(fileName)
+            guard SafeFileName.isValid(fileName),
+                  let url = fileURL(fileName: fileName, visaID: visa.id) else {
+                throw RestoreError.invalidFileName
+            }
             do {
-                let data = try Data(contentsOf: fileURL(fileName: fileName, visaID: visa.id))
+                let data = try Data(contentsOf: url)
                 files.append(BackupFile(fileName: fileName, data: data))
             } catch CocoaError.fileReadNoSuchFile {
                 continue
@@ -85,17 +227,24 @@ enum VisaAttachmentStore {
         }
     }
 
-    static func stage(_ media: [BackupMedia], for visaID: UUID, in stagingRoot: URL) throws {
+    static func stage(_ media: [BackupMedia], for visaID: UUID, in stagingRoot: URL, alreadyVerified: Bool = false) throws {
         let folder = stagingRoot.appendingPathComponent(visaID.uuidString, isDirectory: true)
         try createProtectedDirectory(at: folder)
         var fileNames: Set<String> = []
         for file in media {
-            try file.validateIntegrity()
+            if !alreadyVerified {
+                try file.validateIntegrity()
+            } else {
+                try file.validateStructure()
+            }
             guard file.isSupported(for: .attachment) else {
                 throw RestoreError.unsupportedMedia
             }
-            try validateFileName(file.fileName)
-            guard fileNames.insert(file.fileName).inserted else {
+            guard SafeFileName.isValid(file.fileName) else {
+                throw RestoreError.invalidFileName
+            }
+            // Case-insensitive uniqueness avoids silent overwrites on case-insensitive filesystems.
+            guard fileNames.insert(file.fileName.lowercased()).inserted else {
                 throw RestoreError.duplicateFileName
             }
             try file.data.write(to: folder.appendingPathComponent(file.fileName), options: [.atomic, .completeFileProtection])
@@ -122,7 +271,6 @@ enum VisaAttachmentStore {
                 if manager.fileExists(atPath: destination.path) {
                     try manager.moveItem(at: destination, to: backupRoot.appendingPathComponent(id.uuidString))
                 }
-                // Only roll back an ID after its original folder has been safely moved.
                 processed.insert(id)
                 try manager.moveItem(
                     at: stagingRoot.appendingPathComponent(id.uuidString),
@@ -169,8 +317,10 @@ enum VisaAttachmentStore {
     static func cleanup(_ url: URL) {
         let workspace = ["staging", "backup"].contains(url.lastPathComponent)
             ? url.deletingLastPathComponent() : url
+        let resolvedParent = workspace.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL
+        let resolvedRoot = restoreRoot.resolvingSymlinksInPath().standardizedFileURL
         guard UUID(uuidString: workspace.lastPathComponent) != nil,
-              workspace.deletingLastPathComponent().standardizedFileURL == restoreRoot.standardizedFileURL else {
+              resolvedParent == resolvedRoot else {
             logger.error("Refusing to clean an invalid attachment restore workspace.")
             return
         }
@@ -183,10 +333,20 @@ enum VisaAttachmentStore {
         }
     }
 
-    private static func validateFileName(_ name: String) throws {
-        guard !name.isEmpty, name != ".", name != "..",
-              !name.contains("/"), !name.contains("\\"), !name.contains("\0") else {
-            throw RestoreError.invalidFileName
+    enum AttachmentError: LocalizedError, Sendable {
+        case invalidFileName
+        case unsupportedType
+        case fileTooLarge
+
+        var errorDescription: String? {
+            switch self {
+            case .invalidFileName:
+                String(localized: "The attachment file name is invalid.")
+            case .unsupportedType:
+                String(localized: "This file type isn't supported. Please choose an image or PDF.")
+            case .fileTooLarge:
+                String(localized: "This file is too large. Please choose a file smaller than 20 MB.")
+            }
         }
     }
 
@@ -222,11 +382,56 @@ enum VisaAttachmentStore {
 
         var errorDescription: String? {
             [
-                String(localized: "Restore failed and rollback could not be completed. Recovery files have been retained at:"),
-                recoveryDirectory.path,
+                String(localized: "Restore failed and rollback could not be completed. Recovery files have been kept for support."),
                 originalError.localizedDescription,
                 rollbackError.localizedDescription
             ].joined(separator: "\n")
         }
+    }
+}
+
+/// Async downsampling thumbnail cache for visa attachment previews.
+nonisolated final class VisaAttachmentThumbnailCache: @unchecked Sendable {
+    static let shared = VisaAttachmentThumbnailCache()
+
+    private let cache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 120
+        return c
+    }()
+
+    private func key(fileName: String, visaID: UUID, maxPixelSize: Int) -> NSString {
+        "\(visaID.uuidString)|\(fileName)|\(maxPixelSize)" as NSString
+    }
+
+    func cachedImage(fileName: String, visaID: UUID, maxPixelSize: Int) -> UIImage? {
+        cache.object(forKey: key(fileName: fileName, visaID: visaID, maxPixelSize: maxPixelSize))
+    }
+
+    func remove(fileName: String, visaID: UUID) {
+        for size in [240, 1200] {
+            cache.removeObject(forKey: key(fileName: fileName, visaID: visaID, maxPixelSize: size))
+        }
+    }
+
+    @concurrent
+    func loadThumbnail(fileName: String, visaID: UUID, maxPixelSize: Int = 240) async -> UIImage? {
+        let cacheKey = key(fileName: fileName, visaID: visaID, maxPixelSize: maxPixelSize)
+        if let hit = cache.object(forKey: cacheKey) {
+            return hit
+        }
+        guard let url = VisaAttachmentStore.fileURL(fileName: fileName, visaID: visaID),
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+                kCGImageSourceShouldCacheImmediately: true
+              ] as CFDictionary) else {
+            return nil
+        }
+        let image = UIImage(cgImage: cgImage)
+        cache.setObject(image, forKey: cacheKey)
+        return image
     }
 }

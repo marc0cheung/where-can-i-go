@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct RootView: View {
-    @EnvironmentObject var appState: AppState
+    @Environment(AppState.self) private var appState
 
     var body: some View {
         Group {
@@ -21,7 +21,7 @@ struct RootView: View {
             Button("Retry") { appState.protectVisaAttachments() }
             Button("OK", role: .cancel) {}
         } message: {
-            Text(appState.attachmentProtectionError ?? "")
+            Text(verbatim: appState.attachmentProtectionError ?? "")
         }
     }
 }

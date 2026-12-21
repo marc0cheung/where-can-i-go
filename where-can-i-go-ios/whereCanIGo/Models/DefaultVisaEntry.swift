@@ -1,6 +1,6 @@
 import Foundation
 
-struct DefaultVisaEntry: Codable, Identifiable, Hashable {
+nonisolated struct DefaultVisaEntry: Codable, Identifiable, Hashable, Sendable {
     let countryCode: String   // ISO3
     let category: VisaCategory
     let duration: String?
@@ -9,7 +9,7 @@ struct DefaultVisaEntry: Codable, Identifiable, Hashable {
     var id: String { countryCode }
 }
 
-extension DefaultVisaEntry {
+nonisolated extension DefaultVisaEntry {
     private enum CodingKeys: String, CodingKey {
         case countryCode, category, duration, remark
     }
@@ -37,6 +37,11 @@ extension DefaultVisaEntry {
         try container.encode(remark, forKey: .remark)
     }
 
+    private static let legacyDurationRegex: NSRegularExpression? = {
+        let pattern = #"^(?:(?:up to|maximum) )?\d+(?: to \d+)? (?:days?|weeks?|months?)(?: to \d+ (?:days?|weeks?|months?))?(?: within \d+ (?:days?|months?)| per (?:visit|calendar year))?(?![a-z])"#
+        return try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
+    }()
+
     private static func splitLegacyDuration(_ value: String?) -> (duration: String?, remark: String?) {
         guard let value, !value.isEmpty else { return (value, nil) }
 
@@ -53,16 +58,18 @@ extension DefaultVisaEntry {
             break
         }
 
-        let pattern = #"(?i)^(?:(?:up to|maximum) )?\d+(?: to \d+)? (?:days?|weeks?|months?)(?: to \d+ (?:days?|weeks?|months?))?(?: within \d+ (?:days?|months?)| per (?:visit|calendar year))?(?![a-z])"#
         var durations: [String] = []
         var remarks: [String] = []
         let parts = value.components(separatedBy: ";")
         for part in parts {
             let text = part.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { continue }
-            if text.lowercased() == "varies" || text.lowercased() == "stay varies" {
+            let lower = text.lowercased()
+            if lower == "varies" || lower == "stay varies" {
                 durations.append("varies")
-            } else if let range = text.range(of: pattern, options: .regularExpression) {
+            } else if let regex = legacyDurationRegex,
+                      let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+                      let range = Range(match.range, in: text) {
                 durations.append(String(text[range]))
                 let remainder = text[range.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
                 if !remainder.isEmpty { remarks.append(remainder) }

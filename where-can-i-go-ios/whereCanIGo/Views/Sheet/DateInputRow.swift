@@ -75,7 +75,7 @@ struct DateInputRow: View {
         .popover(item: $selection, attachmentAnchor: .rect(.bounds), arrowEdge: .top) { selection in
             DateInputSheet(title: title, initialDate: selection.date, range: range) { date = $0 }
                 .presentationCompactAdaptation(.sheet)
-                .presentationDetents([.height(360), .large])
+                .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
     }
@@ -146,7 +146,7 @@ struct VisaValidityFields: View {
             if hasEffectiveDate {
                 DateInputRow(
                     title: "Effective date", clearLabel: "Clear effective date", date: $effectiveDate,
-                    range: Date.distantPast...(expiryDate ?? Date.distantFuture),
+                    range: Date.distantPast...(expiryDate.map { Calendar.current.startOfDay(for: $0) } ?? Date.distantFuture),
                     onPresent: onPresent
                 )
                 .transition(.opacity.combined(with: .move(edge: .top)))
@@ -154,8 +154,8 @@ struct VisaValidityFields: View {
 
             DateInputRow(
                 title: "Expiry date", clearLabel: "Clear expiry date", date: $expiryDate,
-                range: ((hasEffectiveDate ? effectiveDate : nil) ?? Date.distantPast)...Date.distantFuture,
-                preferredDate: Calendar.current.date(byAdding: .year, value: 1, to: Date()),
+                range: ((hasEffectiveDate ? effectiveDate.map { Calendar.current.startOfDay(for: $0) } : nil) ?? Date.distantPast)...Date.distantFuture,
+                preferredDate: Calendar.current.date(byAdding: .year, value: 1, to: Calendar.current.startOfDay(for: Date())),
                 onPresent: onPresent
             )
         }

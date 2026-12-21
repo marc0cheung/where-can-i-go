@@ -1,11 +1,11 @@
 import Foundation
 
-enum PlannedTripError: Error {
+nonisolated enum PlannedTripError: Error, Sendable {
     case notFound
     case alreadyCompleted
 }
 
-enum PlannedDurationMode: String, Codable, CaseIterable, Identifiable {
+nonisolated enum PlannedDurationMode: String, Codable, CaseIterable, Identifiable, Sendable {
     case notSet
     case estimatedDays
     case dates
@@ -13,7 +13,7 @@ enum PlannedDurationMode: String, Codable, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-struct PlannedTrip: Codable, Identifiable, Hashable {
+nonisolated struct PlannedTrip: Codable, Identifiable, Hashable, Sendable {
     let id: UUID
     let countryCode: String
     let createdAt: Date
@@ -30,7 +30,7 @@ struct PlannedTrip: Codable, Identifiable, Hashable {
          durationMode: PlannedDurationMode = .notSet, estimatedDays: Int? = nil,
          startDate: Date? = nil, endDate: Date? = nil) {
         self.id = id
-        self.countryCode = countryCode
+        self.countryCode = countryCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         self.createdAt = createdAt
         let trimmedLocation = location?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.location = trimmedLocation?.isEmpty == false ? trimmedLocation : nil
@@ -43,6 +43,40 @@ struct PlannedTrip: Codable, Identifiable, Hashable {
         self.endDate = durationMode == .dates ? endDate.map { Calendar.current.startOfDay(for: $0) } : nil
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case id, countryCode, createdAt, location, purpose, notes, durationMode, estimatedDays, startDate, endDate
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try container.decode(UUID.self, forKey: .id),
+            countryCode: try container.decode(String.self, forKey: .countryCode),
+            createdAt: try container.decode(Date.self, forKey: .createdAt),
+            location: try container.decodeIfPresent(String.self, forKey: .location),
+            purpose: try container.decode(VisitPurpose.self, forKey: .purpose),
+            notes: try container.decodeIfPresent(String.self, forKey: .notes),
+            durationMode: try container.decode(PlannedDurationMode.self, forKey: .durationMode),
+            estimatedDays: try container.decodeIfPresent(Int.self, forKey: .estimatedDays),
+            startDate: try CalendarDayCoding.decodeIfPresent(forKey: .startDate, in: container),
+            endDate: try CalendarDayCoding.decodeIfPresent(forKey: .endDate, in: container)
+        )
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(countryCode, forKey: .countryCode)
+        try container.encode(createdAt, forKey: .createdAt)
+        try container.encodeIfPresent(location, forKey: .location)
+        try container.encode(purpose, forKey: .purpose)
+        try container.encodeIfPresent(notes, forKey: .notes)
+        try container.encode(durationMode, forKey: .durationMode)
+        try container.encodeIfPresent(estimatedDays, forKey: .estimatedDays)
+        try CalendarDayCoding.encodeIfPresent(startDate, forKey: .startDate, in: &container)
+        try CalendarDayCoding.encodeIfPresent(endDate, forKey: .endDate, in: &container)
+    }
+
     var plannedDayCount: Int? {
         switch durationMode {
         case .notSet:
@@ -52,12 +86,7 @@ struct PlannedTrip: Codable, Identifiable, Hashable {
             return estimatedDays
         case .dates:
             guard let startDate, let endDate else { return nil }
-            let calendar = Calendar.current
-            let days = calendar.dateComponents(
-                [.day], from: calendar.startOfDay(for: startDate),
-                to: calendar.startOfDay(for: endDate)
-            ).day ?? 0
-            return days >= 0 ? days + 1 : nil
+            return InclusiveDayCount.days(from: startDate, to: endDate)
         }
     }
 

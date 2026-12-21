@@ -2,7 +2,12 @@ import SwiftUI
 
 struct PrivacyPolicyView: View {
     /// Update this whenever the policy text changes, together with PRIVACY.md.
-    static let lastUpdated = DateComponents(calendar: .init(identifier: .gregorian), year: 2026, month: 10, day: 30).date!
+    static let lastUpdated: Date = DateComponents(
+        calendar: .init(identifier: .gregorian),
+        year: 2026,
+        month: 10,
+        day: 30
+    ).date ?? .distantPast
 
     var body: some View {
         DocumentView(

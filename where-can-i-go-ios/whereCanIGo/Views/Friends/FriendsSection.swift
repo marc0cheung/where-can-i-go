@@ -1,29 +1,34 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Travel-card actions and friend rows for the Friends tab.
-struct FriendsSection: View {
-    @EnvironmentObject private var friendStore: FriendStore
+/// Dedicated tab container hosting sheets, file importer, and alerts outside the scrollable `List`.
+struct FriendsTabView: View {
+    @Environment(FriendStore.self) private var friendStore
 
     @State private var showShare = false
     @State private var showImporter = false
     @State private var pickedURL: URL?
     @State private var incoming: IncomingTravelCard?
+    @State private var pendingIncomingURL: URL?
     @State private var selectedFriend: Friend?
     @State private var pendingRemoval: Friend?
     @State private var errorMessage: String?
     @State private var errorTitle: LocalizedStringKey = "Couldn't Open Travel Card"
 
+    private var hasActivePresentation: Bool {
+        showShare || incoming != nil || selectedFriend != nil
+    }
+
     var body: some View {
-        VStack(spacing: 10) {
-            actionButton("Share My Travel Card", systemImage: "square.and.arrow.up") {
-                showShare = true
-            }
-            actionButton("Add Friend", systemImage: "person.badge.plus") {
-                showImporter = true
-            }
+        List {
+            FriendsSection(
+                onShareTapped: { showShare = true },
+                onAddTapped: { showImporter = true },
+                onSelectFriend: { selectedFriend = $0 },
+                onRemoveFriend: { pendingRemoval = $0 }
+            )
         }
-        .cardListRow()
+        .cardListStyle()
         .sheet(isPresented: $showShare) { ShareCardSheet() }
         .sheet(item: $incoming) { incoming in
             ReceiveCardSheet(incoming: incoming)
@@ -42,16 +47,25 @@ struct FriendsSection: View {
         }
         .task(id: friendStore.incomingCardURL) {
             guard let url = friendStore.incomingCardURL else { return }
-            await open(url)
             friendStore.incomingCardURL = nil
+            if hasActivePresentation {
+                pendingIncomingURL = url
+            } else {
+                await open(url)
+            }
+        }
+        .onChange(of: hasActivePresentation) { _, active in
+            guard !active, let url = pendingIncomingURL else { return }
+            pendingIncomingURL = nil
+            Task { await open(url) }
         }
         .task(id: pickedURL) {
             guard let url = pickedURL else { return }
-            await open(url)
             pickedURL = nil
+            await open(url)
         }
         .confirmationDialog("Remove \(pendingRemoval?.name ?? "")?",
-                            isPresented: Binding { pendingRemoval != nil } set: { if !$0 { pendingRemoval = nil } },
+                            isPresented: Binding(get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }),
                             titleVisibility: .visible,
                             presenting: pendingRemoval) { friend in
             Button("Remove Friend", role: .destructive) {
@@ -65,13 +79,52 @@ struct FriendsSection: View {
         } message: { _ in
             Text("This deletes their card from this device. Your friend isn't notified, and they keep any card you shared.")
         }
-        .alert(errorTitle, isPresented: Binding {
-            errorMessage != nil
-        } set: { if !$0 { errorMessage = nil } }) {
-            Button("OK", role: .cancel) { errorMessage = nil }
-        } message: {
-            Text(verbatim: errorMessage ?? "")
+        .optionalErrorAlert($errorMessage, title: errorTitle)
+    }
+
+    private func open(_ url: URL) async {
+        do {
+            let card = try await TravelCardReader.read(from: url)
+            let ownID = try? SharingIdentity.currentSharerID()
+            incoming = IncomingTravelCard(
+                card: card,
+                receipt: friendStore.receipt(for: card, ownSharerID: ownID)
+            )
+        } catch {
+            showError(error)
         }
+    }
+
+    private func showError(_ error: Error) {
+        errorTitle = "Couldn't Open Travel Card"
+        errorMessage = error.localizedDescription
+    }
+}
+
+/// Travel-card actions and friend rows for the Friends tab.
+struct FriendsSection: View {
+    @Environment(FriendStore.self) private var friendStore
+
+    let onShareTapped: () -> Void
+    let onAddTapped: () -> Void
+    let onSelectFriend: (Friend) -> Void
+    let onRemoveFriend: (Friend) -> Void
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Button(action: onShareTapped) {
+                Label("Share My Travel Card", systemImage: "square.and.arrow.up")
+                    .cardActionLabel()
+            }
+            .buttonStyle(.plain)
+
+            Button(action: onAddTapped) {
+                Label("Add Friend", systemImage: "person.badge.plus")
+                    .cardActionLabel()
+            }
+            .buttonStyle(.plain)
+        }
+        .cardListRow()
 
         if let loadError = friendStore.loadError {
             VStack(alignment: .leading, spacing: 8) {
@@ -86,20 +139,12 @@ struct FriendsSection: View {
             .padding()
             .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
             .cardListRow()
-        } else if friendStore.friends.isEmpty {
-            VStack(spacing: 8) {
-                Image(systemName: "person.2")
-                    .font(.largeTitle)
-                    .foregroundStyle(.secondary)
-                Text("No friends yet")
-                    .font(.subheadline.weight(.semibold))
-                Text("Exchange travel cards with friends to see where they've been and where they want to go, even offline. Cards update only when a friend shares again.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 32)
+        } else if friendStore.sortedFriends.isEmpty {
+            EmptyStateCard(
+                systemImage: "person.2",
+                title: "No friends yet",
+                message: "Exchange travel cards with friends to see where they've been and where they want to go, even offline. Cards update only when a friend shares again."
+            )
             .cardListRow()
         } else {
             Text("Friends")
@@ -109,14 +154,14 @@ struct FriendsSection: View {
 
             ForEach(friendStore.sortedFriends) { friend in
                 Button {
-                    selectedFriend = friend
+                    onSelectFriend(friend)
                 } label: {
                     FriendRow(friend: friend)
                 }
                 .buttonStyle(.plain)
                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                     Button {
-                        pendingRemoval = friend
+                        onRemoveFriend(friend)
                     } label: {
                         Image(systemName: "person.badge.minus")
                     }
@@ -126,35 +171,6 @@ struct FriendsSection: View {
                 .cardListRow()
             }
         }
-    }
-
-    private func actionButton(_ title: LocalizedStringKey, systemImage: String,
-                              action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: systemImage)
-                .font(.headline)
-                .foregroundStyle(.primary)
-                .frame(maxWidth: .infinity)
-                .padding()
-                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func open(_ url: URL) async {
-        do {
-            let card = try await TravelCardReader.read(from: url)
-            let ownID = try? SharingIdentity.currentSharerID()
-            incoming = IncomingTravelCard(card: card,
-                                          receipt: friendStore.receipt(for: card, ownSharerID: ownID))
-        } catch {
-            showError(error)
-        }
-    }
-
-    private func showError(_ error: Error) {
-        errorTitle = "Couldn't Open Travel Card"
-        errorMessage = error.localizedDescription
     }
 }
 

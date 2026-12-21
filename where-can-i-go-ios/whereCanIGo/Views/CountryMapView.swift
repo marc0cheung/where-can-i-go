@@ -1,11 +1,11 @@
-import SwiftUI
 import MapKit
 import OSLog
+import SwiftUI
 
 /// MapKit-backed choropleth of the world. Each country polygon is filled with the
 /// color of the matching `VisaCategory` for the currently-selected passport.
 struct CountryMapView: UIViewRepresentable {
-    @EnvironmentObject var appState: AppState
+    @Environment(AppState.self) var appState
     var onGeometryLoaded: () -> Void = {}
     var onCountryTapped: () -> Void
 
@@ -17,20 +17,16 @@ struct CountryMapView: UIViewRepresentable {
         let map = MKMapView()
         map.delegate = context.coordinator
 
-        // Use a globe-capable style so zooming out transitions into 3D Earth.
         map.preferredConfiguration = MKHybridMapConfiguration(elevationStyle: .realistic)
-
         map.pointOfInterestFilter = .excludingAll
         map.showsCompass = false
         map.showsScale = false
         map.isRotateEnabled = true
         map.isPitchEnabled = true
 
-        // Keep the map unconstrained so users can continuously zoom out.
         map.setCameraBoundary(nil, animated: false)
         map.setCameraZoomRange(nil, animated: false)
 
-        // Start from a camera distance so zooming out reaches the 3D globe.
         let worldCamera = MKMapCamera(
             lookingAtCenter: CLLocationCoordinate2D(latitude: 20, longitude: 20),
             fromDistance: 35_000_000,
@@ -41,9 +37,10 @@ struct CountryMapView: UIViewRepresentable {
 
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap(_:)))
         tap.cancelsTouchesInView = false
+        tap.delegate = context.coordinator
         map.addGestureRecognizer(tap)
 
-        context.coordinator.loadGeoJSON(into: map)
+        context.coordinator.loadInitialArchive(into: map)
         return map
     }
 
@@ -56,18 +53,20 @@ struct CountryMapView: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ uiView: MKMapView, coordinator: Coordinator) {
-        coordinator.stop()
+        coordinator.stop(mapView: uiView)
         uiView.delegate = nil
     }
 
     // MARK: - Coordinator
 
-    final class Coordinator: NSObject, MKMapViewDelegate {
+    final class Coordinator: NSObject, MKMapViewDelegate, UIGestureRecognizerDelegate {
         private static let logger = Logger(subsystem: "com.marcocheung.whereCanIGo", category: "CountryMap")
         var appState: AppState
         var onGeometryLoaded: () -> Void
         var onCountryTapped: () -> Void = {}
         private var geometryTask: Task<Void, Never>?
+        private var lodLoadTasks: [Int: Task<Void, Never>] = [:]
+        private var memoryWarningObserver: NSObjectProtocol?
         private var isLoadingGeometry = true
 
         private var lastVisaSignature: Int? = nil
@@ -75,9 +74,8 @@ struct CountryMapView: UIViewRepresentable {
         private var lastSelectedCode: String? = nil
         private var categoryByISO3: [String: VisaCategory] = [:]
         private var visitedCodes: Set<String> = []
-        private var visitedAnnotations: [VisitedAnnotation] = []
+        private var visitedAnnotationsByCode: [String: VisitedAnnotation] = [:]
 
-        /// Small amber badge placed on countries the user has visited.
         private static let visitedMarkerImage: UIImage = {
             let size = CGSize(width: 20, height: 20)
             let amber = UIColor(red: 0.95, green: 0.61, blue: 0.24, alpha: 1.0)
@@ -100,75 +98,127 @@ struct CountryMapView: UIViewRepresentable {
                 ring.stroke()
             }
         }()
+
         private static let borderColor = UIColor.white.withAlphaComponent(0.7)
         private static let fillColors: [VisaCategory: UIColor] = Dictionary(
             uniqueKeysWithValues: VisaCategory.allCases.map { ($0, UIColor($0.color)) })
         private var rendererCache: [ObjectIdentifier: MKOverlayPathRenderer] = [:]
 
-        // MARK: Level of detail
-        private var detailLevels: [[MKOverlay]] = []
+        // MARK: Level of detail (lazy per-level with O(1) ISO index)
+        private var metaByISO: [String: CountryVisualMeta] = [:]
+        private var levelOverlays: [Int: [MKOverlay]] = [:]
+        private var levelOverlaysByISO: [Int: [String: [MKOverlay]]] = [:]
         private var levelTolerances: [Double] = []
         private var currentLevel = 0
-        /// Previous level kept on the map briefly after a swap, so the base imagery
-        /// stays covered while MapKit prepares the new geometry.
         private var retiringLevel: Int?
         private var retireWorkItem: DispatchWorkItem?
-        private let retireDelay: TimeInterval = 0.35
-        /// Use the coarsest level whose tolerance is at most this many screen points…
+        private let retireDelay: TimeInterval = 0.25
         private let maxToleranceInPoints = 0.5
-        /// …and only fall back to a coarser level once the current one is this precise,
-        /// so small zoom changes around a threshold keep the current level.
         private let minToleranceInPoints = 0.18
 
         // MARK: Selection highlight
         private var highlightOverlays: [MKOverlay] = []
 
-        // MARK: - Dice spin state
+        // MARK: Dice spin state (CADisplayLink for smooth 60/120 Hz ProMotion)
         private var lastDiceSpinTarget: String? = nil
-        private var spinTimer: Timer?
-        private var spinStartTime: Date = .now
-        private let spinDuration: TimeInterval = 2.5
+        private var spinDisplayLink: CADisplayLink?
+        private var spinStartTime: CFTimeInterval = 0
+        private let spinDuration: CFTimeInterval = 2.5
         private var spinStartLon: Double = 0
         private var spinStartLat: Double = 20
         private var spinStartDistance: Double = 35_000_000
-        private var spinEndCoordinate: CLLocationCoordinate2D = .init(latitude: 20, longitude: 20)
+        private var spinStartPitch: CGFloat = 0
+        private var spinStartHeading: CLLocationDirection = 0
         private var spinEndDistance: Double = 12_000_000
         private var spinTotalLonTravel: Double = 0
         private var spinTargetCode: String = ""
         private var spinEndCameraLat: Double = 20
         private weak var spinMapView: MKMapView?
+        private var savedInteractionEnabled = true
 
-        /// Camera distance range for the end of a spin: small countries get a closer
-        /// view so they are easy to spot, large ones still fit on screen.
         private let spinMinEndDistance: Double = 2_500_000
         private let spinMaxEndDistance: Double = 12_000_000
-        /// Camera distance as a multiple of the country's larger dimension.
         private let spinDistancePerCountrySize: Double = 4.0
-
-        /// How many degrees south the camera center is offset from the target country
-        /// at `spinMaxEndDistance`, so the country appears above the CountryDetailCard.
-        /// Scaled down proportionally for closer cameras.
-        private let spinCameraLatOffset: Double = -18.0
+        private let spinPortraitLatOffset: Double = -18.0
 
         init(appState: AppState, onGeometryLoaded: @escaping () -> Void) {
             self.appState = appState
             self.onGeometryLoaded = onGeometryLoaded
+            super.init()
+            memoryWarningObserver = NotificationCenter.default.addObserver(
+                forName: UIApplication.didReceiveMemoryWarningNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.evictInactiveLevels()
+                }
+            }
         }
 
-        func stop() {
+        deinit {
             geometryTask?.cancel()
-            spinTimer?.invalidate()
+            for task in lodLoadTasks.values { task.cancel() }
+            spinDisplayLink?.invalidate()
             retireWorkItem?.cancel()
+            if let memoryWarningObserver {
+                NotificationCenter.default.removeObserver(memoryWarningObserver)
+            }
+        }
+
+        func stop(mapView: MKMapView) {
+            geometryTask?.cancel()
+            geometryTask = nil
+            for task in lodLoadTasks.values { task.cancel() }
+            lodLoadTasks.removeAll()
+            cancelSpin(restoreInteraction: true)
+            retireWorkItem?.cancel()
+            retireWorkItem = nil
+            mapView.removeOverlays(mapView.overlays)
+            mapView.removeAnnotations(Array(visitedAnnotationsByCode.values))
+            rendererCache.removeAll()
+            highlightOverlays.removeAll()
+            visitedAnnotationsByCode.removeAll()
+            levelOverlays.removeAll()
+            levelOverlaysByISO.removeAll()
+        }
+
+        private func evictInactiveLevels() {
+            let keep = Set([currentLevel, retiringLevel].compactMap { $0 })
+            for level in Array(levelOverlays.keys) where !keep.contains(level) {
+                levelOverlays.removeValue(forKey: level)
+                levelOverlaysByISO.removeValue(forKey: level)
+            }
+            CountryLODArchive.clearCache()
+        }
+
+        // MARK: - UIGestureRecognizerDelegate (preserve MapKit double-tap-to-zoom)
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRequireFailureOf otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            if let otherTap = otherGestureRecognizer as? UITapGestureRecognizer,
+               otherTap.numberOfTapsRequired == 2 {
+                return true
+            }
+            return false
         }
 
         // MARK: - Country geometry lookups
 
         private var currentLevelOverlays: [MKOverlay] {
-            detailLevels.indices.contains(currentLevel) ? detailLevels[currentLevel] : []
+            levelOverlays[currentLevel] ?? []
         }
 
-        private func overlays(for isoCode: String, in level: [MKOverlay]) -> [MKOverlay] {
-            level.filter { ($0 as? MKShape)?.title == isoCode }
+        private func indexOverlays(_ overlays: [MKOverlay]) -> [String: [MKOverlay]] {
+            var map: [String: [MKOverlay]] = [:]
+            for overlay in overlays {
+                if let iso = (overlay as? MKShape)?.title {
+                    map[iso, default: []].append(overlay)
+                }
+            }
+            return map
         }
 
         nonisolated private static func polygons(of overlay: MKOverlay) -> [MKPolygon] {
@@ -177,26 +227,12 @@ struct CountryMapView: UIViewRepresentable {
             return []
         }
 
-        /// The single largest sub-polygon (by bounding-box area) of a country.
-        ///
-        /// Unioning the bounding rects of every disjoint part would break for countries
-        /// with far-flung exclaves that cross the antimeridian (e.g. the USA's westernmost
-        /// Aleutian Islands near +179° while the mainland sits near -125°..-67°): the union
-        /// spans almost the entire globe width and its center lands near longitude 0.
-        private func mainPolygon(for isoCode: String) -> MKPolygon? {
-            overlays(for: isoCode, in: detailLevels.last ?? [])
-                .flatMap(Self.polygons(of:))
-                .max { CountryGeometry.area(of: $0.boundingMapRect) < CountryGeometry.area(of: $1.boundingMapRect) }
-        }
-
-        /// A representative point inside the country, used for markers and camera targeting.
         func centroid(for isoCode: String) -> CLLocationCoordinate2D? {
-            mainPolygon(for: isoCode).map { CountryGeometry.visualCenter(of: $0).coordinate }
+            metaByISO[isoCode]?.center
         }
 
-        /// Camera distance that frames the country comfortably.
         private func preferredCameraDistance(for isoCode: String) -> Double {
-            guard let rect = mainPolygon(for: isoCode)?.boundingMapRect else { return spinMaxEndDistance }
+            guard let rect = metaByISO[isoCode]?.mainBoundingRect else { return spinMaxEndDistance }
             let latitude = MKMapPoint(x: rect.midX, y: rect.midY).coordinate.latitude
             let sizeMeters = max(rect.width, rect.height) * MKMetersPerMapPointAtLatitude(latitude)
             return min(max(sizeMeters * spinDistancePerCountrySize, spinMinEndDistance), spinMaxEndDistance)
@@ -204,7 +240,6 @@ struct CountryMapView: UIViewRepresentable {
 
         // MARK: - Dice spin animation
 
-        /// Called from `updateUIView` whenever `appState.diceSpinTarget` may have changed.
         func handleDiceSpinTargetIfNeeded(_ target: String?, in mapView: MKMapView) {
             guard !isLoadingGeometry else { return }
             if let target {
@@ -213,13 +248,20 @@ struct CountryMapView: UIViewRepresentable {
                 if let coordinate = centroid(for: target) {
                     startSpinAnimation(to: coordinate, targetCode: target, in: mapView)
                 } else {
-                    // No GeoJSON data for this code: select it immediately.
-                    appState.selectCountry(code: target)
-                    refreshOverlayColors(on: mapView)
-                    appState.diceSpinTarget = nil
-                    lastDiceSpinTarget = nil
+                    // Never mutate @Observable state synchronously inside updateUIView.
+                    Task { @MainActor [weak self, weak mapView] in
+                        guard let self else { return }
+                        self.appState.selectCountry(code: target)
+                        if let mapView { self.refreshOverlayColors(on: mapView) }
+                        self.appState.diceSpinTarget = nil
+                        self.lastDiceSpinTarget = nil
+                    }
                 }
             } else {
+                // Cancel any in-flight spin if target is cleared externally (e.g. backup restore).
+                if isSpinning {
+                    cancelSpin(restoreInteraction: true)
+                }
                 lastDiceSpinTarget = nil
             }
         }
@@ -227,70 +269,88 @@ struct CountryMapView: UIViewRepresentable {
         private func startSpinAnimation(to coordinate: CLLocationCoordinate2D,
                                         targetCode: String,
                                         in mapView: MKMapView) {
-            spinTimer?.invalidate()
+            cancelSpin(restoreInteraction: true)
 
             let cam = mapView.camera
-            spinStartTime = Date()
+            spinStartTime = CACurrentMediaTime()
             spinStartLon = cam.centerCoordinate.longitude
             spinStartLat = cam.centerCoordinate.latitude
-            spinStartDistance = cam.altitude
-            spinEndCoordinate = coordinate
+            spinStartDistance = cam.centerCoordinateDistance
+            spinStartPitch = cam.pitch
+            spinStartHeading = cam.heading
             spinEndDistance = preferredCameraDistance(for: targetCode)
-            // Bias the camera's final latitude southward so the country appears
-            // above the CountryDetailCard.
-            let latOffset = spinCameraLatOffset * spinEndDistance / spinMaxEndDistance
-            spinEndCameraLat = min(max(coordinate.latitude + latOffset, -75), 75)
+
+            // Offset southward only on portrait compact screens where the detail card sits at the bottom.
+            let isLandscape = mapView.bounds.width > mapView.bounds.height && mapView.bounds.width > 500
+            let isRegularWidth = mapView.traitCollection.horizontalSizeClass == .regular
+            let effectiveLatOffset = (isLandscape || isRegularWidth)
+                ? 0
+                : spinPortraitLatOffset * spinEndDistance / spinMaxEndDistance
+            spinEndCameraLat = min(max(coordinate.latitude + effectiveLatOffset, -75), 75)
             spinTargetCode = targetCode
             spinMapView = mapView
+            savedInteractionEnabled = mapView.isUserInteractionEnabled
+            mapView.isUserInteractionEnabled = false
 
-            // Shortest-path longitude delta, then add two full rotations for the spin effect.
             var lonDelta = coordinate.longitude - spinStartLon
-            while lonDelta > 180  { lonDelta -= 360 }
+            while lonDelta > 180 { lonDelta -= 360 }
             while lonDelta < -180 { lonDelta += 360 }
             spinTotalLonTravel = 2 * 360 + lonDelta
 
-            spinTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
-                self?.spinTick()
-            }
+            let link = CADisplayLink(target: self, selector: #selector(spinTick))
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 120, preferred: 60)
+            link.add(to: .main, forMode: .common)
+            spinDisplayLink = link
         }
 
-        private func spinTick() {
-            guard let mapView = spinMapView else { spinTimer?.invalidate(); spinTimer = nil; return }
+        private func cancelSpin(restoreInteraction: Bool) {
+            spinDisplayLink?.invalidate()
+            spinDisplayLink = nil
+            if restoreInteraction, let mapView = spinMapView {
+                mapView.isUserInteractionEnabled = savedInteractionEnabled
+            }
+            spinMapView = nil
+        }
 
-            let elapsed = Date().timeIntervalSince(spinStartTime)
+        @objc private func spinTick() {
+            guard let mapView = spinMapView else {
+                cancelSpin(restoreInteraction: false)
+                return
+            }
+
+            let elapsed = CACurrentMediaTime() - spinStartTime
             let t = min(elapsed / spinDuration, 1.0)
-
-            // Ease-out cubic: fast start → smooth deceleration → precise stop.
             let ease = 1.0 - pow(1.0 - t, 3.0)
 
-            let lon      = spinStartLon + spinTotalLonTravel * ease
-            let lat      = spinStartLat + (spinEndCameraLat - spinStartLat) * ease
+            let lon = spinStartLon + spinTotalLonTravel * ease
+            let lat = spinStartLat + (spinEndCameraLat - spinStartLat) * ease
             let distance = spinStartDistance + (spinEndDistance - spinStartDistance) * ease
+            let pitch = spinStartPitch * CGFloat(1.0 - ease)
+            let heading = spinStartHeading * (1.0 - ease)
 
-            // MKMapCamera requires longitude in [-180, 180]; wrap the accumulated value.
             var wrappedLon = lon.truncatingRemainder(dividingBy: 360)
-            if wrappedLon > 180  { wrappedLon -= 360 }
+            if wrappedLon > 180 { wrappedLon -= 360 }
             if wrappedLon < -180 { wrappedLon += 360 }
 
             let camera = MKMapCamera(
                 lookingAtCenter: CLLocationCoordinate2D(latitude: lat, longitude: wrappedLon),
                 fromDistance: max(distance, 1_000_000),
-                pitch: 0,
-                heading: 0
+                pitch: pitch,
+                heading: heading
             )
             mapView.setCamera(camera, animated: false)
 
             guard t >= 1.0 else { return }
-            spinTimer?.invalidate()
-            spinTimer = nil
+            let targetCode = spinTargetCode
+            cancelSpin(restoreInteraction: true)
             updateOverlayDetailIfNeeded(on: mapView)
-            appState.selectCountry(code: spinTargetCode)
+            appState.selectCountry(code: targetCode)
             refreshOverlayColors(on: mapView)
             appState.diceSpinTarget = nil
             lastDiceSpinTarget = nil
         }
 
-        private var isSpinning: Bool { spinTimer != nil }
+        private var isSpinning: Bool { spinDisplayLink != nil }
 
         // MARK: - Tap handling
 
@@ -299,11 +359,9 @@ struct CountryMapView: UIViewRepresentable {
             let coordinate = mapView.convert(recognizer.location(in: mapView), toCoordinateFrom: mapView)
             let tappedISO = hitTest(mapPoint: MKMapPoint(coordinate))
 
-            Task { @MainActor in
-                appState.selectCountry(code: tappedISO == appState.selectedCountryCode ? nil : tappedISO)
-                if appState.selectedCountryCode != nil { onCountryTapped() }
-                refreshOverlayColors(on: mapView)
-            }
+            appState.selectCountry(code: tappedISO == appState.selectedCountryCode ? nil : tappedISO)
+            if appState.selectedCountryCode != nil { onCountryTapped() }
+            refreshOverlayColors(on: mapView)
         }
 
         private func hitTest(mapPoint: MKMapPoint) -> String? {
@@ -312,9 +370,15 @@ struct CountryMapView: UIViewRepresentable {
 
             for overlay in currentLevelOverlays {
                 let rect = overlay.boundingMapRect
-                guard rect.contains(mapPoint),
-                      let renderer = rendererCache[ObjectIdentifier(overlay)],
-                      renderer.path?.contains(renderer.point(for: mapPoint)) == true else { continue }
+                guard rect.contains(mapPoint) else { continue }
+                let matches: Bool
+                if let renderer = rendererCache[ObjectIdentifier(overlay)], let path = renderer.path {
+                    matches = path.contains(renderer.point(for: mapPoint))
+                } else {
+                    // Fallback when MapKit hasn't created a renderer for this overlay yet.
+                    matches = CountryGeometry.contains(mapPoint, in: overlay)
+                }
+                guard matches else { continue }
                 let area = CountryGeometry.area(of: rect)
                 if area < bestArea {
                     bestArea = area
@@ -324,55 +388,62 @@ struct CountryMapView: UIViewRepresentable {
             return bestISO
         }
 
-        func loadGeoJSON(into map: MKMapView) {
+        // MARK: - Loading pre-baked LOD archive
+
+        func loadInitialArchive(into map: MKMapView) {
             geometryTask = Task { @MainActor [weak self, weak map] in
                 do {
-                    guard let url = Bundle.main.url(forResource: "world-countries", withExtension: "geojson")
-                            ?? Bundle.main.url(forResource: "world-countries", withExtension: "geo.json") else {
-                        throw CocoaError(.fileNoSuchFile)
-                    }
-                    let prepared = try await CountryOverlayStore.shared.load(from: url)
+                    async let metadataTask = CountryLODArchive.loadMetadata()
+                    async let level0Task = CountryLODArchive.loadLevel(0)
+                    let (metadata, overlays0) = try await (metadataTask, level0Task)
                     guard !Task.isCancelled, let self, let map else { return }
 
-                    detailLevels = prepared.levels
-                    levelTolerances = prepared.tolerances
-                    currentLevel = desiredLevel(for: map) ?? 0
+                    metaByISO = metadata.metaByISO
+                    levelTolerances = metadata.tolerances
+                    levelOverlays[0] = overlays0
+                    levelOverlaysByISO[0] = indexOverlays(overlays0)
+                    currentLevel = 0
                     categoryByISO3 = Self.buildCategoryLookup(from: appState)
                     lastVisaSignature = Self.visaSignature(for: appState)
                     lastVisitSignature = nil
                     isLoadingGeometry = false
 
-                    // Keep native place labels above the opaque country fills.
-                    map.addOverlays(detailLevels[currentLevel], level: .aboveRoads)
+                    map.addOverlays(overlays0, level: .aboveRoads)
                     refreshOverlayColors(on: map)
                     handleDiceSpinTargetIfNeeded(appState.diceSpinTarget, in: map)
                     onGeometryLoaded()
+
+                    // Pre-warm LOD 1 quietly for snappy initial zoom-in.
+                    ensureLevelLoaded(1, for: map, activateWhenReady: false)
                 } catch {
                     guard !Task.isCancelled, let self, let map else { return }
                     isLoadingGeometry = false
-                    Self.logger.error("GeoJSON load error: \(error.localizedDescription)")
+                    Self.logger.error("LOD archive load error: \(error.localizedDescription)")
                     handleDiceSpinTargetIfNeeded(appState.diceSpinTarget, in: map)
                     onGeometryLoaded()
                 }
             }
         }
 
-        /// Walks common property keys to find an ISO 3166-1 alpha-3 country code.
-        nonisolated static func extractISO3(from propertiesData: Data?) -> String? {
-            guard let data = propertiesData,
-                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-            for key in ["ISO_A3", "ISO3166-1-Alpha-3", "iso_a3", "ADM0_A3", "id", "ISO3"] {
-                if let value = json[key] as? String, value.count == 3, value != "-99" {
-                    return value.uppercased()
+        private func ensureLevelLoaded(_ level: Int, for map: MKMapView, activateWhenReady: Bool) {
+            guard levelOverlays[level] == nil, lodLoadTasks[level] == nil else { return }
+            lodLoadTasks[level] = Task { @MainActor [weak self, weak map] in
+                defer { self?.lodLoadTasks.removeValue(forKey: level) }
+                do {
+                    let overlays = try await CountryLODArchive.loadLevel(level)
+                    guard !Task.isCancelled, let self, let map else { return }
+                    self.levelOverlays[level] = overlays
+                    self.levelOverlaysByISO[level] = self.indexOverlays(overlays)
+                    if activateWhenReady, self.desiredLevel(for: map) == level {
+                        self.activateLevel(level, on: map)
+                    }
+                } catch {
+                    Self.logger.error("Failed loading LOD \(level): \(error.localizedDescription)")
                 }
             }
-            switch json["name"] as? String {
-            case "France": return "FRA"
-            case "Norway": return "NOR"
-            case "Kosovo": return "XKX"
-            default: return nil
-            }
         }
+
+        // MARK: - Overlay coloring
 
         func refreshOverlayColors(on map: MKMapView) {
             guard !isLoadingGeometry else { return }
@@ -403,18 +474,20 @@ struct CountryMapView: UIViewRepresentable {
             if visitDataChanged {
                 lastVisitSignature = visitSignature
                 let newVisited = appState.visitedCountryCodes
-                let visitedChanged = newVisited != visitedCodes
-                visitedCodes = newVisited
-                if visitedChanged { refreshVisitedAnnotations(on: map) }
+                if newVisited != visitedCodes {
+                    diffVisitedAnnotations(from: visitedCodes, to: newVisited, on: map)
+                    visitedCodes = newVisited
+                }
             }
 
             if !codesToRedraw.isEmpty {
-                for overlay in map.overlays {
-                    guard let iso = (overlay as? MKShape)?.title,
-                          codesToRedraw.contains(iso),
-                          let renderer = rendererCache[ObjectIdentifier(overlay)] else { continue }
-                    apply(renderer: renderer, for: overlay)
-                    renderer.setNeedsDisplay()
+                let byISO = levelOverlaysByISO[currentLevel] ?? [:]
+                for iso in codesToRedraw {
+                    for overlay in byISO[iso] ?? [] {
+                        guard let renderer = rendererCache[ObjectIdentifier(overlay)] else { continue }
+                        apply(renderer: renderer, for: overlay)
+                        renderer.setNeedsDisplay()
+                    }
                 }
             }
 
@@ -435,33 +508,35 @@ struct CountryMapView: UIViewRepresentable {
             let iso = (overlay as? MKShape)?.title ?? nil
             let category = iso.flatMap { categoryByISO3[$0] } ?? .visaRequired
             let isSelected = iso != nil && iso == appState.selectedCountryCode
-            // The selection outline is a separate overlay drawn above every fill
-            // (see `rebuildSelectionHighlight`), so all fills share the same thin border.
             renderer.fillColor = Self.fillColors[category]?.withAlphaComponent(isSelected ? 1.0 : 0.85)
             renderer.strokeColor = Self.borderColor
             renderer.lineWidth = 0.5
         }
 
-        /// Rebuilds the amber "visited" badges pinned at each visited country's centroid.
-        private func refreshVisitedAnnotations(on map: MKMapView) {
-            if !visitedAnnotations.isEmpty {
-                map.removeAnnotations(visitedAnnotations)
-                visitedAnnotations.removeAll()
+        /// Incrementally adds/removes only changed visited annotations (zero full rebuilds).
+        private func diffVisitedAnnotations(from oldCodes: Set<String>, to newCodes: Set<String>, on map: MKMapView) {
+            let removed = oldCodes.subtracting(newCodes)
+            let added = newCodes.subtracting(oldCodes)
+
+            if !removed.isEmpty {
+                let toRemove = removed.compactMap { visitedAnnotationsByCode.removeValue(forKey: $0) }
+                if !toRemove.isEmpty { map.removeAnnotations(toRemove) }
             }
-            for code in visitedCodes {
+
+            var toAdd: [VisitedAnnotation] = []
+            for code in added {
                 guard let coordinate = centroid(for: code) else { continue }
                 let annotation = VisitedAnnotation()
                 annotation.coordinate = coordinate
                 annotation.title = code
-                visitedAnnotations.append(annotation)
+                visitedAnnotationsByCode[code] = annotation
+                toAdd.append(annotation)
             }
-            map.addAnnotations(visitedAnnotations)
+            if !toAdd.isEmpty { map.addAnnotations(toAdd) }
         }
 
         // MARK: - Level of detail switching
 
-        /// Coarsest level that keeps simplification error under `maxToleranceInPoints`,
-        /// with hysteresis so the level only coarsens once it is clearly over-detailed.
         private func desiredLevel(for map: MKMapView) -> Int? {
             guard !levelTolerances.isEmpty, map.bounds.width > 0 else { return nil }
             let mapPointsPerPoint = map.visibleMapRect.size.width / Double(map.bounds.width)
@@ -477,33 +552,61 @@ struct CountryMapView: UIViewRepresentable {
         }
 
         private func updateOverlayDetailIfNeeded(on map: MKMapView) {
-            guard !detailLevels.isEmpty,
+            guard !levelTolerances.isEmpty,
                   let next = desiredLevel(for: map),
                   next != currentLevel else { return }
 
-            retireWorkItem?.cancel()
-            if let retiring = retiringLevel, retiring != next {
-                removeOverlays(detailLevels[retiring], from: map)
+            guard levelOverlays[next] != nil else {
+                ensureLevelLoaded(next, for: map, activateWhenReady: true)
+                return
             }
-            let nextAlreadyOnMap = retiringLevel == next
+            activateLevel(next, on: map)
+        }
+
+        private func activateLevel(_ next: Int, on map: MKMapView) {
+            guard let nextOverlays = levelOverlays[next], next != currentLevel else { return }
+
+            retireWorkItem?.cancel()
+            // Remove any stale retiring level before swapping to avoid z-order inversion or double-alpha stacking.
+            if let retiring = retiringLevel, let oldOverlays = levelOverlays[retiring], retiring != next {
+                removeOverlays(oldOverlays, from: map)
+                retiringLevel = nil
+            }
+
             let previous = currentLevel
+            let wasRetiringNext = (retiringLevel == next)
             currentLevel = next
 
-            // Add the new level before removing the old one so the country fills
-            // stay visible during the swap.
-            if !nextAlreadyOnMap {
-                map.addOverlays(detailLevels[next], level: .aboveRoads)
+            if !wasRetiringNext {
+                map.addOverlays(nextOverlays, level: .aboveRoads)
+            }
+            // Refresh colors for the new level's overlays in case visas changed while inactive.
+            for overlay in nextOverlays {
+                if let renderer = rendererCache[ObjectIdentifier(overlay)] {
+                    apply(renderer: renderer, for: overlay)
+                    renderer.setNeedsDisplay()
+                }
             }
             rebuildSelectionHighlight(on: map)
 
-            retiringLevel = previous
-            let work = DispatchWorkItem { [weak self, weak map] in
-                guard let self, let map, let retiring = self.retiringLevel else { return }
-                self.removeOverlays(self.detailLevels[retiring], from: map)
-                self.retiringLevel = nil
+            if wasRetiringNext {
+                // Previous level was on top; remove it immediately to preserve clean z-order.
+                if let prevOverlays = levelOverlays[previous] {
+                    removeOverlays(prevOverlays, from: map)
+                }
+                retiringLevel = nil
+            } else {
+                retiringLevel = previous
+                let work = DispatchWorkItem { [weak self, weak map] in
+                    guard let self, let map, let retiring = self.retiringLevel else { return }
+                    if let oldOverlays = self.levelOverlays[retiring] {
+                        self.removeOverlays(oldOverlays, from: map)
+                    }
+                    self.retiringLevel = nil
+                }
+                retireWorkItem = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + retireDelay, execute: work)
             }
-            retireWorkItem = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + retireDelay, execute: work)
         }
 
         private func removeOverlays(_ overlays: [MKOverlay], from map: MKMapView) {
@@ -515,31 +618,31 @@ struct CountryMapView: UIViewRepresentable {
 
         // MARK: - Selection highlight
 
-        /// Draws the selected country's outline above all fills but below native labels,
-        /// using the geometry of the current detail level.
         private func rebuildSelectionHighlight(on map: MKMapView) {
             if !highlightOverlays.isEmpty {
                 map.removeOverlays(highlightOverlays)
                 highlightOverlays.removeAll()
             }
 
-            guard let code = appState.selectedCountryCode else { return }
+            guard let code = appState.selectedCountryCode,
+                  let matching = levelOverlaysByISO[currentLevel]?[code] else { return }
 
-            let polygons = overlays(for: code, in: currentLevelOverlays).flatMap(Self.polygons(of:))
+            let polygons = matching.flatMap(Self.polygons(of:))
             guard !polygons.isEmpty else { return }
 
             var rings: [MKPolyline] = []
             for polygon in polygons {
                 for ring in [polygon] + (polygon.interiorPolygons ?? []) {
-                    rings.append(MKPolyline(points: ring.points(), count: ring.pointCount))
+                    if ring.pointCount >= 2 {
+                        rings.append(MKPolyline(points: ring.points(), count: ring.pointCount))
+                    }
                 }
             }
+            guard !rings.isEmpty else { return }
             highlightOverlays = [SelectionGlowOverlay(rings), SelectionLineOverlay(rings)]
-
             map.addOverlays(highlightOverlays, level: .aboveRoads)
         }
 
-        /// Signature of only the data that affects overlay fill color.
         static func visaSignature(for appState: AppState) -> Int {
             var hasher = Hasher()
             hasher.combine(appState.dataRevision)
@@ -559,24 +662,22 @@ struct CountryMapView: UIViewRepresentable {
             return hasher.finalize()
         }
 
-        /// Signature of only the data that affects the "visited" annotations.
         static func visitSignature(for appState: AppState) -> Int {
             var hasher = Hasher()
             hasher.combine(appState.dataRevision)
-            for visit in appState.data.visits {
-                hasher.combine(visit.countryCode)
+            hasher.combine(appState.visitedCountryCodes.count)
+            for code in appState.visitedCountryCodes.sorted() {
+                hasher.combine(code)
             }
             return hasher.finalize()
         }
 
         static func buildCategoryLookup(from appState: AppState) -> [String: VisaCategory] {
-            let countryCodes = Set(appState.countries.map(\.code))
-                .union(appState.data.defaultVisas.map(\.countryCode))
-                .union(appState.data.personalVisas.map(\.countryCode))
-                .union(VisaCoverage.schengenCountryCodes)
-            return Dictionary(uniqueKeysWithValues: countryCodes.map {
-                ($0, appState.visaCategory(for: $0))
-            })
+            var lookup = appState.eligibilityByCode.mapValues(\.category)
+            for code in VisaCoverage.schengenCountryCodes where lookup[code] == nil {
+                lookup[code] = appState.visaCategory(for: code)
+            }
+            return lookup
         }
 
         // MARK: MKMapViewDelegate
@@ -632,5 +733,4 @@ struct CountryMapView: UIViewRepresentable {
     }
 }
 
-/// Marker identifying a country the user has visited (kept distinct from other annotations).
 final class VisitedAnnotation: MKPointAnnotation {}

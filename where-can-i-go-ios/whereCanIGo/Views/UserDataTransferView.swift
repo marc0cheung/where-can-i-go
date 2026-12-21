@@ -2,13 +2,16 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct ExportDataView: View {
-    @EnvironmentObject private var appState: AppState
+    @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
-    @ObservedObject var service: UserDataTransferService
+    let service: UserDataTransferService
+
     @State private var options = UserDataTransferService.ExportOptions()
     @State private var isPreparing = false
     @State private var showExporter = false
-    @State private var result: UserDataExportResult?
+    @State private var showIdentityWarning = false
+    @State private var exportDocument: UserDataBackupDocument?
+    @State private var skippedFileNames: [String] = []
     @State private var exportCompleted = false
     @State private var notice: TransferNotice?
     @State private var hasSharingIdentity = false
@@ -51,9 +54,9 @@ struct ExportDataView: View {
                         }
                     }
                 }
-                if exportCompleted, let result, !result.skippedFileNames.isEmpty {
+                if exportCompleted, !skippedFileNames.isEmpty {
                     Section("export.skipped.title") {
-                        ForEach(Array(result.skippedFileNames.enumerated()), id: \.offset) { _, name in
+                        ForEach(Array(skippedFileNames.enumerated()), id: \.offset) { _, name in
                             Text(verbatim: name)
                         }
                     }
@@ -73,17 +76,25 @@ struct ExportDataView: View {
                             .accessibilityLabel("export.preparing")
                     } else {
                         Button("export.action") {
-                            exportCompleted = false
-                            result = nil
-                            isPreparing = true
+                            if options.includeSharingIdentity {
+                                showIdentityWarning = true
+                            } else {
+                                startExport()
+                            }
                         }
                         .disabled(isBusy)
                     }
                 }
             }
+            .alert("Export Private Signing Key?", isPresented: $showIdentityWarning) {
+                Button("Export Anyway", role: .destructive) { startExport() }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("This backup will contain your sharing identity in plain text without a password. Store it somewhere private and never share it with others.")
+            }
             .fileExporter(
                 isPresented: $showExporter,
-                document: result.map { UserDataBackupDocument(backup: $0.backup) },
+                document: exportDocument,
                 contentType: .json,
                 defaultFilename: UserDataBackupDocument.defaultFileName(),
                 onCompletion: finishExport
@@ -93,31 +104,51 @@ struct ExportDataView: View {
                 defer { isPreparing = false }
                 do {
                     try Task.checkCancellation()
-                    result = try service.makeBackup(options: options)
+                    let built = try await service.makeBackup(options: options)
+                    try Task.checkCancellation()
+                    skippedFileNames = built.result.skippedFileNames
+                    exportDocument = UserDataBackupDocument(encodedData: built.encodedData)
                     showExporter = true
                 } catch is CancellationError {
-                    // A cancelled export closes quietly.
+                    return
                 } catch {
                     notice = TransferNotice(title: "export.error.title", message: error.localizedDescription)
                 }
             }
-            .alert(item: $notice) { notice in
-                Alert(title: Text(notice.title), message: Text(verbatim: notice.message),
-                      dismissButton: .default(Text("OK")))
+            .alert(
+                notice?.title ?? "",
+                isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })
+            ) {
+                Button("OK", role: .cancel) { notice = nil }
+            } message: {
+                Text(verbatim: notice?.message ?? "")
             }
             .task {
-                hasSharingIdentity = (try? SharingIdentity.currentKey()) != nil
+                do {
+                    hasSharingIdentity = try SharingIdentity.currentKey() != nil
+                } catch {
+                    hasSharingIdentity = false
+                }
             }
         }
         .interactiveDismissDisabled(isBusy)
     }
 
+    private func startExport() {
+        exportCompleted = false
+        skippedFileNames = []
+        exportDocument = nil
+        isPreparing = true
+    }
+
     private func finishExport(_ completion: Result<URL, Error>) {
+        // Drop the pre-encoded backup bytes (which may include raw private key + media) immediately.
+        exportDocument = nil
         switch completion {
         case .success:
             exportCompleted = true
             var message = String(localized: "export.success.message")
-            if let result, !result.skippedFileNames.isEmpty {
+            if !skippedFileNames.isEmpty {
                 message += "\n\n" + String(localized: "export.skipped.title")
             }
             notice = TransferNotice(title: "export.success.title", message: message)
@@ -129,10 +160,11 @@ struct ExportDataView: View {
 }
 
 struct ImportPreviewView: View {
-    @EnvironmentObject private var appState: AppState
+    @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
-    @ObservedObject var service: UserDataTransferService
+    let service: UserDataTransferService
     let backup: UserDataBackup
+
     @State private var mode: UserDataImportMode = .merge
     @State private var initialized = false
     @State private var summary: UserDataRestoreSummary?
@@ -177,7 +209,7 @@ struct ImportPreviewView: View {
                     case .merge: Text("import.merge.note")
                     }
                 }
-                if !details.includesVisaAttachments {
+                if details.personalVisaCount > 0 && !details.includesVisaAttachments {
                     Section {
                         Text("import.attachmentsNotIncluded.note")
                             .foregroundStyle(.secondary)
@@ -222,37 +254,53 @@ struct ImportPreviewView: View {
             .centeredNavigationTitle("Import Data")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("Cancel") { dismiss() }
-                        .disabled(isBusy || didImport)
+                    if didImport {
+                        Button("Done") { dismiss() }
+                    } else {
+                        Button("Cancel") { dismiss() }
+                            .disabled(isBusy)
+                    }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     if isImporting {
                         ProgressView()
                             .accessibilityLabel("import.progress")
-                    } else {
+                    } else if !didImport {
                         Button("import.action") {
                             switch mode {
                             case .replace: showReplaceConfirmation = true
                             case .merge: isImporting = true
                             }
                         }
-                        .disabled(isBusy || didImport || summary == nil)
+                        .disabled(isBusy || summary == nil)
                     }
                 }
             }
-            .onAppear {
-                guard !initialized else { return }
-                initialized = true
-                mode = appState.data.personalVisas.isEmpty
-                    && appState.data.visits.isEmpty
-                    && appState.data.plannedTrips.isEmpty ? .replace : .merge
-                refreshPreview()
+            .task {
+                if !initialized {
+                    initialized = true
+                    let bundled = appState.bundledDefaultVisas(for: appState.data.passportCode)
+                    let isDefaultPolicies = appState.data.defaultVisas == bundled
+                    let isEmptyDevice = appState.data.personalVisas.isEmpty
+                        && appState.data.visits.isEmpty
+                        && appState.data.plannedTrips.isEmpty
+                        && service.friendCount == 0
+                        && isDefaultPolicies
+                    let initialMode: UserDataImportMode = isEmptyDevice ? .replace : .merge
+                    if mode != initialMode {
+                        mode = initialMode
+                    } else {
+                        await refreshPreview()
+                    }
+                }
             }
-            .onChange(of: mode) { _, _ in refreshPreview() }
+            .onChange(of: mode) { _, _ in
+                Task { await refreshPreview() }
+            }
             .onChange(of: appState.dataRevision) { _, _ in
                 guard !isBusy, !didImport else { return }
                 showReplaceConfirmation = false
-                refreshPreview()
+                Task { await refreshPreview() }
             }
             .alert("import.replace.confirm.title", isPresented: $showReplaceConfirmation) {
                 Button("import.mode.replace", role: .destructive) { isImporting = true }
@@ -272,25 +320,30 @@ struct ImportPreviewView: View {
                     }.joined(separator: "\n")
                     notice = TransferNotice(title: "import.success.title", message: message)
                 } catch is CancellationError {
-                    // The service checks cancellation before committing any data.
+                    return
                 } catch {
-                    refreshPreview()
+                    await refreshPreview()
                     notice = TransferNotice(title: "import.error.title", message: error.localizedDescription)
                 }
             }
-            .alert(item: $notice) { notice in
-                Alert(title: Text(notice.title), message: Text(verbatim: notice.message),
-                      dismissButton: .default(Text("OK")) {
-                          if didImport { dismiss() }
-                      })
+            .alert(
+                notice?.title ?? "",
+                isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })
+            ) {
+                Button("OK", role: .cancel) {
+                    notice = nil
+                    if didImport { dismiss() }
+                }
+            } message: {
+                Text(verbatim: notice?.message ?? "")
             }
         }
-        .interactiveDismissDisabled(isBusy || didImport)
+        .interactiveDismissDisabled(isBusy)
     }
 
-    private func refreshPreview() {
+    private func refreshPreview() async {
         do {
-            summary = try service.preview(backup, mode: mode)
+            summary = try await service.preview(backup, mode: mode)
         } catch {
             summary = nil
             notice = TransferNotice(title: "import.error.title", message: error.localizedDescription)

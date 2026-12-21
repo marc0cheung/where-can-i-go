@@ -7,11 +7,12 @@ struct BundledPolicyUpdatedNote: View {
         case leading
     }
 
-    @EnvironmentObject private var appState: AppState
+    @Environment(\.locale) private var locale
+    let updatedAt: Date?
     var style: Style = .leading
 
     var body: some View {
-        if let updatedAt = appState.bundledEntryPolicyUpdatedAt {
+        if let updatedAt {
             let message = Text("Bundled entry policies last updated: \(formattedDate(updatedAt))")
             switch style {
             case .footer:
@@ -37,7 +38,6 @@ struct BundledPolicyUpdatedNote: View {
     }
 
     private func formattedDate(_ date: Date) -> String {
-        let locale = Locale.current.language.languageCode == .english ? Locale(identifier: "en_GB") : .current
-        return date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: locale, timeZone: .gmt))
+        date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: locale))
     }
 }

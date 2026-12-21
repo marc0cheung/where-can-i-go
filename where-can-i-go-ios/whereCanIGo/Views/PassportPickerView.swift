@@ -1,18 +1,26 @@
 import SwiftUI
 
 struct PassportPickerView: View {
-    @EnvironmentObject var appState: AppState
+    @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let isFirstLaunch: Bool
     var initialCode: String? = nil
     var onSelect: ((String) -> Void)? = nil
     @State private var search: String = ""
-    @State private var selectedCode: String = "HKG"
+    @State private var selectedCode: String
     @State private var showsTravelWarning = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var saveError: String?
 
-    private let supportedPassportCodes: Set<String> = ["CHN", "HKG", "MAC", "TWN"]
+    private static let supportedPassportCodes = Set(CountryRepository.supportedPassportCodes)
+
+    init(isFirstLaunch: Bool, initialCode: String? = nil, onSelect: ((String) -> Void)? = nil) {
+        self.isFirstLaunch = isFirstLaunch
+        self.initialCode = initialCode
+        self.onSelect = onSelect
+        _selectedCode = State(initialValue: initialCode ?? "HKG")
+    }
 
     var body: some View {
         NavigationStack {
@@ -36,7 +44,7 @@ struct PassportPickerView: View {
                 } else if showsTravelWarning {
                     ToolbarItem(placement: .topBarLeading) {
                         Button {
-                            withAnimation(.smooth) { showsTravelWarning = false }
+                            withAnimation(reduceMotion ? nil : .smooth) { showsTravelWarning = false }
                         } label: {
                             Image(systemName: "chevron.left")
                         }
@@ -45,7 +53,12 @@ struct PassportPickerView: View {
                 }
             }
         }
-        .onAppear { selectedCode = initialCode ?? appState.data.passportCode }
+        .onAppear {
+            if initialCode == nil {
+                selectedCode = appState.data.passportCode
+            }
+        }
+        .optionalErrorAlert($saveError, title: "Couldn't Save Passport")
     }
 
     private var pickerPage: some View {
@@ -63,12 +76,11 @@ struct PassportPickerView: View {
             CapsuleSearchField(text: $search)
                 .padding(.horizontal)
 
+            let filtered = appState.countries.filtered(matching: search)
+            let partitioned = partition(filtered)
             List {
-                let countries = appState.countries.filtered(matching: search)
-                passportSection("Supported Passports",
-                                countries: countries.filter { supportedPassportCodes.contains($0.code) })
-                passportSection("More to come…",
-                                countries: countries.filter { !supportedPassportCodes.contains($0.code) })
+                passportSection("Supported Passports", countries: partitioned.supported)
+                passportSection("More to come…", countries: partitioned.upcoming)
             }
             .listStyle(.plain)
 
@@ -76,10 +88,15 @@ struct PassportPickerView: View {
                 if let onSelect {
                     onSelect(selectedCode)
                 } else if isFirstLaunch {
-                    withAnimation(.smooth) { showsTravelWarning = true }
+                    withAnimation(reduceMotion ? nil : .smooth) { showsTravelWarning = true }
                     return
                 } else {
-                    appState.completePassportSelection(selectedCode)
+                    do {
+                        try appState.completePassportSelection(selectedCode)
+                    } catch {
+                        saveError = error.localizedDescription
+                        return
+                    }
                 }
                 if !isFirstLaunch { dismiss() }
             } label: {
@@ -89,14 +106,25 @@ struct PassportPickerView: View {
             }
             .buttonStyle(.glassProminent)
             .controlSize(.large)
-            .tint(.black)
-            .disabled(!supportedPassportCodes.contains(selectedCode))
+            .disabled(!Self.supportedPassportCodes.contains(selectedCode))
             .padding()
         }
         .background(Color(.systemBackground))
     }
 
-    /// First-launch only: shown after a passport is chosen, before the app opens.
+    private func partition(_ countries: [Country]) -> (supported: [Country], upcoming: [Country]) {
+        var supported: [Country] = []
+        var upcoming: [Country] = []
+        for country in countries {
+            if Self.supportedPassportCodes.contains(country.code) {
+                supported.append(country)
+            } else {
+                upcoming.append(country)
+            }
+        }
+        return (supported, upcoming)
+    }
+
     private var travelWarningPage: some View {
         VStack(spacing: 0) {
             ScrollView {
@@ -120,7 +148,11 @@ struct PassportPickerView: View {
             }
 
             Button {
-                appState.completePassportSelection(selectedCode)
+                do {
+                    try appState.completePassportSelection(selectedCode)
+                } catch {
+                    saveError = error.localizedDescription
+                }
             } label: {
                 Text("I Understand")
                     .font(.headline)
@@ -128,7 +160,6 @@ struct PassportPickerView: View {
             }
             .buttonStyle(.glassProminent)
             .controlSize(.large)
-            .tint(.black)
             .padding()
         }
         .background(Color(.systemBackground))
@@ -138,32 +169,32 @@ struct PassportPickerView: View {
     private func passportSection(_ title: LocalizedStringKey, countries: [Country]) -> some View {
         if !countries.isEmpty {
             Section {
-                Text(title)
-                    .font(.headline)
-                    .foregroundStyle(.secondary)
-                    .padding(.top, 16)
-                    .listRowSeparator(.hidden)
-                    .accessibilityAddTraits(.isHeader)
-
                 ForEach(countries, id: \.code) { country in
                     passportRow(country)
                 }
+            } header: {
+                Text(title)
+                    .font(.headline)
+                    .foregroundStyle(.secondary)
+                    .textCase(nil)
             }
         }
     }
 
     private func passportRow(_ country: Country) -> some View {
-        let isSupported = supportedPassportCodes.contains(country.code)
+        let isSupported = Self.supportedPassportCodes.contains(country.code)
+        let isSelected = country.code == selectedCode
         return Button {
             selectedCode = country.code
         } label: {
             HStack {
                 Text(country.flag)
-                Text(country.localizedName())
+                    .accessibilityHidden(true)
+                Text(verbatim: country.localizedName())
                 Spacer()
-                if country.code == selectedCode {
+                if isSelected {
                     Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(Color.accentColor)
                 }
             }
             .contentShape(Rectangle())
@@ -171,6 +202,7 @@ struct PassportPickerView: View {
         .buttonStyle(.plain)
         .disabled(!isSupported)
         .opacity(isSupported ? 1 : 0.45)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityHint(isSupported ? Text("") : Text("Entry-policy data is not available for this passport."))
     }
 }

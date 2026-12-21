@@ -1,9 +1,8 @@
 import SwiftUI
 
 /// A compact floating card shown when the user taps a country on the map.
-/// Displays the country flag, name, visa category, duration, and a dismiss button.
 struct CountryDetailCard: View {
-    @EnvironmentObject var appState: AppState
+    @Environment(AppState.self) private var appState
     @Environment(\.openURL) private var openURL
     @AppStorage(SearchEngine.storageKey) private var searchEngine: SearchEngine = .google
     let countryCode: String
@@ -13,14 +12,14 @@ struct CountryDetailCard: View {
     let onShowPolicy: () -> Void
 
     private var hasPlans: Bool {
-        appState.data.plannedTrips.contains { $0.countryCode == countryCode }
+        appState.plannedTripsByCountry[countryCode] != nil
     }
 
     private func duration(for eligibility: VisaEligibility) -> String? {
         if let personal = eligibility.sourceVisa {
             return personal.duration
         }
-        return appState.data.defaultVisas.first(where: { $0.countryCode == countryCode })?.duration
+        return appState.defaultVisasByCode[countryCode]?.duration
     }
 
     private func startAdding(_ pendingCode: ReferenceWritableKeyPath<AppState, String?>, in tab: PanelTab) {
@@ -34,10 +33,10 @@ struct CountryDetailCard: View {
         HStack(spacing: 14) {
             Text(country?.flag ?? "🏳️")
                 .font(.system(size: 44))
+                .accessibilityHidden(true)
 
-            // Info
             VStack(alignment: .leading, spacing: 3) {
-                Text(country?.localizedName() ?? countryCode)
+                Text(verbatim: country?.localizedName() ?? countryCode)
                     .font(.title3.bold())
                     .foregroundStyle(.white)
 
@@ -53,7 +52,7 @@ struct CountryDetailCard: View {
                 }
 
                 if let dur = duration(for: eligibility), !dur.isEmpty {
-                    Text(dur)
+                    Text(verbatim: dur)
                         .font(.subheadline)
                         .foregroundStyle(.white.opacity(0.6))
                 }
@@ -97,12 +96,10 @@ struct CountryDetailCard: View {
                         Label("Log a Visit", systemImage: "mappin.and.ellipse")
                     }
 
-                    if eligibility.category == .visaRequired {
-                        Button {
-                            startAdding(\.pendingAddVisaCountryCode, in: .myVisas)
-                        } label: {
-                            Label("Add Visa", systemImage: "doc.badge.plus")
-                        }
+                    Button {
+                        startAdding(\.pendingAddVisaCountryCode, in: .myVisas)
+                    } label: {
+                        Label("Add Visa", systemImage: "doc.badge.plus")
                     }
 
                     Button {
@@ -145,12 +142,8 @@ struct CountryDetailCard: View {
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 16)
-        .background {
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(.black.opacity(0.82))
-                .shadow(color: .black.opacity(0.35), radius: 16, x: 0, y: 6)
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .background(.black.opacity(0.82), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .shadow(color: .black.opacity(0.35), radius: 16, x: 0, y: 6)
         .padding(.horizontal, 16)
     }
 }

@@ -29,7 +29,14 @@ URL:
   https://raw.githubusercontent.com/datasets/geo-countries/master/data/countries.geojson
 
 Save as:
-  Resources/world-countries.geojson
+Place the raw Natural Earth GeoJSON at:
+  where-can-i-go-ios/DataSource/world-countries.geojson
+
+Then run:
+  python3 scripts/generate_world_lod.py
+
+This generates the bundled binary archive:
+  where-can-i-go-ios/whereCanIGo/Resources/world-countries.lodbin
 
 The current bundled file is about 14.6 MB and contains ISO 3166-1 alpha-3 codes
 under "ISO3166-1-Alpha-3". CountryMapView also accepts legacy "ISO_A3" keys.

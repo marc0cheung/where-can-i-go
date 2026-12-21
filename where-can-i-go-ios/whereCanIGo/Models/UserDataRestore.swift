@@ -8,7 +8,7 @@
 import Foundation
 
 /// How an imported backup is applied to local data.
-enum UserDataImportMode: String, Codable, CaseIterable, Identifiable {
+nonisolated enum UserDataImportMode: String, Codable, CaseIterable, Identifiable, Sendable {
     /// Overwrite this device's data with the file.
     case replace
     /// Keep this device's data; only add records whose IDs don't exist yet.
@@ -18,7 +18,7 @@ enum UserDataImportMode: String, Codable, CaseIterable, Identifiable {
 }
 
 /// Result of an import. For `.replace`, "added" means "imported".
-struct UserDataRestoreSummary: Equatable {
+nonisolated struct UserDataRestoreSummary: Equatable, Sendable {
     var mode: UserDataImportMode
     var personalVisasAdded: Int = 0
     var personalVisasSkipped: Int = 0

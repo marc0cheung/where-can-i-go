@@ -1,9 +1,9 @@
-import Foundation
-import Combine
 import CryptoKit
+import Foundation
+import OSLog
 
 @MainActor
-final class UserDataTransferService: ObservableObject {
+final class UserDataTransferService {
     nonisolated struct ExportOptions: Sendable {
         var includeProfilePhoto = false
         var includeVisaAttachments = false
@@ -14,6 +14,7 @@ final class UserDataTransferService: ObservableObject {
     private let appState: AppState
     private let profileStore: UserProfileStore
     private let friendStore: FriendStore
+    private static let logger = Logger(subsystem: "com.marcocheung.whereCanIGo", category: "UserDataTransfer")
 
     init(appState: AppState, profileStore: UserProfileStore, friendStore: FriendStore) {
         self.appState = appState
@@ -23,75 +24,102 @@ final class UserDataTransferService: ObservableObject {
 
     var friendCount: Int { friendStore.friends.count }
 
-    func makeBackup(options: ExportOptions = ExportOptions()) throws -> UserDataExportResult {
+    /// Runs attachment disk I/O, SHA-256 hashing, and JSON encoding off `@MainActor`.
+    func makeBackup(options: ExportOptions = ExportOptions()) async throws -> (result: UserDataExportResult, encodedData: Data) {
         guard !profileStore.loadFailed else {
             throw TransferError.profileUnavailable
-        }
-        let data = appState.exportSnapshot()
-        let bundledDefaults = appState.bundledDefaultVisas(for: data.passportCode)
-        let attachmentLoader: ((PersonalVisa) throws -> [BackupFile])? = options.includeVisaAttachments
-            ? { try VisaAttachmentStore.exportAttachmentFiles(for: $0) } : nil
-        let photo = options.includeProfilePhoto ? try profileStore.exportPhotoFile() : nil
-        var identity: SharingIdentityRecord?
-        if options.includeSharingIdentity, let key = try SharingIdentity.currentKey() {
-            identity = SharingIdentityRecord(privateKey: key.rawRepresentation,
-                                             lastRevision: try SharingIdentity.lastRevision())
         }
         if options.includeFriends, friendStore.loadError != nil {
             throw TransferError.friendsUnavailable
         }
-        return try UserDataBackup.make(
-            from: data,
-            displayName: profileStore.exportDisplayName,
-            profilePhoto: photo,
-            attachmentLoader: attachmentLoader,
+        let data = appState.exportSnapshot()
+        let bundledDefaults = appState.bundledDefaultVisas(for: data.passportCode)
+        let displayName = profileStore.exportDisplayName
+        let profilePhoto = options.includeProfilePhoto ? try profileStore.exportPhotoFile() : nil
+        let friendsSnapshot = options.includeFriends ? friendStore.snapshot() : nil
+
+        return try await Self.buildAndEncodeBackup(
+            data: data,
+            displayName: displayName,
+            profilePhoto: profilePhoto,
+            includeVisaAttachments: options.includeVisaAttachments,
+            includeSharingIdentity: options.includeSharingIdentity,
             bundledDefaults: bundledDefaults,
-            sharingIdentity: identity,
-            friends: options.includeFriends ? friendStore.snapshot() : nil
+            friends: friendsSnapshot
         )
     }
 
-    func readBackup(from url: URL) async throws -> UserDataBackup {
-        let hasAccess = url.startAccessingSecurityScopedResource()
-        defer {
-            if hasAccess { url.stopAccessingSecurityScopedResource() }
+    @concurrent
+    private static func buildAndEncodeBackup(
+        data: AppData,
+        displayName: String?,
+        profilePhoto: BackupFile?,
+        includeVisaAttachments: Bool,
+        includeSharingIdentity: Bool,
+        bundledDefaults: [DefaultVisaEntry],
+        friends: [Friend]?
+    ) async throws -> (result: UserDataExportResult, encodedData: Data) {
+        let attachmentLoader: ((PersonalVisa) throws -> [BackupFile])? = includeVisaAttachments
+            ? { try VisaAttachmentStore.exportAttachmentFiles(for: $0) } : nil
+        var identity: SharingIdentityRecord?
+        if includeSharingIdentity, let key = try SharingIdentity.currentKey() {
+            identity = SharingIdentityRecord(privateKey: key.rawRepresentation,
+                                             lastRevision: try SharingIdentity.lastRevision())
         }
-        try Task.checkCancellation()
+        let result = try UserDataBackup.make(
+            from: data,
+            displayName: displayName,
+            profilePhoto: profilePhoto,
+            attachmentLoader: attachmentLoader,
+            bundledDefaults: bundledDefaults,
+            sharingIdentity: identity,
+            friends: friends
+        )
+        let encoded = try result.backup.encodedData()
+        return (result, encoded)
+    }
+
+    /// Reads, decodes, verifies media checksums, and validates structure completely off `@MainActor`.
+    func readBackup(from url: URL) async throws -> UserDataBackup {
         let limit = UserDataBackup.maxFileByteCount
-        let values = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
-        guard values.isRegularFile == true, let size = values.fileSize, size >= 0 else {
+        let data: Data
+        do {
+            data = try await CoordinatedFileReader.readData(from: url, maxBytes: limit)
+        } catch CoordinatedFileReader.ReadError.fileTooLarge {
+            throw UserDataBackupError.fileTooLarge
+        } catch CoordinatedFileReader.ReadError.notRegularFile,
+                CoordinatedFileReader.ReadError.fileSizeUnavailable {
             throw CocoaError(.fileReadCorruptFile)
         }
-        guard size <= limit else {
-            throw UserDataBackupError.fileTooLarge
-        }
-        let reader = Task.detached(priority: .userInitiated) {
-            try Task.checkCancellation()
-            let data = try Data(contentsOf: url, options: .mappedIfSafe)
-            guard data.count <= limit else {
-                throw UserDataBackupError.fileTooLarge
-            }
-            try Task.checkCancellation()
-            let backup = try UserDataBackup.decodeVerifyingMedia(from: data)
-            try Task.checkCancellation()
-            return backup
-        }
-        let backup = try await withTaskCancellationHandler {
-            try await reader.value
-        } onCancel: {
-            reader.cancel()
-        }
+        try Task.checkCancellation()
+        return try await Self.decodeAndValidate(data: data)
+    }
+
+    @concurrent
+    private static func decodeAndValidate(data: Data) async throws -> UserDataBackup {
+        try Task.checkCancellation()
+        let backup = try UserDataBackup.decodeVerifyingMedia(from: data)
         try Task.checkCancellation()
         try backup.validate(checkMediaChecksums: false)
         return backup
     }
 
-    func preview(_ backup: UserDataBackup, mode: UserDataImportMode) throws -> UserDataRestoreSummary {
+    func preview(_ backup: UserDataBackup, mode: UserDataImportMode) async throws -> UserDataRestoreSummary {
+        let local = appState.exportSnapshot()
+        return try await Self.planOffMain(backup: backup, mode: mode, local: local).summary
+    }
+
+    @concurrent
+    private static func planOffMain(
+        backup: UserDataBackup,
+        mode: UserDataImportMode,
+        local: AppData
+    ) async throws -> UserDataImportPlan {
         try backup.makeImportPlan(
             mode: mode,
-            local: appState.exportSnapshot(),
-            bundledDefaults: appState.bundledDefaultVisas(for:)
-        ).summary
+            local: local,
+            bundledDefaults: { (try? CountryRepository.loadDefaultVisas(passport: $0)) ?? [] }
+        )
     }
 
     func importBackup(_ backup: UserDataBackup, mode: UserDataImportMode) async throws -> UserDataRestoreSummary {
@@ -108,27 +136,23 @@ final class UserDataTransferService: ObservableObject {
         let oldData = appState.exportSnapshot()
         let oldProfile = profileStore.snapshot()
         let oldFriends = friendStore.snapshot()
-        let plan = try backup.makeImportPlan(
+
+        // Plan, snapshot recovery backups, and stage attachments off `@MainActor` (no double SHA-256).
+        let prepared = try await Self.prepareWorkspaceAndStage(
+            backup: backup,
             mode: mode,
-            local: oldData,
-            bundledDefaults: appState.bundledDefaultVisas(for:)
+            oldData: oldData,
+            oldProfile: oldProfile,
+            oldFriends: oldFriends
         )
-        let workspace = try VisaAttachmentStore.makeRestoreWorkspace()
+        let plan = prepared.plan
+        let workspace = prepared.workspace
+        let stagedIDs = prepared.stagedIDs
         var shouldCleanupWorkspace = true
         defer {
             if shouldCleanupWorkspace { VisaAttachmentStore.cleanup(workspace.staging) }
         }
 
-        // Keep durable originals as well as attachment folders if rollback itself fails.
-        try DataStore(directory: workspace.backup).saveAppData(oldData)
-        try JSONEncoder().encode(oldProfile).write(
-            to: workspace.backup.appendingPathComponent("user_profile.json"),
-            options: [.atomic, .completeFileProtection]
-        )
-        let stagedIDs = Set(plan.attachmentsToStage.keys)
-        for (id, media) in plan.attachmentsToStage.sorted(by: { $0.key.uuidString < $1.key.uuidString }) {
-            try VisaAttachmentStore.stage(media, for: id, in: workspace.staging)
-        }
         try Task.checkCancellation()
         let removedIDs = try appState.commitRestoredData(plan.data)
         do {
@@ -144,6 +168,7 @@ final class UserDataTransferService: ObservableObject {
                 _ = try appState.commitRestoredData(oldData)
             } catch {
                 shouldCleanupWorkspace = false
+                Self.logger.error("Rollback failed; recovery retained at \(workspace.backup.deletingLastPathComponent().path, privacy: .public)")
                 throw RecoveryError(
                     originalError: originalError,
                     rollbackErrors: [error],
@@ -157,7 +182,7 @@ final class UserDataTransferService: ObservableObject {
         var friendsRestored = 0
         var identityResult = IdentityRestore.none
         do {
-            profileUpdated = try profileStore.restore(plan.profile, mode: mode)
+            profileUpdated = try profileStore.restore(plan.profile, mode: mode, alreadyVerified: true)
             if let friends = plan.friends {
                 switch mode {
                 case .replace:
@@ -198,6 +223,7 @@ final class UserDataTransferService: ObservableObject {
             }
             if !rollbackErrors.isEmpty {
                 shouldCleanupWorkspace = false
+                Self.logger.error("Rollback failed; recovery retained at \(workspace.backup.deletingLastPathComponent().path, privacy: .public)")
                 throw RecoveryError(
                     originalError: originalError,
                     rollbackErrors: rollbackErrors,
@@ -220,10 +246,46 @@ final class UserDataTransferService: ObservableObject {
         return summary
     }
 
+    @concurrent
+    private static func prepareWorkspaceAndStage(
+        backup: UserDataBackup,
+        mode: UserDataImportMode,
+        oldData: AppData,
+        oldProfile: UserProfileStore.ProfileSnapshot,
+        oldFriends: [Friend]
+    ) async throws -> (plan: UserDataImportPlan, workspace: (staging: URL, backup: URL), stagedIDs: Set<UUID>) {
+        let plan = try backup.makeImportPlan(
+            mode: mode,
+            local: oldData,
+            bundledDefaults: { (try? CountryRepository.loadDefaultVisas(passport: $0)) ?? [] }
+        )
+        let workspace = try VisaAttachmentStore.makeRestoreWorkspace()
+        do {
+            // Keep durable originals of all stores so recovery is complete if rollback fails.
+            try DataStore(directory: workspace.backup).saveAppData(oldData)
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            try encoder.encode(oldProfile).write(
+                to: workspace.backup.appendingPathComponent("user_profile.json"),
+                options: [.atomic, .completeFileProtection]
+            )
+            try encoder.encode(oldFriends).write(
+                to: workspace.backup.appendingPathComponent("friends.json"),
+                options: [.atomic, .completeFileProtection]
+            )
+            let stagedIDs = Set(plan.attachmentsToStage.keys)
+            for (id, media) in plan.attachmentsToStage.sorted(by: { $0.key.uuidString < $1.key.uuidString }) {
+                try VisaAttachmentStore.stage(media, for: id, in: workspace.staging, alreadyVerified: true)
+            }
+            return (plan, workspace, stagedIDs)
+        } catch {
+            VisaAttachmentStore.cleanup(workspace.staging)
+            throw error
+        }
+    }
+
     private enum IdentityRestore { case none, installed, kept }
 
-    /// Replace installs the file's key. Merge installs it only when this device
-    /// has no key yet, or already has the same key.
     private func restoreIdentity(_ record: SharingIdentityRecord, mode: UserDataImportMode) throws -> IdentityRestore {
         let current = try SharingIdentity.currentKey()?.rawRepresentation
         if mode == .merge, let current, current != record.privateKey {
@@ -253,9 +315,9 @@ final class UserDataTransferService: ObservableObject {
         let recoveryDirectory: URL
 
         var errorDescription: String? {
+            // Avoid exposing sandbox container UUID paths in user-facing alerts; logged via OSLog.
             ([
-                String(localized: "Restore failed and rollback could not be completed. Recovery files have been retained at:"),
-                recoveryDirectory.path,
+                String(localized: "Restore failed and rollback could not be completed. Recovery files have been kept for support."),
                 originalError.localizedDescription
             ] + rollbackErrors.map(\.localizedDescription)).joined(separator: "\n")
         }

@@ -51,17 +51,34 @@ nonisolated enum SharingIdentity {
     /// Strictly increasing on this identity. The current Unix time is used as a
     /// floor so a reinstall that loses the counter still produces newer cards.
     static func nextRevision(now: Date = Date()) throws -> Int64 {
-        let next = max(try lastRevision() + 1, Int64(now.timeIntervalSince1970))
+        let current = try lastRevision()
+        guard current < Int64.max else {
+            throw KeychainError.unexpectedStatus(errSecInternalError)
+        }
+        let next = max(current + 1, Int64(now.timeIntervalSince1970))
         try write(Data(String(next).utf8), account: revisionAccount)
         return next
     }
 
-    /// Replaces the identity with one restored from a backup.
+    /// Replaces the identity with one restored from a backup, rolling back the key write if the revision write fails.
     static func install(privateKey: Data, lastRevision: Int64) throws {
         let key = try P256.Signing.PrivateKey(rawRepresentation: privateKey)
+        guard lastRevision >= 0, lastRevision < Int64.max else {
+            throw KeychainError.unexpectedStatus(errSecParam)
+        }
+        let previousKey = try read(account: keyAccount)
         let revision = max(lastRevision, try Self.lastRevision())
         try write(key.rawRepresentation, account: keyAccount)
-        try write(Data(String(revision).utf8), account: revisionAccount)
+        do {
+            try write(Data(String(revision).utf8), account: revisionAccount)
+        } catch {
+            if let previousKey {
+                try? write(previousKey, account: keyAccount)
+            } else {
+                SecItemDelete(baseQuery(account: keyAccount) as CFDictionary)
+            }
+            throw error
+        }
     }
 
     /// Deletes the key and revision counter, including the iCloud Keychain copies.
@@ -100,17 +117,25 @@ nonisolated enum SharingIdentity {
     }
 
     private static func write(_ data: Data, account: String) throws {
-        let updateStatus = SecItemUpdate(
+        var updateStatus = SecItemUpdate(
             baseQuery(account: account) as CFDictionary,
             [kSecValueData as String: data] as CFDictionary
         )
+        if updateStatus == errSecMissingEntitlement || updateStatus == errSecParam {
+            var localQuery = baseQuery(account: account)
+            localQuery[kSecAttrSynchronizable as String] = kCFBooleanFalse
+            updateStatus = SecItemUpdate(
+                localQuery as CFDictionary,
+                [kSecValueData as String: data] as CFDictionary
+            )
+        }
         if updateStatus == errSecSuccess { return }
         guard updateStatus == errSecItemNotFound else {
             throw KeychainError.unexpectedStatus(updateStatus)
         }
         var item = baseQuery(account: account)
         item[kSecValueData as String] = data
-        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlocked
         item[kSecAttrSynchronizable as String] = kCFBooleanTrue
         var status = SecItemAdd(item as CFDictionary, nil)
         if status == errSecMissingEntitlement || status == errSecParam {

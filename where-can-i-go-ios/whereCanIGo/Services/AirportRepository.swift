@@ -1,7 +1,7 @@
 import Foundation
 import OSLog
 
-struct AirportInfo: Hashable {
+nonisolated struct AirportInfo: Hashable, Sendable {
     let iata: String
     let countryCode: String   // ISO3
     let city: String
@@ -9,7 +9,7 @@ struct AirportInfo: Hashable {
     let longitude: Double
 }
 
-enum AirportRepository {
+nonisolated enum AirportRepository {
     private static let logger = Logger(subsystem: "com.marcocheung.whereCanIGo", category: "AirportRepository")
 
     private struct CompactRecord: Decodable {
@@ -27,12 +27,13 @@ enum AirportRepository {
         }
     }
 
-    static let catalog: Result<[String: AirportInfo], Error> = Result {
+    @concurrent
+    static func loadCatalog() async throws -> [String: AirportInfo] {
         do {
             guard let url = Bundle.main.url(forResource: "airports_iata", withExtension: "json") else {
                 throw CocoaError(.fileNoSuchFile)
             }
-            return try decode(Data(contentsOf: url))
+            return try decode(Data(contentsOf: url, options: .mappedIfSafe))
         } catch {
             logger.error("Unable to load airports_iata.json: \(error.localizedDescription)")
             throw error
@@ -45,25 +46,18 @@ enum AirportRepository {
         map.reserveCapacity(raw.count)
         for (iata, record) in raw {
             let code = iata.uppercased()
-            guard code.utf8.count == 3,
-                  code.utf8.allSatisfy({ (65...90).contains($0) }),
-                  record.countryCode.utf8.count == 3,
-                  record.countryCode.utf8.allSatisfy({ (65...90).contains($0) }) else {
+            let country = record.countryCode.uppercased()
+            guard ISO3Code.isValid(code), ISO3Code.isValid(country) else {
                 continue
             }
             map[code] = AirportInfo(
                 iata: code,
-                countryCode: record.countryCode,
+                countryCode: country,
                 city: record.city,
                 latitude: record.latitude,
                 longitude: record.longitude
             )
         }
         return map
-    }
-
-    static func lookup(_ iata: String) -> AirportInfo? {
-        guard case .success(let map) = catalog else { return nil }
-        return map[iata.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()]
     }
 }

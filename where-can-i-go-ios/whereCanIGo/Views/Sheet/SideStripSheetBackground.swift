@@ -30,6 +30,7 @@ struct ClearSheetBackgroundEffect: UIViewRepresentable {
         }
 
         private var hasApplied = false
+        private weak var appliedSheet: UISheetPresentationController?
 
         func apply() {
             guard window != nil, isEnabled || hasApplied else { return }
@@ -37,20 +38,22 @@ struct ClearSheetBackgroundEffect: UIViewRepresentable {
             while let current = responder {
                 if let sheet = (current as? UIViewController)?.sheetPresentationController {
                     if isEnabled {
-                        hasApplied = true
-                        if sheet.backgroundEffect !== clearEffect {
+                        // Track applied sheet + nil check so we don't re-assign on every layout pass
+                        // if UIKit copies `UIColorEffect` internally.
+                        let needsUpdate = !hasApplied || appliedSheet !== sheet || sheet.backgroundEffect == nil
+                        if needsUpdate {
                             sheet.backgroundEffect = clearEffect
+                            for detent in sheet.detents {
+                                detent.backgroundEffect = clearEffect
+                            }
+                            hasApplied = true
+                            appliedSheet = sheet
                         }
-                        for detent in sheet.detents where detent.backgroundEffect !== clearEffect {
-                            detent.backgroundEffect = clearEffect
-                        }
-                    } else {
-                        // Undo only what we set; leave SwiftUI's effects alone.
+                    } else if hasApplied {
                         hasApplied = false
-                        if sheet.backgroundEffect === clearEffect {
-                            sheet.backgroundEffect = nil
-                        }
-                        for detent in sheet.detents where detent.backgroundEffect === clearEffect {
+                        appliedSheet = nil
+                        sheet.backgroundEffect = nil
+                        for detent in sheet.detents {
                             detent.backgroundEffect = nil
                         }
                     }
@@ -109,6 +112,8 @@ struct ClearTabContainerBackground: UIViewRepresentable {
     final class ProbeView: UIView {
         var isEnabled = false
         private var hasCleared = false
+        private var originalContentBackground: UIColor?
+        private var originalTabBarBackground: UIColor?
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
@@ -128,14 +133,25 @@ struct ClearTabContainerBackground: UIViewRepresentable {
             }
             guard let tabContent = responder as? UIViewController,
                   let tabBarController = tabContent.tabBarController else { return }
-            let color: UIColor = isEnabled ? .clear : .systemBackground
-            if tabContent.view.backgroundColor != color {
-                tabContent.view.backgroundColor = color
+            if isEnabled {
+                if !hasCleared {
+                    originalContentBackground = tabContent.view.backgroundColor
+                    originalTabBarBackground = tabBarController.view.backgroundColor
+                }
+                if tabContent.view.backgroundColor != .clear {
+                    tabContent.view.backgroundColor = .clear
+                }
+                if tabBarController.view.backgroundColor != .clear {
+                    tabBarController.view.backgroundColor = .clear
+                }
+                hasCleared = true
+            } else {
+                tabContent.view.backgroundColor = originalContentBackground ?? .systemBackground
+                tabBarController.view.backgroundColor = originalTabBarBackground ?? .systemBackground
+                originalContentBackground = nil
+                originalTabBarBackground = nil
+                hasCleared = false
             }
-            if tabBarController.view.backgroundColor != color {
-                tabBarController.view.backgroundColor = color
-            }
-            hasCleared = isEnabled
         }
     }
 }

@@ -1,6 +1,6 @@
 import SwiftUI
 
-enum VisaCategory: String, Codable, CaseIterable, Hashable {
+nonisolated enum VisaCategory: String, Codable, CaseIterable, Hashable, Sendable {
     case visaFree       = "visa_free"
     case visaOnArrival  = "visa_on_arrival"
     case eta            = "eta"
@@ -14,7 +14,7 @@ enum VisaCategory: String, Codable, CaseIterable, Hashable {
         case .visaOnArrival: return Color(red: 0.28, green: 0.55, blue: 0.55)
         case .eta:           return Color(red: 0.38, green: 0.62, blue: 0.68)
         case .myVisa:        return Color(red: 0.55, green: 0.72, blue: 0.58)
-        case .visaRequired:  return Color(white: 0.85)
+        case .visaRequired:  return Color(.systemGray4)
         }
     }
 }

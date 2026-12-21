@@ -16,7 +16,6 @@ How the app is built, how its data is stored, and the rules behind the main feat
 - [Flighty CSV import](#flighty-csv-import)
 - [Localization](#localization)
 - [Friends](#friends)
-- [iOS 16 support (planned)](#ios-16-support-planned)
 - [Testing](#testing)
 - [Conventions](#conventions)
 
@@ -25,7 +24,7 @@ How the app is built, how its data is stored, and the rules behind the main feat
 - SwiftUI app with MapKit (wrapped in `UIViewRepresentable`) for the main map. No third-party packages.
 - Deployment target: iOS 26.2. Bundle ID `com.marcocheung.whereCanIGo`.
 - Swift 5 language mode with `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor` and approachable concurrency. Types are main-actor isolated by default. Code that must run in the background (backup decoding, DTOs, geometry preparation) is marked `nonisolated` explicitly.
-- State uses `ObservableObject` / `@Published` / `@EnvironmentObject`. The project uses no `@Observable` and no SwiftData.
+- State uses Swift Observation (`@Observable` / `.environment(...)`). The project targets iOS 26.2+ exclusively and uses no `ObservableObject`, no `@Published`, and no SwiftData.
 - Info.plist values are generated from build settings (`INFOPLIST_KEY_*`) and merged with `whereCanIGo-Info.plist`, which holds what build settings can't express: the travel card document type and exported UTType. The only privacy usage string is the camera description.
 - CryptoKit is used for travel card signing. Files that read `.publicKey` or `.rawRepresentation` need their own `import CryptoKit`.
 - `PrivacyInfo.xcprivacy` declares app-only UserDefaults access (`CA92.1`), no tracking and no developer-collected data. `ITSAppUsesNonExemptEncryption = NO` covers the current OS-provided cryptography.
@@ -34,56 +33,75 @@ How the app is built, how its data is stored, and the rules behind the main feat
 
 ```
 scripts/
-└── generate_airports.py      Builds airports_iata.json from OurAirports and countries.json
-where-can-i-go-ios/whereCanIGo/
-├── whereCanIGoApp.swift      App entry; creates AppState, UserProfileStore and FriendStore,
-│                             runs bootstrap() and passes opened files to FriendStore
-├── RootView.swift            Loading → first-launch passport picker → ContentView
-├── ContentView.swift         Map + bottom panel (system sheet or floating iPad panel)
-├── Localization.swift        Localized names for countries and enums
-├── Models/
-│   ├── AppState.swift        Central store: data, selection, mutations, restore commit
-│   ├── AppData.swift         Persisted user data (app_data.json)
-│   ├── Country, DefaultVisaEntry, PersonalVisa, Visit, PlannedTrip, VisaCategory,
-│   │   VisitPurpose, Continent, SearchEngine
-│   ├── UserDataBackup.swift  Backup file format, validation, export, import planning
-│   ├── UserDataRestore.swift Import mode, restore summary, restore errors
-│   ├── TravelCard.swift      Travel card format, signing, verification, limits
-│   ├── FlightyImport.swift   Flighty CSV parser and stay-reconstruction engine
-│   └── UserDataPreview.swift Display-only mappings for the import preview
-├── Services/
-│   ├── DataStore.swift               Reads/writes app_data.json
-│   ├── CountryRepository.swift       Loads countries.json and default_visas_<ISO3>.json
-│   ├── AirlineRepository.swift       Loads and validates airline_destinations.json
-│   ├── AirportRepository.swift       Loads airports_iata.json for offline IATA lookup
-│   ├── VisaEligibility.swift         Works out the entry requirement for one country
-│   ├── UserProfileStore.swift        Name and avatar (user_profile.json)
-│   ├── VisaAttachmentStore.swift     Attachment files and restore staging/rollback
-│   ├── UserDataTransferService.swift Export and transactional import
-│   ├── SharingIdentity.swift         Keychain signing key and card revision counter
-│   ├── TravelCardBuilder.swift       SharingOptions, builds and signs a card file
-│   ├── FriendStore.swift             friends.json, receipt rules, TravelCardReader
-│   ├── UserDataBackupDocument.swift  FileDocument used by the exporter
-│   └── AppInfo.swift                 Version, public links, feedback email and mailto builder
-├── Views/
-│   ├── CountryMapView.swift, CountryMapGeometry.swift, CountryMapHighlight.swift
-│   ├── WorldMapView.swift    Flat map used for the shareable passport image
-│   ├── CountryDetailCard.swift, CountryPickerSheet.swift, PassportPickerView.swift
-│   ├── UserProfileView.swift (also contains SettingsView), ProfilePhotoEditorSheet.swift
-│   ├── UserDataTransferView.swift  Export screen and import preview
-│   ├── FlightyImportView.swift     Preview and customisation sheet for Flighty CSV logs
-│   ├── About/                About, Privacy Policy, FAQ, Send Feedback, Acknowledgements,
-│   │                         and the hidden "open world" page (tap the Where I've Been
-│   │                         card five times)
-│   ├── Friends/              Friends tab, share and receive sheets, friend sheet,
-│   │                         Sharing settings
-│   └── Sheet/                Bottom panel: header, tabs and their sheets
-└── Resources/                Bundled JSON, GeoJSON and data source notes
+├── generate_airports.py      Builds airports_iata.json from OurAirports and countries.json
+└── generate_world_lod.py     Pre-bakes DataSource/world-countries.geojson into world-countries.lodbin
+where-can-i-go-ios/
+├── DataSource/
+│   └── world-countries.geojson   Source 1:10m Natural Earth GeoJSON (excluded from app bundle)
+├── whereCanIGo/
+│   ├── whereCanIGoApp.swift      App entry; creates AppState, UserProfileStore and FriendStore,
+│   │                             runs bootstrap() and passes opened files to FriendStore
+│   ├── RootView.swift            Loading → first-launch passport picker → ContentView
+│   ├── ContentView.swift         Map + bottom panel (system sheet or floating iPad panel)
+│   ├── Localization.swift        CountryNameCache and localized names for countries and enums
+│   ├── Models/
+│   │   ├── AppState.swift        @Observable central store with O(1) indexed caches & save-first mutations
+│   │   ├── AppData.swift         Persisted user data (app_data.json)
+│   │   ├── DomainUtilities.swift Shared ISO3, InclusiveDayCount, SafeFileName, CryptoHex,
+│   │   │                         MediaMagicBytes, CalendarDay, CalendarDayCoding, TextSanitizer,
+│   │   │                         and CoordinatedFileReader
+│   │   ├── Friend.swift          Friend model and TravelCardReceipt
+│   │   ├── Country, DefaultVisaEntry, PersonalVisa, Visit, PlannedTrip, VisaCategory,
+│   │   │   VisitPurpose, Continent, SearchEngine, BundledEntryPolicy
+│   │   ├── Backup/
+│   │   │   ├── UserDataBackup.swift         Root v1 schema, BackupDay, BackupTimestamp, single-pass decode
+│   │   │   ├── UserDataBackupRecords.swift  Record DTOs, BackupMediaPolicy, magic-byte & integrity checks
+│   │   │   └── UserDataBackupPlanner.swift  Validation, export, and pure makeImportPlan
+│   │   ├── Flighty/
+│   │   │   ├── FlightyModels.swift          Flight/stay types, FlightyDay, FlightyLocalTime
+│   │   │   ├── FlightyCSVParser.swift       RFC 4180 parser & O(n) route-bucketed dedup
+│   │   │   └── FlightyImportEngine.swift    Cross-timezone stay reconstruction & ExistingVisitIndex
+│   │   ├── UserDataRestore.swift Import mode, restore summary, restore errors
+│   │   ├── TravelCard.swift      Travel card v1 format, signing, single-pass verification, limits
+│   │   └── UserDataPreview.swift Display-only mappings for the import preview
+│   ├── Services/
+│   │   ├── DataStore.swift               Reads/writes app_data.json (.completeFileProtection)
+│   │   ├── CountryRepository.swift       Cached countries.json and default_visas_<ISO3>.json
+│   │   ├── AirlineRepository.swift       Loads and validates airline_destinations.json
+│   │   ├── AirportRepository.swift       Loads airports_iata.json off the main thread (@concurrent)
+│   │   ├── VisaEligibility.swift         Works out the entry requirement for one country
+│   │   ├── UserProfileStore.swift        @Observable name & avatar (external profile_photos/)
+│   │   ├── VisaAttachmentStore.swift     Attachment files, EXIF stripping, thumbnails & restore rollback
+│   │   ├── UserDataTransferService.swift Off-main-thread (@concurrent) export and transactional import
+│   │   ├── SharingIdentity.swift         Keychain signing key and card revision counter
+│   │   ├── TravelCardBuilder.swift       SharingOptions, builds and signs a card file in temp storage
+│   │   ├── TravelCardReader.swift        Coordinated reading and verification of .wcigcard files
+│   │   ├── FriendStore.swift             @Observable friends.json, external friend_photos/, write guard
+│   │   ├── UserDataBackupDocument.swift  FileDocument used by the exporter
+│   │   └── AppInfo.swift                 Version, public links, feedback email and mailto builder
+│   ├── Views/
+│   │   ├── CountryMapView.swift, CountryMapGeometry.swift, CountryMapHighlight.swift
+│   │   ├── WorldMapView.swift    Cached unit-space flat map used for the shareable passport image
+│   │   ├── CountryDetailCard.swift, CountryPickerSheet.swift, PassportPickerView.swift
+│   │   ├── UserProfileView.swift, SettingsView.swift, ProfilePhotoEditorSheet.swift
+│   │   ├── UserDataTransferView.swift  Export screen and import preview
+│   │   ├── Components/           ProfileAvatar, SharedFormComponents, VisaAttachmentEditorSection
+│   │   ├── Flighty/              FlightyImportViewModel, Guide, Preview, and StayEditorSheet
+│   │   ├── About/                About, Privacy Policy, FAQ, Send Feedback, Acknowledgements,
+│   │   │                         and the hidden "open world" page (tap the Where I've Been
+│   │   │                         card five times)
+│   │   ├── Friends/              FriendsSection, ShareCardView, SharingSettingsView, ReceiveCardSheet,
+│   │   │                         FriendDetailSheet, TravelCardComponents
+│   │   └── Sheet/                Bottom panel, header, tabs, and split sheets (EntryPolicySheet,
+│   │                             VisaDetailsSheet, TravelStats, TravelSummaryViews, CountryTripsSheet,
+│   │                             TripEditorSheet, CountryPlansSheet, PlannedTripEditorSheet)
+│   └── Resources/                Bundled JSON, world-countries.lodbin, and data source notes
+└── whereCanIGoTests/             Unit test target covering models, backups, cards, Flighty, LOD & repos
 ```
 
 ## App lifecycle and state
 
-1. `whereCanIGoApp` creates one `AppState`, `UserProfileStore` and `FriendStore` and injects them with `.environmentObject`.
+1. `whereCanIGoApp` creates one `AppState`, `UserProfileStore` and `FriendStore` and injects them with `.environment(...)`.
 2. `AppState.bootstrap()` loads `countries.json`, then tries to load `app_data.json`.
    - Found: the saved data is used.
    - Missing or unreadable: HKG defaults are loaded so the map has colours, and `needsPassportSelection` shows the passport picker.
@@ -105,21 +123,23 @@ All files live in the app's Documents directory.
 | File / folder | Contents | Owner |
 |---|---|---|
 | `app_data.json` | `AppData`: passport, entry policies, personal visas, visits, planned trips | `DataStore` via `AppState` |
-| `user_profile.json` | Name, cropped avatar, original photo and crop position | `UserProfileStore` |
+| `user_profile.json` | Profile metadata (name, photo flags, crop position) | `UserProfileStore` |
+| `profile_photos/` | External `.completeFileProtection` avatar and uncropped source JPEGs | `UserProfileStore` |
 | `visa_attachments/<visaID>/` | Attachment files; names are `<UUID>.<ext>` | `VisaAttachmentStore` |
 | `visa_attachments/.restore-tmp/<UUID>/` | Staging and backup folders used during an import | `VisaAttachmentStore` |
-| `friends.json` | Friends and their last received cards, photos inline | `FriendStore` |
+| `friends.json` | Friends and their last received card metadata | `FriendStore` |
+| `friend_photos/` | External `.completeFileProtection` friend avatar JPEGs (`<sharerID>.jpg`) | `FriendStore` |
 | UserDefaults `sharing.defaults` | Default `SharingOptions` for the next card | `SharingOptions` |
 | Keychain service `com.marcocheung.whereCanIGo.sharing` | Signing key and last card revision | `SharingIdentity` |
 
-- `app_data.json` uses ISO 8601 dates, sorted keys, and atomic writes.
-- Visa attachment writes and restore staging use `.completeFileProtection`; restore directories use `FileProtectionType.complete`. At launch, existing attachment and recovery files are upgraded in place. Failures are logged and surfaced with a retry action. OS file protection does not password-encrypt exported backup files or copies a user shares.
+- `app_data.json`, `user_profile.json`, `friends.json`, and external photo files use atomic writes with `.completeFileProtection`.
+- Calendar-day fields in `app_data.json` (`PersonalVisa`, `Visit`, `PlannedTrip`) encode as local `"yyyy-MM-dd"` strings via `CalendarDayCoding` so dates never shift when traveling across time zones; decoding accepts legacy ISO 8601 timestamps for backward compatibility.
+- Legacy inline base64 photos in `user_profile.json` and `friends.json` are transparently migrated to `profile_photos/` and `friend_photos/` on load. `UserProfileStore.loadPhotoSource()` loads the uncropped image lazily when opening the crop editor.
+- Visa attachment writes and restore staging use `.completeFileProtection`; restore directories use `FileProtectionType.complete`. At launch, existing attachment and recovery files are upgraded in place (one-time). Failures are logged and surfaced with a retry action. OS file protection does not password-encrypt exported backup files or copies a user shares.
 - `AppData` decodes `visits` and `plannedTrips` with `decodeIfPresent` so files from older versions still load. Follow the same pattern for any new field.
 - `AppData.defaultVisas` holds the full list for the current passport (bundled entries plus user edits). Changing passport reloads the bundled list.
-- Two save styles exist in `AppState`:
-  - `save()` writes with `try?`. Visas, visits and entry policy edits use it, so a failed write is silent.
-  - Planned-trip methods build an updated copy, save it with `try`, and only then publish it. Failures reach the caller.
-  New code should follow the second style.
+- `AppState` mutations follow the save-first throwing pattern: build an updated copy, write it to disk with `try`, and only then publish it so failures always reach the caller.
+- If `friends.json` fails to load, `FriendStore.loadError` is set and guards all writes (`save`, `setNickname`, `remove`, `merge`) so a corrupted file is never overwritten.
 
 ## Domain models
 
@@ -149,7 +169,7 @@ All in `Resources/`:
 - `default_visas_<ISO3>.json`: `[{ countryCode, category, duration, remark }]` for one passport. A missing file gives an empty list.
 - `airline_destinations.json`: `[{ id, name, destinationCountryCodes }]`. `AirlineRepository` rejects the whole file if IDs repeat, a field is empty, or a code is not three uppercase letters. Filters display text labels without airline logos.
 - `airports_iata.json`: `{ "<IATA>": ["<ISO3>", "<city>", <lat>, <lon>] }` generated by `scripts/generate_airports.py` from OurAirports public-domain `airports.csv` and `countries.json` (~9k airports). Multi-airport metropolitan hubs are normalised to a single city name (for example `NRT` and `HND` → `Tokyo`), and overseas territories not listed separately in `countries.json` (for example `GUM`, `SJU`, `GCM`) map to their sovereign ISO3 (`USA`, `GBR`, `AUS`, `FIN`, `NOR`) while keeping the territory name in `<city>`.
-- `world-countries.geojson`: Natural Earth public-domain 1:10m Admin-0 Countries, distributed through `datasets/geo-countries` (PDDL 1.0). The bundled file identifies `ne_10m_admin_0_countries`; the ISO3 code is read from the feature properties by `CountryMapView.Coordinator.extractISO3`. See `GEOJSON_INSTRUCTIONS.txt` and the in-app acknowledgements.
+- `world-countries.lodbin`: pre-baked binary archive generated by `scripts/generate_world_lod.py` from `where-can-i-go-ios/DataSource/world-countries.geojson` (Natural Earth public-domain 1:10m Admin-0 Countries, PDDL 1.0). Section 0 stores precomputed visual centers, bounding rects, and `WorldMapView` unit-space flat shapes (preserving enclave holes); sections 1–5 store independently raw-DEFLATE-compressed LOD levels at tolerances `0.2°`, `0.06°`, `0.02°`, `0.006°`, and `0°` (full raw 1:10m geometry). The raw GeoJSON stays outside the app bundle to shrink the `.app` and eliminate cold-launch parsing/simplification spikes. See `GEOJSON_INSTRUCTIONS.txt` and the in-app acknowledgements.
 - `Source/*.sources.md`: where each passport's data came from.
 
 Adding a passport needs the JSON file, the code in `PassportPickerView.supportedPassportCodes`, and a source entry in the README.
@@ -158,21 +178,21 @@ Adding a passport needs the JSON file, the code in `PassportPickerView.supported
 
 `CountryMapView` is an `MKMapView` with a hybrid, realistic-elevation configuration, so zooming out shows a 3D globe. Each country is a polygon overlay filled with its category colour. Overlays are added at `.aboveRoads` so MapKit's place labels stay on top.
 
-**Level of detail.** The raw GeoJSON has about 550k points, which is slow to draw zoomed out and makes borders look uneven. `CountryGeometry.prepare` builds five levels with Ramer–Douglas–Peucker simplification at tolerances of 0.2°, 0.06°, 0.02°, 0.006° and 0 (raw). Simplification runs in Mercator map points, so a tolerance means the same on-screen distance at every latitude. Very small rings are dropped at coarse levels, except where needed to keep micro-states visible.
+**Level of detail.** `CountryLODArchive` memory-maps `world-countries.lodbin` and lazily decompresses only the metadata section (Section 0) plus the LOD levels actually needed by the current camera zoom. All 5 levels (tolerances 0.2°, 0.06°, 0.02°, 0.006°, and 0° raw 1:10m borders) are pre-simplified in Mercator map points by `scripts/generate_world_lod.py` and independently compressed with raw DEFLATE (`wbits=-15`). Unused levels are evicted on memory warnings.
 
 When the camera changes, the coordinator picks the coarsest level whose error is under 0.5 screen points. It only switches back to a coarser level once the current one is finer than 0.18 points; this gap stops levels flickering near a threshold. On a switch, the new level is added first and the old one is removed 0.35 s later, so fills stay visible while MapKit prepares the new geometry.
 
-**Recolouring.** `visaSignature` and `visitSignature` hash only the data that affects colours and visited markers. `updateUIView` compares them with the previous values and skips work when nothing changed.
+**Recolouring.** `visaSignature` and `visitSignature` hash only the data that affects colours and visited markers. `updateUIView` compares them with the previous values and skips work when nothing changed. Visited check-mark annotations are diffed incrementally instead of clearing and recreating every pin.
 
 **Selection.** The selected country gets two polyline overlays (`SelectionGlowOverlay`, `SelectionLineOverlay`) built from the current level's rings, drawn above all fills.
 
-**Visited markers.** Countries with at least one visit get an amber check-mark annotation at a point inside their largest polygon (`CountryGeometry.visualCenter`).
+**Visited markers.** Countries with at least one visit get an amber check-mark annotation at a point inside their largest polygon (precomputed in Section 0 of `world-countries.lodbin`).
 
-**Dice spin.** Setting `appState.diceSpinTarget` starts a 2.5 s camera animation to the country. The final camera distance scales with the country's size, and the camera is shifted south so the country sits above the detail card.
+**Dice spin.** Setting `appState.diceSpinTarget` starts a 2.5 s `CADisplayLink`-driven camera animation to the country. The final camera distance scales with the country's size, and the camera is shifted south so the country sits above the detail card.
 
-**Tap hit-testing** checks the current level's renderer paths and picks the smallest matching bounding box, so enclaves win over the country around them.
+**Tap hit-testing** checks the current level's renderer paths (falling back to hole-aware `CountryGeometry.contains` when MapKit hasn't materialized a renderer) and picks the smallest matching bounding box, so enclaves win over the country around them.
 
-`WorldMapView` is a separate flat map drawn with a SwiftUI `Canvas`. It is used for the shareable passport image, because `ImageRenderer` can't capture a live `MKMapView`.
+`WorldMapView` is a separate flat map drawn with a SwiftUI `Canvas` using cached unit-space `Path`s from Section 0 with even-odd fill (`eoFill`) to preserve enclave holes. It is used for the shareable passport image, because `ImageRenderer` can't capture a live `MKMapView`.
 
 ## UI structure
 
@@ -185,10 +205,10 @@ When the camera changes, the coordinator picks the coarsest level whose error is
   - Orientation (`OrientationPolicy.swift`): on iOS 27.1+, `HingeObserver` reports the hinge state to its owning `OrientationSceneDelegate`. The outer screen is portrait-only; the unfolded inner screen allows all four orientations. Both transitions replace the scene's geometry preference. Devices without a hinge keep their existing orientations; transient nil/unknown hinge updates do not change the policy.
   - Side-strip background probes reapply transparency during layout as well as attachment/update, including detent effects recreated during a fold transition. They never touch `backgroundEffect` unless the side strip is (or was) active: on normal iPhones SwiftUI's `presentationBackground` owns it, and overwriting it on every layout pass made detent drags flicker.
   - Known limitation: the Duo simulator can still rotate the outer screen after folding despite the requested portrait mask. Inner-screen rotation and side-strip transparency were confirmed interactively; further outer-screen rotation investigation is deferred.
-- Tabs (`PanelTab`): Overview, My Visas, Travels and [Friends](#friends). A Manage Data tab exists behind `showsManageDataTab` (currently `false`); its features are reached from the Overview tab.
-  - Overview switches between the horizontal statistics strip and the two-row grid only when its content height crosses 430 pt. The switch is not animated separately from the native sheet drag, so both layouts never crossfade over each other.
+- Tabs (`PanelTab`): Overview, My Visas, Travels and [Friends](#friends). The dormant `ManageDataTab` was removed; backup/import and Flighty import are reached from Settings.
+  - Overview switches between the horizontal statistics strip and the two-row grid only when its content height crosses 430 pt. The switch is not animated separately from the native sheet drag, so both layouts never crossfade over each other. Stat cards read `AppState.accessibleCounts` so counts match the filtered lists 1:1.
 - **Travels** (`MyTravelsTab`) has a segmented control for Been and Wishlist. Been uses `TravelSummaryCard`, `TravelCountryRow`, `CountryTripsSheet` and `TripEditorSheet`. Wishlist uses `WishlistSection`, `CountryPlansSheet` and `PlannedTripEditorSheet`.
-- **Settings** (`SettingsView`, inside `UserProfileView.swift`) holds the search engine choice (`@AppStorage("searchEngine")`), Sharing settings for travel cards, backup export/import, and Flighty CSV import.
+- **Settings** (`SettingsView`) holds the search engine choice (`@AppStorage("searchEngine")`), Sharing settings for travel cards, backup export/import, and Flighty CSV import.
 - **Excel import** is not included in the release branch. The unfinished prototype and its feature-toggle strings are preserved on `feature/excel-import`.
 
 ## Random destination (dice)
@@ -338,9 +358,12 @@ UI wording follows this: "Share My Travel Card", "Add Friend", "Update Friend", 
 | `Models/TravelCard.swift` | Envelope, payload types, `TravelCardCrypto` (sharer ID, safety code), signing, `decodeAndVerify`, `validateAndNormalize`, limits, errors |
 | `Services/SharingIdentity.swift` | Signing key and revision counter in the Keychain |
 | `Services/TravelCardBuilder.swift` | `SharingOptions` (defaults in UserDefaults), builds the payload from `AppData` and the profile, writes the signed file |
-| `Services/FriendStore.swift` | `Friend`, `friends.json`, receipt rules, save/merge, `TravelCardReader` |
+| `Services/TravelCardReader.swift` | Coordinated reading and verification of `.wcigcard` files |
+| `Services/FriendStore.swift` | `@Observable` `friends.json`, external `friend_photos/`, receipt rules, save/merge, `loadError` write guard |
+| `Models/Friend.swift` | `Friend` model and `TravelCardReceipt` |
 | `Views/Friends/FriendsSection.swift` | Friends tab content: share and add buttons, friend list, opening files |
-| `Views/Friends/ShareCardView.swift` | Share confirmation (`ShareCardView`, `ShareCardSheet`) and `SharingSettingsView` |
+| `Views/Friends/ShareCardView.swift` | Share confirmation (`ShareCardView`, `ShareCardSheet`) |
+| `Views/Friends/SharingSettingsView.swift` | Sharing settings and safety code reset |
 | `Views/Friends/ReceiveCardSheet.swift` | Shown after a card is opened: add, update, or explain why nothing changed |
 | `Views/Friends/FriendDetailSheet.swift` | Read-only friend sheet with Been and Wishlist |
 | `Views/Friends/TravelCardComponents.swift` | Shared pieces: option toggles, content rows, header, share sheet wrapper |
@@ -459,30 +482,29 @@ The menu has Set Nickname, Show Safety Code and Remove Friend.
 
 Nearby exchange will use the Network framework: Bonjour discovery plus a TLS connection. Both people open an "Exchange nearby" screen, confirm a short code shown on both phones, then each sends its card. The iOS 26 Swift API (`NetworkListener`, `NetworkBrowser`, `NetworkConnection`) needs iOS 26; to support iOS 16, use `NWListener`, `NWBrowser` and `NWConnection` or wrap both behind one interface. This needs `NSLocalNetworkUsageDescription` and `NSBonjourServices` in Info.plist.
 
-## iOS 16 support (planned)
-
-Current findings:
-
-- Three uses of `glassEffect` (iOS 26). Wrap them in `if #available(iOS 26, *)` with a material fallback.
-- No `@Observable` or SwiftData, which are the hardest to back-port.
-- The `Tab(...)` initializer in `ContentView` needs iOS 18; iOS 16 needs `.tabItem`.
-- Check other APIs newer than iOS 16 when lowering the target, for example `onChange(of:)` with two parameters (iOS 17) and `URL.documentsDirectory` (iOS 16, fine).
-
-For new code: keep using `ObservableObject`, prefer APIs available in iOS 16, and wrap newer visual effects in availability checks.
-
 ## Testing
 
-The project has no test target yet. Good first candidates, since they are pure logic:
+Unit tests live in `where-can-i-go-ios/whereCanIGoTests/` (configured as the `whereCanIGoTests` target in the shared `whereCanIGo` scheme) and cover:
 
-- `VisaEligibility`
-- `DefaultVisaEntry` legacy duration splitting
-- `UserDataBackup` decode, validate, `makeImportPlan` (replace and merge), `EntryPolicies.diff` / `applied`
-- `AppData.completePlannedTrip`
-- `AirlineRepository.decode`
-- `CountryGeometry` simplification
-- `TravelCardEnvelope` sign and verify (tampered payload, wrong key), `validateAndNormalize`, and `FriendStore` receipts, save and merge. `FriendStore(fileURL:)` takes a temporary file. Avoid `SharingIdentity` in tests, since it writes to the real Keychain.
+- `VisaEligibilityTests` — `visa_free` precedence, Schengen vs direct visas, expiry/effective boundaries, `isAccessible`, and `AppState.accessibleCounts`
+- `ContinentAndLocalizationTests` — `countries.json` continent coverage (including `HKG`/`MAC`), `CountryNameCache`, and China overrides
+- `ModelCodingTests` — `DefaultVisaEntry` legacy duration splitting, `PersonalVisa` normalization, `Visit`/`PlannedTrip` `"yyyy-MM-dd"` & legacy ISO-8601 coding, `AppData.completePlannedTrip`, and `InclusiveDayCount`
+- `UserDataBackupTests` — v1 wire-format round-trip, integrity/security rejections (tampered SHA-256, traversal, magic bytes, `Int64.max`, future version), `EntryPolicies.diff`/`applied`, and replace/merge plans
+- `TravelCardAndFriendStoreTests` — ephemeral P-256 sign/verify, tampering/wrong key/version rejections, unshared field & control stripping, `FriendStore` receipt/save/merge/`loadError` guard, and external photo migration for both `FriendStore` and `UserProfileStore`
+- `FlightyImportTests` — RFC 4180 CSV parsing, filtering, deduplication, stay reconstruction, domestic merge, open-jaw flags, and transit detection
+- `CountryGeometryAndLODTests` — closed-ring RDP simplification, hole-aware `contains`, and bundled `world-countries.lodbin` decompression across all 5 LOD levels
+- `AirlineRepositoryTests` — bundled catalog decoding and validation rejections
 
-`DataStore`, `UserProfileStore`, `FriendStore` and `AppState` accept custom file locations, so tests can use a temporary directory.
+Run the suite with:
+
+```sh
+xcodebuild -project where-can-i-go-ios/whereCanIGo.xcodeproj \
+  -scheme whereCanIGo \
+  -destination 'platform=iOS Simulator,name=iPhone 17' \
+  test
+```
+
+`DataStore`, `UserProfileStore`, `FriendStore`, and `AppState` accept custom file URLs so tests run cleanly in temporary directories without touching user data or the real Keychain.
 
 ## Conventions
 

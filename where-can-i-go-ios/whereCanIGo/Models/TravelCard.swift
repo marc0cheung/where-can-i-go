@@ -83,7 +83,10 @@ nonisolated struct VerifiedTravelCard: Sendable {
 
 nonisolated enum TravelCardLimits {
     static let displayNameLength = 60
+    static let displayNameUTF8Bytes = 240
     static let locationLength = 200
+    static let locationUTF8Bytes = 800
+    static let purposeUTF8Bytes = 64
     static let beenCount = 5_000
     static let wishlistCount = 2_000
     static let maxDays = 36_500
@@ -117,7 +120,7 @@ nonisolated enum TravelCardError: LocalizedError, Equatable, Sendable {
 
 nonisolated enum TravelCardCrypto {
     static func sharerID(forPublicKey raw: Data) -> String {
-        SHA256.hash(data: raw).map { String(format: "%02x", $0) }.joined()
+        CryptoHex.sha256Hex(of: raw)
     }
 
     /// Twelve digits derived from the public key, shown as three groups of four.
@@ -153,61 +156,100 @@ nonisolated extension TravelCardEnvelope {
         return try encoder.encode(self)
     }
 
-    /// Reads `format` and `schemaVersion` first so other JSON files, including
-    /// backups, are reported as "not a travel card".
+    /// Single-pass envelope decode: checks `format` and `schemaVersion` (1...currentSchemaVersion)
+    /// without parsing the full JSON twice.
     static func decodeAndVerify(_ data: Data) throws -> VerifiedTravelCard {
         guard data.count <= maxFileByteCount else { throw TravelCardError.fileTooLarge }
-        struct Header: Decodable { var format: String?; var schemaVersion: Int? }
-        guard let header = try? JSONDecoder().decode(Header.self, from: data),
-              header.format == formatIdentifier else {
+
+        struct ProbeEnvelope: Decodable {
+            var format: String?
+            var schemaVersion: Int?
+            var publicKey: Data?
+            var payload: Data?
+            var signature: Data?
+        }
+
+        let decoder = JSONDecoder()
+        guard let probe = try? decoder.decode(ProbeEnvelope.self, from: data),
+              probe.format == formatIdentifier,
+              let version = probe.schemaVersion,
+              version >= 1 else {
             throw TravelCardError.notATravelCard
         }
-        guard let version = header.schemaVersion else { throw TravelCardError.notATravelCard }
-        guard version <= currentSchemaVersion else { throw TravelCardError.unsupportedVersion(version) }
-        guard let envelope = try? JSONDecoder().decode(TravelCardEnvelope.self, from: data) else {
+        guard version <= currentSchemaVersion else {
+            throw TravelCardError.unsupportedVersion(version)
+        }
+        guard let publicKey = probe.publicKey,
+              let payloadData = probe.payload,
+              let signatureData = probe.signature else {
             throw TravelCardError.invalidContent
         }
-        guard let key = try? P256.Signing.PublicKey(rawRepresentation: envelope.publicKey),
-              let signature = try? P256.Signing.ECDSASignature(rawRepresentation: envelope.signature),
-              key.isValidSignature(signature, for: envelope.payload) else {
+        guard let key = try? P256.Signing.PublicKey(rawRepresentation: publicKey),
+              let signature = try? P256.Signing.ECDSASignature(rawRepresentation: signatureData),
+              key.isValidSignature(signature, for: payloadData) else {
             throw TravelCardError.invalidSignature
         }
-        guard var payload = try? JSONDecoder().decode(TravelCardPayload.self, from: envelope.payload) else {
+        guard var payload = try? decoder.decode(TravelCardPayload.self, from: payloadData) else {
             throw TravelCardError.invalidContent
         }
-        guard payload.sharerID == TravelCardCrypto.sharerID(forPublicKey: envelope.publicKey) else {
+        guard payload.sharerID == TravelCardCrypto.sharerID(forPublicKey: publicKey) else {
             throw TravelCardError.invalidSignature
         }
         try payload.validateAndNormalize()
-        return VerifiedTravelCard(publicKey: envelope.publicKey, payload: payload)
+        return VerifiedTravelCard(publicKey: publicKey, payload: payload)
     }
 }
 
 nonisolated extension TravelCardPayload {
-    /// Checks limits and formats, drops data for categories marked as not
-    /// shared, and re-encodes the photo (which also strips EXIF metadata).
-    /// Cards restored from a backup were re-encoded when first received, so
-    /// they pass `reencodePhoto: false` and only get the size check.
+    /// Checks limits and formats, drops unshared categories AND individual unshared fields,
+    /// strips control/bidi override characters, and re-encodes the photo (stripping EXIF metadata).
+    /// Cards restored from a backup were re-encoded when first received, so they pass `reencodePhoto: false`.
     mutating func validateAndNormalize(reencodePhoto: Bool = true) throws {
-        displayName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !displayName.isEmpty, displayName.count <= TravelCardLimits.displayNameLength,
-              cardRevision > 0, createdDate != nil else {
+        let cleanedName = TextSanitizer.strippingControls(displayName)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanedName.isEmpty,
+              cleanedName.count <= TravelCardLimits.displayNameLength,
+              cleanedName.utf8.count <= TravelCardLimits.displayNameUTF8Bytes,
+              cardRevision > 0,
+              createdDate != nil else {
             throw TravelCardError.invalidContent
+        }
+        displayName = cleanedName
+
+        if let beenFields = shared.been {
+            let source = been ?? []
+            guard source.count <= TravelCardLimits.beenCount else { throw TravelCardError.invalidContent }
+            been = try source.map { record in
+                var item = record
+                if !beenFields.dates { item.startDate = nil; item.endDate = nil }
+                if !beenFields.length { item.days = nil }
+                if !beenFields.location { item.location = nil }
+                if !beenFields.purpose { item.purpose = nil }
+                item.location = item.location.map { TextSanitizer.strippingControls($0) }
+                try Self.validate(countryCode: item.countryCode, start: item.startDate, end: item.endDate,
+                                  days: item.days, location: item.location, purpose: item.purpose)
+                return item
+            }
+        } else {
+            been = nil
         }
 
-        if shared.been == nil { been = nil } else if been == nil { been = [] }
-        if shared.wishlist == nil { wishlist = nil } else if wishlist == nil { wishlist = [] }
-        guard (been?.count ?? 0) <= TravelCardLimits.beenCount,
-              (wishlist?.count ?? 0) <= TravelCardLimits.wishlistCount else {
-            throw TravelCardError.invalidContent
-        }
-        for visit in been ?? [] {
-            try Self.validate(countryCode: visit.countryCode, start: visit.startDate, end: visit.endDate,
-                              days: visit.days, location: visit.location)
-        }
-        for plan in wishlist ?? [] {
-            try Self.validate(countryCode: plan.countryCode, start: plan.startDate, end: plan.endDate,
-                              days: plan.days, location: plan.location)
+        if let wishFields = shared.wishlist {
+            let source = wishlist ?? []
+            guard source.count <= TravelCardLimits.wishlistCount else { throw TravelCardError.invalidContent }
+            wishlist = try source.map { record in
+                var item = record
+                if !wishFields.dates { item.startDate = nil; item.endDate = nil }
+                if !wishFields.length { item.days = nil }
+                if !wishFields.location { item.location = nil }
+                if !wishFields.purpose { item.purpose = nil }
+                item.location = item.location.map { TextSanitizer.strippingControls($0) }
+                try Self.validate(countryCode: item.countryCode, start: item.startDate, end: item.endDate,
+                                  days: item.days, location: item.location, purpose: item.purpose)
+                return item
+            }
+        } else {
+            wishlist = nil
         }
 
         if shared.photo, let data = photo {
@@ -224,16 +266,33 @@ nonisolated extension TravelCardPayload {
     }
 
     private static func validate(countryCode: String, start: String?, end: String?,
-                                 days: Int?, location: String?) throws {
-        guard countryCode.count == 3,
-              countryCode.unicodeScalars.allSatisfy({ ("A"..."Z").contains($0) }) else {
+                                 days: Int?, location: String?, purpose: String?) throws {
+        guard ISO3Code.isValid(countryCode) else {
             throw TravelCardError.invalidContent
         }
-        let startDate = try start.map { try BackupDay.date(from: $0) }
-        let endDate = try end.map { try BackupDay.date(from: $0) }
+        let startDate: Date?
+        if let start {
+            guard let parsed = CalendarDay.parse(start) else { throw TravelCardError.invalidContent }
+            startDate = parsed
+        } else {
+            startDate = nil
+        }
+        let endDate: Date?
+        if let end {
+            guard let parsed = CalendarDay.parse(end) else { throw TravelCardError.invalidContent }
+            endDate = parsed
+        } else {
+            endDate = nil
+        }
         if let startDate, let endDate, endDate < startDate { throw TravelCardError.invalidContent }
         if let days, !(1...TravelCardLimits.maxDays).contains(days) { throw TravelCardError.invalidContent }
-        if let location, location.count > TravelCardLimits.locationLength { throw TravelCardError.invalidContent }
+        if let location,
+           location.count > TravelCardLimits.locationLength || location.utf8.count > TravelCardLimits.locationUTF8Bytes {
+            throw TravelCardError.invalidContent
+        }
+        if let purpose, purpose.utf8.count > TravelCardLimits.purposeUTF8Bytes {
+            throw TravelCardError.invalidContent
+        }
     }
 }
 
@@ -254,36 +313,28 @@ nonisolated extension TravelCardRecord {
         purpose.map { VisitPurpose(rawValue: $0) ?? .other }
     }
 
-    var start: Date? { startDate.flatMap { try? BackupDay.date(from: $0) } }
-    var end: Date? { endDate.flatMap { try? BackupDay.date(from: $0) } }
+    var start: Date? { startDate.flatMap { CalendarDay.parse($0) } }
+    var end: Date? { endDate.flatMap { CalendarDay.parse($0) } }
 
     var dayCount: Int? {
         if let days { return days }
         guard let start, let end else { return nil }
-        return TravelCardDates.inclusiveDays(from: start, to: end)
+        return InclusiveDayCount.days(from: start, to: end)
     }
 }
 
-extension TravelCardPlan {
+nonisolated extension TravelCardPlan {
     /// Converts to a read-only `PlannedTrip` so `WishlistStats` can be reused.
     var plannedTrip: PlannedTrip {
-        if start != nil || end != nil {
+        let parsedStart = start
+        let parsedEnd = end
+        if parsedStart != nil || parsedEnd != nil {
             return PlannedTrip(countryCode: countryCode, createdAt: .distantPast,
                                location: location, purpose: purposeValue ?? .other,
-                               durationMode: .dates, startDate: start, endDate: end)
+                               durationMode: .dates, startDate: parsedStart, endDate: parsedEnd)
         }
         return PlannedTrip(countryCode: countryCode, createdAt: .distantPast,
                            location: location, purpose: purposeValue ?? .other,
                            durationMode: days == nil ? .notSet : .estimatedDays, estimatedDays: days)
-    }
-}
-
-nonisolated enum TravelCardDates {
-    static func inclusiveDays(from start: Date, to end: Date) -> Int {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = .current
-        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: start),
-                                           to: calendar.startOfDay(for: end)).day ?? 0
-        return max(0, days) + 1
     }
 }

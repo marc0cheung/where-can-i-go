@@ -1,9 +1,9 @@
 import SwiftUI
 
 struct ContentView: View {
-    @EnvironmentObject var appState: AppState
-    @EnvironmentObject private var friendStore: FriendStore
-    @EnvironmentObject private var profileStore: UserProfileStore
+    @Environment(AppState.self) private var appState
+    @Environment(FriendStore.self) private var friendStore
+    @Environment(UserProfileStore.self) private var profileStore
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.scenePhase) private var scenePhase
@@ -24,9 +24,6 @@ struct ContentView: View {
     /// Height of the sheet header in side-strip mode, where it overlays the tab view.
     @State private var sideStripHeaderHeight: CGFloat = 0
     @State private var compactPanelHeight: CGFloat = 0
-
-    // Set to true to compare the original Manage Data tab with the integrated flow.
-    private let showsManageDataTab = false
 
     // Regular size class (iPad / wide window) floating-panel metrics.
     private let regularPanelWidth: CGFloat = 390
@@ -140,10 +137,7 @@ struct ContentView: View {
         case .myTravels:
             MyTravelsTab()
         case .friends:
-            List { FriendsSection() }
-                .cardListStyle()
-        case .manageData:
-            ManageDataTab()
+            FriendsTabView()
         }
     }
 
@@ -157,11 +151,7 @@ struct ContentView: View {
         )
     }
 
-    private var panelTabItems: [PanelTab] {
-        showsManageDataTab
-            ? [.overview, .myVisas, .myTravels, .friends, .manageData]
-            : [.overview, .myVisas, .myTravels, .friends]
-    }
+    private let panelTabItems: [PanelTab] = [.overview, .myVisas, .myTravels, .friends]
 
     private func panelTabs(sideStrip: Bool) -> some View {
         TabView(selection: $selectedTab) {
@@ -189,9 +179,9 @@ struct ContentView: View {
         } content: { tab in
             tabRoot(tab)
                 .scrollEdgeEffectStyle(.soft, for: .bottom)
-                .environmentObject(appState)
-                .environmentObject(profileStore)
-                .environmentObject(friendStore)
+                .environment(appState)
+                .environment(profileStore)
+                .environment(friendStore)
         }
     }
 

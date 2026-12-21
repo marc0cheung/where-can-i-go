@@ -6,8 +6,19 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXContainerItemProxy section */
+		707DAA062FF36B9400F0D8C9 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 606CFF582FF36B9200F0D8C9 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 606CFF5F2FF36B9200F0D8C9;
+			remoteInfo = whereCanIGo;
+		};
+/* End PBXContainerItemProxy section */
+
 /* Begin PBXFileReference section */
 		606CFF602FF36B9200F0D8C9 /* whereCanIGo.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = whereCanIGo.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		707DAA012FF36B9400F0D8C9 /* whereCanIGoTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = whereCanIGoTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -16,10 +27,22 @@
 			path = whereCanIGo;
 			sourceTree = "<group>";
 		};
+		707DAA022FF36B9400F0D8C9 /* whereCanIGoTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = whereCanIGoTests;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		606CFF5D2FF36B9200F0D8C9 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		707DAA042FF36B9400F0D8C9 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -33,6 +56,7 @@
 			isa = PBXGroup;
 			children = (
 				606CFF622FF36B9200F0D8C9 /* whereCanIGo */,
+				707DAA022FF36B9400F0D8C9 /* whereCanIGoTests */,
 				606CFF612FF36B9200F0D8C9 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -41,6 +65,7 @@
 			isa = PBXGroup;
 			children = (
 				606CFF602FF36B9200F0D8C9 /* whereCanIGo.app */,
+				707DAA012FF36B9400F0D8C9 /* whereCanIGoTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -70,6 +95,29 @@
 			productReference = 606CFF602FF36B9200F0D8C9 /* whereCanIGo.app */;
 			productType = "com.apple.product-type.application";
 		};
+		707DAA082FF36B9400F0D8C9 /* whereCanIGoTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 707DAA0B2FF36B9400F0D8C9 /* Build configuration list for PBXNativeTarget "whereCanIGoTests" */;
+			buildPhases = (
+				707DAA032FF36B9400F0D8C9 /* Sources */,
+				707DAA042FF36B9400F0D8C9 /* Frameworks */,
+				707DAA052FF36B9400F0D8C9 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				707DAA072FF36B9400F0D8C9 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				707DAA022FF36B9400F0D8C9 /* whereCanIGoTests */,
+			);
+			name = whereCanIGoTests;
+			packageProductDependencies = (
+			);
+			productName = whereCanIGoTests;
+			productReference = 707DAA012FF36B9400F0D8C9 /* whereCanIGoTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -82,6 +130,10 @@
 				TargetAttributes = {
 					606CFF5F2FF36B9200F0D8C9 = {
 						CreatedOnToolsVersion = 26.2;
+					};
+					707DAA082FF36B9400F0D8C9 = {
+						CreatedOnToolsVersion = 26.2;
+						TestTargetID = 606CFF5F2FF36B9200F0D8C9;
 					};
 				};
 			};
@@ -102,12 +154,20 @@
 			projectRoot = "";
 			targets = (
 				606CFF5F2FF36B9200F0D8C9 /* whereCanIGo */,
+				707DAA082FF36B9400F0D8C9 /* whereCanIGoTests */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
 		606CFF5E2FF36B9200F0D8C9 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		707DAA052FF36B9400F0D8C9 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -124,7 +184,22 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		707DAA032FF36B9400F0D8C9 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		707DAA072FF36B9400F0D8C9 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 606CFF5F2FF36B9200F0D8C9 /* whereCanIGo */;
+			targetProxy = 707DAA062FF36B9400F0D8C9 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		606CFF692FF36B9400F0D8C9 /* Debug */ = {
@@ -318,6 +393,58 @@
 			};
 			name = Release;
 		};
+		707DAA092FF36B9400F0D8C9 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.2;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.marcocheung.whereCanIGoTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/whereCanIGo.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/whereCanIGo";
+			};
+			name = Debug;
+		};
+		707DAA0A2FF36B9400F0D8C9 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.2;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.marcocheung.whereCanIGoTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/whereCanIGo.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/whereCanIGo";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -335,6 +462,15 @@
 			buildConfigurations = (
 				606CFF6C2FF36B9400F0D8C9 /* Debug */,
 				606CFF6D2FF36B9400F0D8C9 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		707DAA0B2FF36B9400F0D8C9 /* Build configuration list for PBXNativeTarget "whereCanIGoTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				707DAA092FF36B9400F0D8C9 /* Debug */,
+				707DAA0A2FF36B9400F0D8C9 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

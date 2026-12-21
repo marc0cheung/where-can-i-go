@@ -1,6 +1,6 @@
 import Foundation
 
-struct BundledEntryPolicy: Decodable {
+nonisolated struct BundledEntryPolicy: Decodable, Sendable {
     let updatedAt: Date
     let entries: [DefaultVisaEntry]
 
@@ -11,15 +11,14 @@ struct BundledEntryPolicy: Decodable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let rawUpdatedAt = try container.decode(String.self, forKey: .updatedAt)
-        do {
-            updatedAt = try Date(rawUpdatedAt, strategy: .iso8601.year().month().day())
-        } catch {
+        guard let parsed = CalendarDay.parse(rawUpdatedAt) else {
             throw DecodingError.dataCorruptedError(
                 forKey: .updatedAt,
                 in: container,
                 debugDescription: "Expected updatedAt in yyyy-MM-dd format."
             )
         }
+        updatedAt = parsed
         entries = try container.decode([DefaultVisaEntry].self, forKey: .entries)
     }
 }

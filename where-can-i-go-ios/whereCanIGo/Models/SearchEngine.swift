@@ -19,12 +19,13 @@ enum SearchEngine: String, CaseIterable, Identifiable {
     }
 
     func searchURL(for query: String) -> URL? {
-        var components: URLComponents
+        let baseURLString: String
         switch self {
-        case .google: components = URLComponents(string: "https://www.google.com/search")!
-        case .bing: components = URLComponents(string: "https://www.bing.com/search")!
-        case .duckDuckGo: components = URLComponents(string: "https://duckduckgo.com/")!
+        case .google: baseURLString = "https://www.google.com/search"
+        case .bing: baseURLString = "https://www.bing.com/search"
+        case .duckDuckGo: baseURLString = "https://duckduckgo.com/"
         }
+        guard var components = URLComponents(string: baseURLString) else { return nil }
         components.queryItems = [URLQueryItem(name: "q", value: query)]
         return components.url
     }

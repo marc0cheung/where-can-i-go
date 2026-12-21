@@ -3,12 +3,18 @@ import SwiftUI
 struct OpenWorldEasterEggView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.locale) private var locale
 
     @State private var openCodes: Set<String> = []
     @State private var showMessage = false
     @State private var finished = false
 
     private let openColor = Color(red: 0.36, green: 0.82, blue: 0.52)
+
+    private var signatureText: String {
+        let prefix = locale.language.languageCode?.identifier == "zh" ? "——" : "— "
+        return "\(prefix)\(AppInfo.displayName)"
+    }
 
     var body: some View {
         ZStack {
@@ -34,7 +40,7 @@ struct OpenWorldEasterEggView: View {
                         .font(.body)
                         .multilineTextAlignment(.center)
                         .foregroundStyle(.white.opacity(0.75))
-                    Text(verbatim: "——\(AppInfo.displayName)")
+                    Text(verbatim: signatureText)
                         .font(.footnote)
                         .foregroundStyle(.white.opacity(0.5))
                         .padding(.top, 8)
@@ -45,6 +51,7 @@ struct OpenWorldEasterEggView: View {
 
                 Spacer()
 
+                // Always visible & usable so users can dismiss immediately if desired.
                 Button {
                     dismiss()
                 } label: {
@@ -56,7 +63,6 @@ struct OpenWorldEasterEggView: View {
                 .buttonStyle(.plain)
                 .glassEffect(.regular.interactive(), in: .circle)
                 .accessibilityLabel("Close")
-                .opacity(showMessage ? 1 : 0)
                 .padding(.bottom)
             }
         }
@@ -66,22 +72,30 @@ struct OpenWorldEasterEggView: View {
     }
 
     private func openTheWorld() async {
-        let codes = Set(WorldShapeStore.shared.map(\.iso)).filter { !$0.isEmpty }
+        await WorldShapeStore.shared.ensureLoaded()
+        let codes = Set(WorldShapeStore.shared.shapes.map(\.iso)).filter { !$0.isEmpty }
+        guard !Task.isCancelled else { return }
+
         if reduceMotion {
             openCodes = codes
         } else {
-            try? await Task.sleep(for: .milliseconds(500))
-            let shuffled = codes.shuffled()
-            let steps = 40
-            let batch = max(1, Int((Double(shuffled.count) / Double(steps)).rounded(.up)))
-            for start in stride(from: 0, to: shuffled.count, by: batch) {
-                guard !Task.isCancelled else { return }
-                openCodes.formUnion(shuffled[start..<min(start + batch, shuffled.count)])
-                try? await Task.sleep(for: .milliseconds(60))
+            do {
+                try await Task.sleep(for: .milliseconds(500))
+                let shuffled = codes.shuffled()
+                let steps = 40
+                let batch = max(1, Int((Double(shuffled.count) / Double(steps)).rounded(.up)))
+                for start in stride(from: 0, to: shuffled.count, by: batch) {
+                    try Task.checkCancellation()
+                    openCodes.formUnion(shuffled[start..<min(start + batch, shuffled.count)])
+                    try await Task.sleep(for: .milliseconds(60))
+                }
+            } catch {
+                return
             }
         }
+        guard !Task.isCancelled else { return }
         finished = true
-        withAnimation(.easeOut(duration: 1.2).delay(0.3)) {
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 1.2).delay(0.3)) {
             showMessage = true
         }
     }

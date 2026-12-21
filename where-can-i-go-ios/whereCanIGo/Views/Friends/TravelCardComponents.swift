@@ -5,6 +5,7 @@ import UIKit
 
 /// Controls shared by Sharing Settings and the share confirmation.
 struct SharingOptionsSections: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var options: SharingOptions
     let profileName: String
     let hasProfilePhoto: Bool
@@ -26,7 +27,7 @@ struct SharingOptionsSections: View {
         }
 
         Section {
-            Toggle("Share Been Records", isOn: $options.includeBeen.animation())
+            Toggle("Share Been Records", isOn: $options.includeBeen.animation(reduceMotion ? nil : .default))
             if options.includeBeen {
                 Toggle("Dates", isOn: $options.beenFields.dates)
                 Toggle("Length of Stay", isOn: $options.beenFields.length)
@@ -42,7 +43,7 @@ struct SharingOptionsSections: View {
         }
 
         Section {
-            Toggle("Share Wishlist", isOn: $options.includeWishlist.animation())
+            Toggle("Share Wishlist", isOn: $options.includeWishlist.animation(reduceMotion ? nil : .default))
             if options.includeWishlist {
                 Toggle("Planned Dates", isOn: $options.wishlistFields.dates)
                 Toggle("Estimated Days", isOn: $options.wishlistFields.length)

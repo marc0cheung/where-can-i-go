@@ -4,28 +4,29 @@ import UniformTypeIdentifiers
 struct UserDataBackupDocument: FileDocument {
     static var readableContentTypes: [UTType] { [.json] }
 
-    let backup: UserDataBackup
+    let encodedData: Data
 
-    init(backup: UserDataBackup) {
-        self.backup = backup
+    /// Pre-encoded off the main thread so `fileWrapper` returns immediately without blocking UI.
+    init(encodedData: Data) {
+        self.encodedData = encodedData
+    }
+
+    init(backup: UserDataBackup) throws {
+        self.encodedData = try backup.encodedData()
     }
 
     init(configuration: ReadConfiguration) throws {
         guard let data = configuration.file.regularFileContents else {
             throw CocoaError(.fileReadCorruptFile)
         }
-        backup = try UserDataBackup.decodeVerifyingMedia(from: data)
+        self.encodedData = data
     }
 
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-        FileWrapper(regularFileWithContents: try backup.encodedData())
+        FileWrapper(regularFileWithContents: encodedData)
     }
 
     static func defaultFileName(date: Date = Date()) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.dateFormat = "yyyy-MM-dd"
-        return "WhereCanIGo-Backup-\(formatter.string(from: date))"
+        "WhereCanIGo-Backup-\(CalendarDay.string(from: date))"
     }
 }

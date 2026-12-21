@@ -1,9 +1,8 @@
-import Foundation
 import CryptoKit
+import Foundation
 
-/// Defaults for the next travel card. Stored in UserDefaults; every option
-/// starts off.
-struct SharingOptions: Codable, Equatable {
+/// Defaults for the next travel card. Stored in UserDefaults; every option starts off.
+nonisolated struct SharingOptions: Codable, Equatable, Sendable {
     var displayName = ""
     var includePhoto = false
     var includeBeen = false
@@ -36,10 +35,14 @@ struct SharingOptions: Codable, Equatable {
 }
 
 /// Builds and signs travel cards from the user's own data.
-enum TravelCardBuilder {
-    struct Result {
+nonisolated enum TravelCardBuilder {
+    struct Result: Sendable {
         let fileURL: URL
         let summary: TravelCardSummary
+    }
+
+    private static var temporaryFolder: URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("TravelCards", isDirectory: true)
     }
 
     static func payload(options: SharingOptions, profile: UserProfile, data: AppData,
@@ -68,27 +71,64 @@ enum TravelCardBuilder {
         )
     }
 
-    /// Signs a new card and writes it to a temporary file for the share sheet.
-    static func makeFile(options: SharingOptions, profile: UserProfile, data: AppData) throws -> Result {
+    /// Builds, validates, signs, and writes a card file off `@MainActor`.
+    /// Each share uses its own UUID folder with `.completeFileProtection` so concurrent shares do not collide.
+    @concurrent
+    static func makeFile(options: SharingOptions, profile: UserProfile, data: AppData) async throws -> Result {
         let key = try SharingIdentity.loadOrCreateKey()
         let sharerID = TravelCardCrypto.sharerID(forPublicKey: key.publicKey.rawRepresentation)
-        let payload = try payload(options: options, profile: profile, data: data,
-                                  sharerID: sharerID, revision: try SharingIdentity.nextRevision())
-        let envelope = try TravelCardEnvelope.make(payload: payload, signingKey: key)
+        var builtPayload = try payload(options: options, profile: profile, data: data,
+                                       sharerID: sharerID, revision: try SharingIdentity.nextRevision())
+        // Validate BEFORE signing so we never export a card that recipients reject as invalidContent.
+        try builtPayload.validateAndNormalize(reencodePhoto: false)
+        let envelope = try TravelCardEnvelope.make(payload: builtPayload, signingKey: key)
 
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("TravelCards", isDirectory: true)
-        try? FileManager.default.removeItem(at: folder)
-        let unique = folder.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: unique, withIntermediateDirectories: true)
-        let url = unique.appendingPathComponent(fileName(for: payload.displayName))
-        try envelope.encodedData().write(to: url, options: .atomic)
-        return Result(fileURL: url, summary: TravelCardSummary(payload: payload))
+        let unique = temporaryFolder.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: unique,
+            withIntermediateDirectories: true,
+            attributes: [.protectionKey: FileProtectionType.complete]
+        )
+        let url = unique.appendingPathComponent(fileName(for: builtPayload.displayName))
+        try envelope.encodedData().write(to: url, options: [.atomic, .completeFileProtection])
+        return Result(fileURL: url, summary: TravelCardSummary(payload: builtPayload))
+    }
+
+    static func cleanupTemporaryFile(_ url: URL) {
+        let dir = url.deletingLastPathComponent()
+        let root = temporaryFolder.resolvingSymlinksInPath().standardizedFileURL
+        guard dir.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL == root else {
+            return
+        }
+        try? FileManager.default.removeItem(at: dir)
+    }
+
+    @concurrent
+    static func cleanupStaleTemporaryFiles() async {
+        let manager = FileManager.default
+        guard manager.fileExists(atPath: temporaryFolder.path),
+              let children = try? manager.contentsOfDirectory(
+                at: temporaryFolder,
+                includingPropertiesForKeys: [.contentModificationDateKey]
+              ) else {
+            return
+        }
+        let cutoff = Date().addingTimeInterval(-3600)
+        for child in children {
+            let modified = (try? child.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            if modified < cutoff {
+                try? manager.removeItem(at: child)
+            }
+        }
     }
 
     static func fileName(for displayName: String) -> String {
         let invalid = CharacterSet(charactersIn: "/\\?%*|\"<>:").union(.newlines).union(.controlCharacters)
-        let cleaned = displayName.components(separatedBy: invalid).joined()
+        var cleaned = displayName.components(separatedBy: invalid).joined()
             .trimmingCharacters(in: .whitespacesAndNewlines)
+        while cleaned.hasPrefix(".") {
+            cleaned.removeFirst()
+        }
         let base = cleaned.isEmpty ? "Travel Card" : cleaned
         return "\(base).\(TravelCardEnvelope.fileExtension)"
     }
@@ -118,7 +158,7 @@ enum TravelCardBuilder {
 }
 
 /// What a card contains, for confirmation and change summaries.
-struct TravelCardSummary: Equatable {
+nonisolated struct TravelCardSummary: Equatable, Sendable {
     var displayName: String
     var hasPhoto: Bool
     var photoShared: Bool
@@ -127,13 +167,33 @@ struct TravelCardSummary: Equatable {
     var wishlistCount: Int?
     var wishlistFields: TravelCardFields?
 
+    init(
+        displayName: String,
+        hasPhoto: Bool,
+        photoShared: Bool,
+        beenCount: Int?,
+        beenFields: TravelCardFields?,
+        wishlistCount: Int?,
+        wishlistFields: TravelCardFields?
+    ) {
+        self.displayName = displayName
+        self.hasPhoto = hasPhoto
+        self.photoShared = photoShared
+        self.beenCount = beenCount
+        self.beenFields = beenFields
+        self.wishlistCount = wishlistCount
+        self.wishlistFields = wishlistFields
+    }
+
     init(payload: TravelCardPayload) {
-        displayName = payload.displayName
-        hasPhoto = payload.photo != nil
-        photoShared = payload.shared.photo
-        beenCount = payload.been?.count
-        beenFields = payload.shared.been
-        wishlistCount = payload.wishlist?.count
-        wishlistFields = payload.shared.wishlist
+        self.init(
+            displayName: payload.displayName,
+            hasPhoto: payload.photo != nil,
+            photoShared: payload.shared.photo,
+            beenCount: payload.been?.count,
+            beenFields: payload.shared.been,
+            wishlistCount: payload.wishlist?.count,
+            wishlistFields: payload.shared.wishlist
+        )
     }
 }

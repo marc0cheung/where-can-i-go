@@ -1,6 +1,6 @@
 import Foundation
 
-struct VisaEligibility {
+nonisolated struct VisaEligibility: Equatable, Sendable {
     let category: VisaCategory
     let sourceVisa: PersonalVisa?
 
@@ -15,11 +15,12 @@ struct VisaEligibility {
             return
         }
 
+        let normalized = countryCode.uppercased()
         sourceVisa = personalVisas
-            .filter { $0.covers(countryCode) && $0.isValid(on: date, calendar: calendar) }
+            .filter { $0.covers(normalized) && $0.isValid(on: date, calendar: calendar) }
             .min { first, second in
-                let firstIsDirect = first.countryCode == countryCode
-                let secondIsDirect = second.countryCode == countryCode
+                let firstIsDirect = first.countryCode == normalized
+                let secondIsDirect = second.countryCode == normalized
                 if firstIsDirect != secondIsDirect { return firstIsDirect }
                 if first.expiryDate != second.expiryDate { return first.expiryDate > second.expiryDate }
                 return first.id.uuidString < second.id.uuidString

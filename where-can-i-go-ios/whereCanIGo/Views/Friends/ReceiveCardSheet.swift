@@ -8,12 +8,14 @@ struct IncomingTravelCard: Identifiable {
 
 /// Shows a received card, saves it, then offers to share the user's own card back.
 struct ReceiveCardSheet: View {
-    @EnvironmentObject private var friendStore: FriendStore
+    @Environment(FriendStore.self) private var friendStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let incoming: IncomingTravelCard
 
     @State private var savedFriend: Friend?
+    @State private var shareBackOnlyFriend: Friend?
     @State private var wasUpdate = false
     @State private var showShare = false
     @State private var replaceCandidate: Friend?
@@ -50,11 +52,14 @@ struct ReceiveCardSheet: View {
                 }
             }
             .navigationDestination(isPresented: $showShare) {
-                ShareCardView(recipientName: savedFriend?.name, onFinish: { dismiss() })
+                ShareCardView(
+                    recipientName: (savedFriend ?? shareBackOnlyFriend)?.name,
+                    onFinish: { dismiss() }
+                )
             }
             .confirmationDialog(
                 "Replace \(replaceCandidate?.name ?? "")?",
-                isPresented: Binding { replaceCandidate != nil } set: { if !$0 { replaceCandidate = nil } },
+                isPresented: Binding(get: { replaceCandidate != nil }, set: { if !$0 { replaceCandidate = nil } }),
                 titleVisibility: .visible,
                 presenting: replaceCandidate
             ) { friend in
@@ -64,17 +69,9 @@ struct ReceiveCardSheet: View {
             } message: { friend in
                 Text("Future cards from \(friend.name) are accepted only from this new identity. Ask \(friend.name) to confirm that the safety code in their Sharing settings is \(safetyCode).")
             }
-            .alert("Couldn't Save", isPresented: Binding {
-                errorMessage != nil
-            } set: { if !$0 { errorMessage = nil } }) {
-                Button("OK", role: .cancel) { errorMessage = nil }
-            } message: {
-                Text(verbatim: errorMessage ?? "")
-            }
+            .optionalErrorAlert($errorMessage, title: "Couldn't Save")
         }
     }
-
-    // MARK: Before saving
 
     @ViewBuilder
     private var receiptSections: some View {
@@ -89,8 +86,9 @@ struct ReceiveCardSheet: View {
                 Text("You already have this card from \(existing.name).")
             }
             Section {
+                // Do not set `savedFriend` here so navigating back never shows a false "Added" banner.
                 Button("Share My Travel Card") {
-                    savedFriend = existing
+                    shareBackOnlyFriend = existing
                     showShare = true
                 }
             }
@@ -105,7 +103,8 @@ struct ReceiveCardSheet: View {
                 changeRow("Display Name",
                           old: existing.card.displayName, new: payload.displayName)
                 changeRow("Profile Photo",
-                          old: photoText(existing.card), new: photoText(payload))
+                          old: photoText(existing.card), new: photoText(payload),
+                          forceChanged: existing.card.photo != payload.photo && existing.card.photo != nil && payload.photo != nil)
                 changeRow("Been",
                           old: TravelCardText.count(existing.card.been?.count, wishlist: false),
                           new: TravelCardText.count(payload.been?.count, wishlist: false))
@@ -137,7 +136,20 @@ struct ReceiveCardSheet: View {
                 Section {
                     Button("Add as New Friend") { save() }
                     ForEach(sameName) { friend in
-                        Button("Replace \(friend.name)") { replaceCandidate = friend }
+                        Button {
+                            replaceCandidate = friend
+                        } label: {
+                            HStack(spacing: 12) {
+                                ProfileAvatar(photoData: friend.card.photo, size: 32)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Replace \(friend.name)")
+                                        .foregroundStyle(.primary)
+                                    Text(verbatim: "\(friend.safetyCode) · \(TravelCardText.lastReceived(friend.lastReceivedAt))")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
                     }
                 } footer: {
                     Text("You already have a friend with this name. This card comes from a different sharing identity, such as a new phone or a different person. Replace the existing friend only after comparing safety codes.")
@@ -146,9 +158,12 @@ struct ReceiveCardSheet: View {
         }
     }
 
-    private func changeRow(_ title: LocalizedStringKey, old: String, new: String) -> some View {
+    private func changeRow(_ title: LocalizedStringKey, old: String, new: String, forceChanged: Bool = false) -> some View {
         LabeledContent(title) {
-            if old == new {
+            if forceChanged {
+                Text("Updated")
+                    .foregroundStyle(.tint)
+            } else if old == new {
                 Text(verbatim: new)
             } else {
                 Text(verbatim: "\(old) → \(new)")
@@ -161,8 +176,6 @@ struct ReceiveCardSheet: View {
     private func photoText(_ payload: TravelCardPayload) -> String {
         payload.photo == nil ? String(localized: "Not shared") : String(localized: "Included")
     }
-
-    // MARK: After saving
 
     @ViewBuilder
     private func shareBackSections(_ friend: Friend) -> some View {
@@ -187,7 +200,11 @@ struct ReceiveCardSheet: View {
         if replacedID != nil { wasUpdate = true }
         do {
             let friend = try friendStore.save(card, replacing: replacedID)
-            withAnimation { savedFriend = friend }
+            if reduceMotion {
+                savedFriend = friend
+            } else {
+                withAnimation { savedFriend = friend }
+            }
         } catch {
             errorMessage = error.localizedDescription
         }

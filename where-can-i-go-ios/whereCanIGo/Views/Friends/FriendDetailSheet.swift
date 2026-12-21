@@ -2,14 +2,14 @@ import SwiftUI
 
 /// Read-only view of a friend's last received card.
 struct FriendDetailSheet: View {
-    @EnvironmentObject private var appState: AppState
-    @EnvironmentObject private var friendStore: FriendStore
+    @Environment(AppState.self) private var appState
+    @Environment(FriendStore.self) private var friendStore
     @Environment(\.dismiss) private var dismiss
 
     let friendID: String
 
     @State private var segment: TravelsSegment = .been
-    @State private var showSummary = false
+    @State private var summaryStats: TravelStats?
     @State private var path: [FriendCountryRoute] = []
     @State private var editingNickname = false
     @State private var nicknameDraft = ""
@@ -29,7 +29,7 @@ struct FriendDetailSheet: View {
                     ContentUnavailableView("Friend Removed", systemImage: "person.crop.circle.badge.xmark")
                 }
             }
-            .navigationTitle(friend?.name ?? "")
+            .navigationTitle(Text(verbatim: friend?.name ?? ""))
             .centeredNavigationTitle(verbatim: friend?.name ?? "")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -46,6 +46,15 @@ struct FriendDetailSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
+        .onChange(of: friendStore.friend(id: friendID) == nil) { _, removed in
+            if removed { path.removeAll() }
+        }
+        .sheet(item: Binding(
+            get: { summaryStats.map { SummaryBox(stats: $0, friendName: friend?.name ?? "") } },
+            set: { if $0 == nil { summaryStats = nil } }
+        )) { box in
+            TravelSummaryView(stats: box.stats, title: "Where \(box.friendName) has Been")
+        }
         .alert("Nickname", isPresented: $editingNickname) {
             TextField("Nickname", text: $nicknameDraft)
             Button("Save") { run { try friendStore.setNickname(nicknameDraft, for: friendID) } }
@@ -68,13 +77,13 @@ struct FriendDetailSheet: View {
         } message: {
             Text("This deletes their card from this device. Your friend isn't notified, and they keep any card you shared.")
         }
-        .alert("Couldn't Save", isPresented: Binding {
-            errorMessage != nil
-        } set: { if !$0 { errorMessage = nil } }) {
-            Button("OK", role: .cancel) { errorMessage = nil }
-        } message: {
-            Text(verbatim: errorMessage ?? "")
-        }
+        .optionalErrorAlert($errorMessage, title: "Couldn't Save")
+    }
+
+    private struct SummaryBox: Identifiable {
+        let id = UUID()
+        let stats: TravelStats
+        let friendName: String
     }
 
     private var menu: some View {
@@ -129,16 +138,17 @@ struct FriendDetailSheet: View {
         .cardListStyle()
     }
 
-    // MARK: Been
-
     @ViewBuilder
     private func beenContent(_ friend: Friend) -> some View {
         let card = friend.card
         if let visits = card.been {
             if visits.isEmpty {
-                placeholder(systemImage: "airplane.departure",
-                            title: "No trips on this card",
-                            message: "\(card.displayName) shares Been records and hasn't logged any yet.")
+                EmptyStateCard(
+                    systemImage: "airplane.departure",
+                    title: "No trips on this card",
+                    message: "\(card.displayName) shares Been records and hasn't logged any yet."
+                )
+                .cardListRow()
             } else {
                 let stats = TravelStats(
                     records: visits.map {
@@ -146,34 +156,35 @@ struct FriendDetailSheet: View {
                     },
                     countries: appState.countries)
                 Button {
-                    showSummary = true
+                    summaryStats = stats
                 } label: {
                     TravelSummaryCard(stats: stats)
                         .frame(minHeight: 200)
                 }
                 .buttonStyle(.plain)
                 .cardListRow()
-                .sheet(isPresented: $showSummary) {
-                    TravelSummaryView(stats: stats, title: "Where \(friend.name) has Been")
-                }
                 countryRows(codes: visits.map(\.countryCode), wishlist: false)
             }
         } else {
-            placeholder(systemImage: "eye.slash",
-                        title: "Been not shared",
-                        message: "\(card.displayName) didn't include Been records in this card.")
+            EmptyStateCard(
+                systemImage: "eye.slash",
+                title: "Been not shared",
+                message: "\(card.displayName) didn't include Been records in this card."
+            )
+            .cardListRow()
         }
     }
-
-    // MARK: Wishlist
 
     @ViewBuilder
     private func wishlistContent(_ card: TravelCardPayload) -> some View {
         if let plans = card.wishlist {
             if plans.isEmpty {
-                placeholder(systemImage: "heart.text.clipboard",
-                            title: "No trips on this card",
-                            message: "\(card.displayName) shares the Wishlist and hasn't added any trips yet.")
+                EmptyStateCard(
+                    systemImage: "heart.text.clipboard",
+                    title: "No trips on this card",
+                    message: "\(card.displayName) shares the Wishlist and hasn't added any trips yet."
+                )
+                .cardListRow()
             } else {
                 WishlistSummaryCard(stats: WishlistStats(trips: plans.map(\.plannedTrip),
                                                          countries: appState.countries))
@@ -182,13 +193,14 @@ struct FriendDetailSheet: View {
                 countryRows(codes: plans.map(\.countryCode), wishlist: true)
             }
         } else {
-            placeholder(systemImage: "eye.slash",
-                        title: "Wishlist not shared",
-                        message: "\(card.displayName) didn't include the Wishlist in this card.")
+            EmptyStateCard(
+                systemImage: "eye.slash",
+                title: "Wishlist not shared",
+                message: "\(card.displayName) didn't include the Wishlist in this card."
+            )
+            .cardListRow()
         }
     }
-
-    // MARK: Rows
 
     @ViewBuilder
     private func countryRows(codes: [String], wishlist: Bool) -> some View {
@@ -216,24 +228,6 @@ struct FriendDetailSheet: View {
         }
     }
 
-    private func placeholder(systemImage: String, title: LocalizedStringKey,
-                             message: LocalizedStringKey) -> some View {
-        VStack(spacing: 8) {
-            Image(systemName: systemImage)
-                .font(.largeTitle)
-                .foregroundStyle(.secondary)
-            Text(title)
-                .font(.subheadline.weight(.semibold))
-            Text(message)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 32)
-        .cardListRow()
-    }
-
     private func run(_ action: () throws -> Void) {
         do { try action() } catch { errorMessage = error.localizedDescription }
     }
@@ -244,9 +238,8 @@ struct FriendCountryRoute: Hashable {
     let wishlist: Bool
 }
 
-/// A friend's records for one country.
 private struct FriendCountryRecordsView: View {
-    @EnvironmentObject private var appState: AppState
+    @Environment(AppState.self) private var appState
     let card: TravelCardPayload
     let route: FriendCountryRoute
 
@@ -270,7 +263,9 @@ private struct FriendCountryRecordsView: View {
                 RecordRow(location: visit.location, purpose: visit.purposeValue,
                           detail: visit.start != nil || visit.end != nil
                           ? TravelFormat.dateRange(start: visit.start, end: visit.end)
-                          : visit.dayCount.map { String(localized: "\($0) days") })
+                          : visit.dayCount.map { day in
+                              day == 1 ? String(localized: "1 day") : String(localized: "\(day) days")
+                          })
             }
     }
 
@@ -278,7 +273,9 @@ private struct FriendCountryRecordsView: View {
         let rows = self.rows
         List {
             HStack(spacing: 14) {
-                Text(country?.flag ?? "").font(.system(size: 44))
+                Text(country?.flag ?? "")
+                    .font(.largeTitle)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: countryName).font(.title3.bold())
                     Text(TravelCardText.count(rows.count, wishlist: route.wishlist))

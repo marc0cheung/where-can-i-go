@@ -1,11 +1,9 @@
 import SwiftUI
-import PhotosUI
-import UniformTypeIdentifiers
 
 struct MyVisasTab: View {
-    @EnvironmentObject var appState: AppState
+    @Environment(AppState.self) private var appState
 
-    // MARK: - Committed draft state (used by "Add Visa")
+    // Draft state used by the quick "Add Personal Visa" flow
     @State private var country: Country? = nil
     @State private var visaType: String = ""
     @State private var duration: String = ""
@@ -14,41 +12,29 @@ struct MyVisasTab: View {
     @State private var notes: String = ""
     @State private var coverage: VisaCoverage = .issuingCountry
 
-    // MARK: - Sheet presentation
     @State private var showVisaDetailsSheet = false
     @State private var visaBeingEdited: PersonalVisa? = nil
     @State private var visaPendingDeletion: RecordDeletion?
 
-    // MARK: - Draft attachment state (Add flow)
     @State private var attachmentFileNames: [String] = []
     @State private var draftVisaID: UUID = UUID()
 
-    // MARK: - Error handling
     @State private var errorMessage: String? = nil
+    @State private var saveError: String? = nil
 
     var body: some View {
         List {
             VStack(alignment: .leading, spacing: 16) {
                 Text("Add Personal Visa").font(.headline)
 
-                // MARK: Input Cards
                 HStack(spacing: 10) {
-                    Button {
-                        showVisaDetailsSheet = true
-                    } label: {
-                        countryCard
-                    }
-                    .buttonStyle(.plain)
+                    Button { showVisaDetailsSheet = true } label: { countryCard }
+                        .buttonStyle(.plain)
 
-                    Button {
-                        showVisaDetailsSheet = true
-                    } label: {
-                        visaDetailsCard
-                    }
-                    .buttonStyle(.plain)
+                    Button { showVisaDetailsSheet = true } label: { visaDetailsCard }
+                        .buttonStyle(.plain)
                 }
 
-                // Inline error (shown only when "Add Visa" is tapped with missing fields)
                 if let errorMessage {
                     HStack(spacing: 6) {
                         Image(systemName: "exclamationmark.triangle.fill")
@@ -59,7 +45,6 @@ struct MyVisasTab: View {
                     .transition(.opacity)
                 }
 
-                // MARK: Add Visa Button
                 Button(action: addVisa) {
                     Label("Add Visa", systemImage: "plus.circle.fill")
                         .cardActionLabel()
@@ -82,7 +67,6 @@ struct MyVisasTab: View {
                     personalVisaRow(visa)
                 }
             }
-
         }
         .cardListStyle()
         .recordDeletionConfirmation($visaPendingDeletion)
@@ -96,7 +80,8 @@ struct MyVisasTab: View {
                 expiry: expiry,
                 effectiveDate: effectiveDate,
                 notes: notes,
-                coverage: coverage
+                coverage: coverage,
+                isDraftMode: true
             ) { newCountry, newVisaType, newDuration, newExpiry, newEffectiveDate, newNotes, newAttachments, newCoverage in
                 country = newCountry
                 visaType = newVisaType
@@ -119,12 +104,12 @@ struct MyVisasTab: View {
                 expiry: visa.expiryDate,
                 effectiveDate: visa.effectiveDate,
                 notes: visa.notes ?? "",
-                coverage: visa.coverage
+                coverage: visa.coverage,
+                isDraftMode: false
             ) { newCountry, newVisaType, newDuration, newExpiry, newEffectiveDate, newNotes, newAttachments, newCoverage in
                 guard let updatedCountry = newCountry, let newExpiry else { return }
-                let removed = visa.attachmentFileNames.filter { !newAttachments.contains($0) }
-                removed.forEach { VisaAttachmentStore.delete(fileName: $0, for: visa.id) }
-                appState.updatePersonalVisa(
+                let trimmedNotes = newNotes.trimmingCharacters(in: .whitespacesAndNewlines)
+                try appState.updatePersonalVisa(
                     PersonalVisa(
                         id: visa.id,
                         countryCode: updatedCountry.code,
@@ -132,7 +117,7 @@ struct MyVisasTab: View {
                         duration: newDuration,
                         expiryDate: newExpiry,
                         effectiveDate: newEffectiveDate,
-                        notes: newNotes.isEmpty ? nil : newNotes,
+                        notes: trimmedNotes.isEmpty ? nil : trimmedNotes,
                         attachmentFileNames: newAttachments,
                         coverage: newCoverage
                     )
@@ -150,20 +135,24 @@ struct MyVisasTab: View {
         }
         .onAppear(perform: consumePendingAddVisaCountry)
         .onDisappear {
-            // Clear the draft when the user leaves this tab.
-            resetDraft()
+            // Only discard & clean up the draft when the editor sheet isn't the reason we disappeared.
+            if !showVisaDetailsSheet {
+                resetDraft(deleteFiles: true)
+            }
         }
+        .optionalErrorAlert($saveError, title: "Couldn't Save Visa")
     }
 
-    // MARK: - Country Card
+    // MARK: - Input Cards
 
     @ViewBuilder
     private var countryCard: some View {
         if let country {
             filledCard {
                 Text(country.flag)
-                    .font(.system(size: 28))
-                Text(country.localizedName())
+                    .font(.title)
+                    .accessibilityHidden(true)
+                Text(verbatim: country.localizedName())
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -174,14 +163,12 @@ struct MyVisasTab: View {
         }
     }
 
-    // MARK: - Visa Details Card
-
     @ViewBuilder
     private var visaDetailsCard: some View {
         if isVisaDetailsFilled, let expiry {
             filledCard {
-                Text(duration)
-                    .font(.system(size: 20, weight: .semibold))
+                Text(verbatim: duration.trimmingCharacters(in: .whitespacesAndNewlines))
+                    .font(.title3.weight(.semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
@@ -206,20 +193,24 @@ struct MyVisasTab: View {
             )
     }
 
-    /// Card only shows filled state when both duration and expiry are set.
     private var isVisaDetailsFilled: Bool {
-        !duration.isEmpty && expiry != nil
+        !visaType.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        !duration.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        expiry != nil
     }
 
-    // MARK: - Logic
+    // MARK: - Actions
 
     private func addVisa() {
-        // Per-field validation messages
+        let trimmedType = visaType.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedDuration = duration.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+
         guard let c = country else {
             withAnimation { errorMessage = String(localized: "Please select a country.") }
             return
         }
-        guard !visaType.isEmpty, !duration.isEmpty, let expiryDate = expiry else {
+        guard !trimmedType.isEmpty, !trimmedDuration.isEmpty, let expiryDate = expiry else {
             withAnimation {
                 errorMessage = String(localized: "Please fill in Visa Type, Duration and Expiry Date.")
             }
@@ -232,21 +223,24 @@ struct MyVisasTab: View {
             return
         }
 
-        withAnimation { errorMessage = nil }
-
         let visa = PersonalVisa(
             id: draftVisaID,
             countryCode: c.code,
-            visaType: visaType,
-            duration: duration,
+            visaType: trimmedType,
+            duration: trimmedDuration,
             expiryDate: expiryDate,
             effectiveDate: effectiveDate,
-            notes: notes.isEmpty ? nil : notes,
+            notes: trimmedNotes.isEmpty ? nil : trimmedNotes,
             attachmentFileNames: attachmentFileNames,
             coverage: coverage
         )
-        appState.addPersonalVisa(visa)
-        resetDraft()
+        do {
+            try appState.addPersonalVisa(visa)
+            withAnimation { errorMessage = nil }
+            resetDraft(deleteFiles: false)
+        } catch {
+            saveError = error.localizedDescription
+        }
     }
 
     private func consumePendingAddVisaCountry() {
@@ -255,7 +249,10 @@ struct MyVisasTab: View {
         appState.pendingAddVisaCountryCode = nil
     }
 
-    private func resetDraft() {
+    private func resetDraft(deleteFiles: Bool) {
+        if deleteFiles && !attachmentFileNames.isEmpty {
+            VisaAttachmentStore.deleteFolder(for: draftVisaID)
+        }
         country = nil
         visaType = ""
         duration = ""
@@ -273,6 +270,7 @@ struct MyVisasTab: View {
     @ViewBuilder
     private func personalVisaRow(_ v: PersonalVisa) -> some View {
         let c = appState.country(for: v.countryCode)
+        let refDate = appState.visaReferenceDate
         Button {
             visaBeingEdited = v
         } label: {
@@ -291,15 +289,15 @@ struct MyVisasTab: View {
                             .font(.caption2)
                             .foregroundStyle(
                                 Calendar.current.startOfDay(for: effectiveDate)
-                                    > Calendar.current.startOfDay(for: appState.visaReferenceDate)
+                                    > Calendar.current.startOfDay(for: refDate)
                                     ? Color.orange : Color.secondary
                             )
                     }
                     Text("Expires \(v.expiryDate.formatted(date: .abbreviated, time: .omitted))")
                         .font(.caption2)
-                        .foregroundStyle(v.expiryReminderColor)
+                        .foregroundStyle(v.expiryReminderColor(referenceDate: refDate))
                     if let notes = v.notes, !notes.isEmpty {
-                        Text(notes).font(.caption2).foregroundStyle(.secondary)
+                        Text(verbatim: notes).font(.caption2).foregroundStyle(.secondary)
                     }
                 }
                 Spacer()
@@ -327,291 +325,10 @@ struct MyVisasTab: View {
             country: appState.country(for: visa.countryCode)?.localizedName() ?? visa.countryCode,
             type: visa.visaType
         ) {
-            appState.removePersonalVisa(visa.id)
+            try appState.removePersonalVisa(visa.id)
         }
     }
 }
-
-// MARK: - Visa Details Bottom Sheet
-
-private struct VisaDetailsSheet: View {
-    @Environment(\.dismiss) private var dismiss
-
-    private enum Field: Hashable {
-        case visaType, duration, notes
-    }
-    @FocusState private var focusedField: Field?
-
-    @State private var draftCountry: Country?
-    @State private var showCountryPicker = false
-
-    // Local draft, committed to the parent on "Done"
-    @State private var draftVisaType: String
-    @State private var draftDuration: String
-    @State private var draftExpiry: Date?
-    @State private var draftEffectiveDate: Date?
-    @State private var draftHasEffectiveDate: Bool
-    @State private var draftNotes: String
-    @State private var draftCoverage: VisaCoverage
-
-    // Attachment draft
-    @State private var draftAttachmentFileNames: [String]
-    @State private var showAttachmentActionSheet = false
-    @State private var showCamera = false
-    @State private var showPhotoPicker = false
-    @State private var photoPickerItem: PhotosPickerItem? = nil
-    @State private var showFilePicker = false
-    @State private var previewingAttachment: AttachmentPreviewItem? = nil
-
-    let visaID: UUID
-    let onDone: (Country?, String, String, Date?, Date?, String, [String], VisaCoverage) -> Void
-
-    init(country: Country?,
-         visaID: UUID,
-         attachmentFileNames: [String] = [],
-         visaType: String,
-         duration: String,
-         expiry: Date?,
-         effectiveDate: Date?,
-         notes: String,
-         coverage: VisaCoverage,
-         onDone: @escaping (Country?, String, String, Date?, Date?, String, [String], VisaCoverage) -> Void) {
-        _draftCountry = State(initialValue: country)
-        self.visaID = visaID
-        _draftAttachmentFileNames = State(initialValue: attachmentFileNames)
-        _draftVisaType = State(initialValue: visaType)
-        _draftDuration = State(initialValue: duration)
-        _draftExpiry = State(initialValue: expiry)
-        _draftEffectiveDate = State(initialValue: effectiveDate)
-        _draftHasEffectiveDate = State(initialValue: effectiveDate != nil)
-        _draftNotes    = State(initialValue: notes)
-        _draftCoverage = State(initialValue: coverage)
-        self.onDone = onDone
-    }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    HStack {
-                        Button {
-                            focusedField = nil
-                            showCountryPicker = true
-                        } label: {
-                            HStack {
-                                if let country = draftCountry {
-                                    Text(country.flag)
-                                        .font(.title2)
-                                    Text(country.localizedName())
-                                        .foregroundStyle(.primary)
-                                } else {
-                                    Text("Select a country")
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-
-                        if draftCountry != nil {
-                            Button { draftCountry = nil } label: {
-                                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-
-                    if VisaCoverage.schengenCountryCodes.contains(draftCountry?.code ?? "") {
-                        Toggle("Valid throughout the Schengen Area", isOn: Binding(
-                            get: { draftCoverage == .schengenArea },
-                            set: { draftCoverage = $0 ? .schengenArea : .issuingCountry }
-                        ))
-                    }
-                } header: {
-                    formLabel("ISSUING COUNTRY")
-                }
-
-                Section {
-                    clearableTextField("e.g., Single / Multiple / Student / Work", text: $draftVisaType, field: .visaType)
-                } header: {
-                    formLabel("VISA TYPE")
-                }
-
-                Section {
-                    clearableTextField("e.g., 90 days", text: $draftDuration, field: .duration)
-                } header: {
-                    formLabel("DURATION PER VISIT")
-                }
-
-                Section {
-                    VisaValidityFields(
-                        hasEffectiveDate: $draftHasEffectiveDate,
-                        effectiveDate: $draftEffectiveDate,
-                        expiryDate: $draftExpiry,
-                        onPresent: { focusedField = nil }
-                    )
-                } header: {
-                    formLabel("VALIDITY DATES")
-                }
-
-                Section {
-                    TextField("Additional notes…", text: $draftNotes, axis: .vertical)
-                        .focused($focusedField, equals: .notes)
-                        .lineLimit(3...6)
-                } header: {
-                    formLabel("NOTES (OPTIONAL)")
-                }
-
-                Section {
-                    Button {
-                        showAttachmentActionSheet = true
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "paperclip")
-                            Text("Add Attachment")
-                            Spacer()
-                        }
-                        .foregroundStyle(.primary)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .confirmationDialog("Add Attachment", isPresented: $showAttachmentActionSheet) {
-                        Button("Take a Photo") { showCamera = true }
-                        Button("Choose from Photo Album") { showPhotoPicker = true }
-                        Button("Choose from File") { showFilePicker = true }
-                    }
-
-                    if !draftAttachmentFileNames.isEmpty {
-                        LazyVGrid(
-                            columns: [GridItem(.adaptive(minimum: 80), spacing: 8)],
-                            spacing: 8
-                        ) {
-                            ForEach(draftAttachmentFileNames, id: \.self) { name in
-                                AttachmentThumbnailView(
-                                    fileName: name,
-                                    visaID: visaID,
-                                    onTap: { previewingAttachment = AttachmentPreviewItem(id: name) },
-                                    onDelete: { draftAttachmentFileNames.removeAll { $0 == name } }
-                                )
-                            }
-                        }
-                        .padding(.vertical, 4)
-                    }
-                } header: {
-                    formLabel("ATTACHMENTS (OPTIONAL)")
-                }
-            }
-            .scrollDismissesKeyboard(.interactively)
-            .navigationTitle("Visa Details")
-            .centeredNavigationTitle("Visa Details")
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    // Same result as swiping the sheet down.
-                    Button(role: .cancel) { dismiss() }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(role: .confirm) {
-                        onDone(
-                            draftCountry,
-                            draftVisaType,
-                            draftDuration,
-                            draftExpiry,
-                            draftHasEffectiveDate ? draftEffectiveDate : nil,
-                            draftNotes,
-                            draftAttachmentFileNames,
-                            draftCoverage
-                        )
-                        dismiss()
-                    }
-                    .disabled(!canDone)
-                }
-            }
-        }
-        .presentationDetents([.large])
-        .presentationDragIndicator(.visible)
-        .onChange(of: draftCountry) { _, newCountry in
-            if !VisaCoverage.schengenCountryCodes.contains(newCountry?.code ?? "") {
-                draftCoverage = .issuingCountry
-            }
-        }
-        .sheet(isPresented: $showCountryPicker) {
-            CountryPickerSheet(selected: $draftCountry)
-        }
-        .sheet(item: $previewingAttachment) { item in
-            VisaAttachmentPreviewSheet(fileName: item.id, visaID: visaID)
-        }
-        .photosPicker(isPresented: $showPhotoPicker, selection: $photoPickerItem, matching: .images)
-        .onChange(of: photoPickerItem) { _, item in
-            Task { @MainActor in
-                defer { photoPickerItem = nil }
-                guard let item,
-                      let data = try? await item.loadTransferable(type: Data.self),
-                      let image = UIImage(data: data),
-                      let jpeg = image.jpegData(compressionQuality: 0.85) else { return }
-                saveAttachment(data: jpeg, ext: "jpg")
-            }
-        }
-        .fileImporter(
-            isPresented: $showFilePicker,
-            allowedContentTypes: [.image, .pdf],
-            allowsMultipleSelection: false
-        ) { result in
-            guard case .success(let urls) = result, let url = urls.first else { return }
-            guard url.startAccessingSecurityScopedResource() else { return }
-            defer { url.stopAccessingSecurityScopedResource() }
-            guard let data = try? Data(contentsOf: url) else { return }
-            let ext = url.pathExtension.isEmpty ? "dat" : url.pathExtension
-            saveAttachment(data: data, ext: ext)
-        }
-        .fullScreenCover(isPresented: $showCamera) {
-            CameraImagePicker { image in
-                guard let jpeg = image.jpegData(compressionQuality: 0.85) else { return }
-                saveAttachment(data: jpeg, ext: "jpg")
-            }
-            .ignoresSafeArea()
-        }
-    }
-
-    // MARK: - Validation
-
-    private var canDone: Bool {
-        draftCountry != nil && !draftVisaType.isEmpty && !draftDuration.isEmpty &&
-        DateInputPolicy.isValidVisaPeriod(
-            expiryDate: draftExpiry, effectiveDate: draftEffectiveDate,
-            requiresEffectiveDate: draftHasEffectiveDate
-        )
-    }
-
-    // MARK: - Save helper
-
-    private func saveAttachment(data: Data, ext: String) {
-        if let name = try? VisaAttachmentStore.save(data: data, fileExtension: ext, for: visaID) {
-            draftAttachmentFileNames.append(name)
-        }
-    }
-
-    private func clearableTextField(_ placeholder: LocalizedStringKey, text: Binding<String>, field: Field) -> some View {
-        HStack {
-            TextField(placeholder, text: text)
-                .focused($focusedField, equals: field)
-            if !text.wrappedValue.isEmpty {
-                Button { text.wrappedValue = "" } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-            }
-        }
-    }
-
-    private func formLabel(_ text: LocalizedStringResource) -> some View {
-        Text(text)
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.secondary)
-    }
-}
-
-// MARK: - Button Card
 
 private struct ButtonCard: View {
     let label: LocalizedStringResource
@@ -636,22 +353,5 @@ private struct ButtonCard: View {
             RoundedRectangle(cornerRadius: 12)
                 .stroke(color.opacity(0.4), lineWidth: 1)
         )
-    }
-}
-
-extension PersonalVisa {
-    var expiryReminderColor: Color {
-        let calendar = Calendar.current
-        let today = calendar.startOfDay(for: Date())
-        let expiryDay = calendar.startOfDay(for: expiryDate)
-
-        if today > expiryDay {
-            return .red
-        }
-        if let warningStart = calendar.date(byAdding: .day, value: -31, to: expiryDay),
-           today >= warningStart {
-            return .orange
-        }
-        return .secondary
     }
 }

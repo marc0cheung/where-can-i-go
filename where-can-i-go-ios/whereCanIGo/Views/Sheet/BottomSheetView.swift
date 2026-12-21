@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum PanelTab: Hashable {
-    case overview, myVisas, myTravels, friends, manageData
+    case overview, myVisas, myTravels, friends
 
     var localizedTitle: String {
         switch self {
@@ -9,7 +9,6 @@ enum PanelTab: Hashable {
         case .myVisas: String(localized: "My Visas")
         case .myTravels: String(localized: "Travels")
         case .friends: String(localized: "Friends")
-        case .manageData: String(localized: "Manage Data")
         }
     }
 
@@ -19,10 +18,8 @@ enum PanelTab: Hashable {
         case .myVisas: "person.text.rectangle.fill"
         case .myTravels: "airplane"
         case .friends: "person.2.fill"
-        case .manageData: "slider.horizontal.3"
         }
     }
-
 }
 
 /// Height state shared by the compact-width system sheet (iPhone / narrow iPad
@@ -89,20 +86,23 @@ enum PanelState: Hashable, CaseIterable {
 
 /// Persistent sheet header shown above the TabView across all tabs.
 struct SheetHeader: View {
-    @EnvironmentObject var appState: AppState
+    @Environment(AppState.self) private var appState
     let onDiceRoll: () -> Void
     @Binding var selectedDiceContinents: Set<Continent>
     @Binding var selectedDiceAirlines: Set<String>
     @Binding var diceIncludesAllEntryRequirements: Bool
     var isFloatingPanel = false
-    @EnvironmentObject private var profileStore: UserProfileStore
-    @EnvironmentObject private var friendStore: FriendStore
+    @Environment(UserProfileStore.self) private var profileStore
+    @Environment(FriendStore.self) private var friendStore
     @State private var showProfileMenu = false
     @State private var showProfile = false
     @State private var showSettings = false
+    @State private var pendingMenuSheet: PendingMenuSheet?
     @State private var showNoMatchingCountries = false
     @State private var showAirlineDataError = false
     @Environment(\.sideStripWidth) private var sideStripWidth
+
+    private enum PendingMenuSheet { case profile, settings }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -131,7 +131,7 @@ struct SheetHeader: View {
             UserProfileView(profileStore: profileStore, passportCode: appState.data.passportCode)
         }
         .sheet(isPresented: $showSettings) {
-            SettingsView(appState: appState, profileStore: profileStore, friendStore: friendStore)
+            SettingsView(profileStore: profileStore, friendStore: friendStore)
         }
         .alert("Unable to Load Profile", isPresented: Binding {
             profileStore.loadError != nil
@@ -141,17 +141,17 @@ struct SheetHeader: View {
             Button("Retry") { profileStore.load() }
             Button("Close", role: .cancel) { profileStore.loadError = nil }
         } message: {
-            Text(profileStore.loadError ?? "")
+            Text(verbatim: profileStore.loadError ?? "")
         }
         .alert("No Matching Countries", isPresented: $showNoMatchingCountries) {
             if !selectedDiceContinents.isEmpty {
                 Button("All Continents") {
                     selectedDiceContinents.removeAll()
                 }
-                if !selectedDiceAirlines.isEmpty {
-                    Button("Remove Airline Restriction") {
-                        selectedDiceAirlines.removeAll()
-                    }
+            }
+            if !selectedDiceAirlines.isEmpty {
+                Button("Remove Airline Restriction") {
+                    selectedDiceAirlines.removeAll()
                 }
             }
             Button("OK", role: .cancel) { }
@@ -178,18 +178,13 @@ struct SheetHeader: View {
         .popover(isPresented: $showProfileMenu, arrowEdge: .top) {
             VStack(alignment: .leading, spacing: 8) {
                 Button {
+                    pendingMenuSheet = .profile
                     showProfileMenu = false
-                    if profileStore.loadFailed {
-                        profileStore.load()
-                    }
-                    if !profileStore.loadFailed {
-                        showProfile = true
-                    }
                 } label: {
                     HStack(spacing: 14) {
                         ProfileAvatar(photoData: profileStore.profile.photoData, size: 48)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(profileStore.profile.displayName)
+                            Text(verbatim: profileStore.profile.displayName)
                                 .font(.headline)
                             Text("Edit Profile")
                                 .font(.subheadline)
@@ -202,8 +197,8 @@ struct SheetHeader: View {
                 }
                 Divider()
                 Button {
+                    pendingMenuSheet = .settings
                     showProfileMenu = false
-                    showSettings = true
                 } label: {
                     Label("Settings", systemImage: "gearshape")
                         .font(.body)
@@ -217,6 +212,19 @@ struct SheetHeader: View {
             .frame(minWidth: 260, maxWidth: 340)
             .presentationCompactAdaptation(.popover)
         }
+        .onChange(of: showProfileMenu) { _, isShowing in
+            guard !isShowing, let pending = pendingMenuSheet else { return }
+            pendingMenuSheet = nil
+            Task { @MainActor in
+                switch pending {
+                case .profile:
+                    if profileStore.loadFailed { profileStore.load() }
+                    if !profileStore.loadFailed { showProfile = true }
+                case .settings:
+                    showSettings = true
+                }
+            }
+        }
     }
 
     private var diceFilterCount: Int {
@@ -225,12 +233,12 @@ struct SheetHeader: View {
 
     private var diceBadge: some View {
         Text(diceFilterCount, format: .number)
-            .font(.system(size: 11, weight: .bold))
+            .font(.caption2.weight(.bold))
             .monospacedDigit()
             .foregroundStyle(.white)
-            .frame(width: 20, height: 20)
-            .background(.red, in: Circle())
-            // Kept within the glass shape: Liquid Glass clips label content on device.
+            .padding(.horizontal, 5)
+            .frame(minWidth: 20, minHeight: 20)
+            .background(.red, in: Capsule())
             .offset(x: 2, y: -2)
             .opacity(diceFilterCount > 0 ? 1 : 0)
             .allowsHitTesting(false)
@@ -243,7 +251,7 @@ struct SheetHeader: View {
                 Toggle("All Continents", isOn: allDiceContinentsBinding)
                 Divider()
                 ForEach(Continent.allCases, id: \.self) { continent in
-                    Toggle(continentTitle(continent), isOn: diceContinentBinding(continent))
+                    Toggle(continent.localizedTitle, isOn: setMembershipBinding($selectedDiceContinents, element: continent))
                 }
             } label: {
                 Label("Continent", systemImage: "globe")
@@ -254,7 +262,7 @@ struct SheetHeader: View {
                     Toggle("All Airlines", isOn: allDiceAirlinesBinding)
                     Divider()
                     ForEach(diceAirlines) { airline in
-                        Toggle(airline.localizedName, isOn: diceAirlineBinding(airline.id))
+                        Toggle(airline.localizedName, isOn: setMembershipBinding($selectedDiceAirlines, element: airline.id))
                     }
                 } else {
                     Button("Airline Data Unavailable") {
@@ -295,18 +303,6 @@ struct SheetHeader: View {
         }
     }
 
-    private func diceContinentBinding(_ continent: Continent) -> Binding<Bool> {
-        Binding {
-            selectedDiceContinents.contains(continent)
-        } set: { isSelected in
-            if isSelected {
-                selectedDiceContinents.insert(continent)
-            } else {
-                selectedDiceContinents.remove(continent)
-            }
-        }
-    }
-
     private var diceAirlines: [Airline] {
         if case let .success(airlines) = AirlineRepository.catalog {
             return airlines
@@ -340,34 +336,11 @@ struct SheetHeader: View {
         }
     }
 
-    private func diceAirlineBinding(_ id: String) -> Binding<Bool> {
-        Binding {
-            selectedDiceAirlines.contains(id)
-        } set: { isSelected in
-            if isSelected {
-                selectedDiceAirlines.insert(id)
-            } else {
-                selectedDiceAirlines.remove(id)
-            }
-        }
-    }
-
-    private func continentTitle(_ continent: Continent) -> String {
-        switch continent {
-        case .africa: String(localized: "Africa")
-        case .asia: String(localized: "Asia")
-        case .europe: String(localized: "Europe")
-        case .northAmerica: String(localized: "North America")
-        case .southAmerica: String(localized: "South America")
-        case .oceania: String(localized: "Oceania")
-        }
-    }
-
     private var diceAccessibilityValue: String {
         let continents = selectedDiceContinents.isEmpty
             ? String(localized: "All Continents")
             : Continent.allCases.filter { selectedDiceContinents.contains($0) }
-                .map(continentTitle).joined(separator: ", ")
+                .map(\.localizedTitle).joined(separator: ", ")
         let entryRequirements = diceIncludesAllEntryRequirements
             ? String(localized: "All Entry Requirements")
             : String(localized: "Accessible Countries Only")
@@ -386,14 +359,17 @@ struct SheetHeader: View {
 
     private func randomSelectCountry() {
         guard appState.diceSpinTarget == nil else { return }
-        guard case let .success(airlines) = AirlineRepository.catalog else {
-            showAirlineDataError = true
-            return
+        var airlineDestinations: Set<String> = []
+        if !selectedDiceAirlines.isEmpty {
+            guard case let .success(airlines) = AirlineRepository.catalog else {
+                showAirlineDataError = true
+                return
+            }
+            airlineDestinations = AirlineRepository.destinationCodes(for: selectedDiceAirlines, in: airlines)
         }
-        let airlineDestinations = AirlineRepository.destinationCodes(for: selectedDiceAirlines, in: airlines)
         let eligible = appState.countries.filter { country in
             guard country.code != appState.data.passportCode else { return false }
-            let continent = Continent.of(country.code) ?? (["HKG", "MAC"].contains(country.code) ? .asia : nil)
+            let continent = Continent.of(country.code)
             let matchesContinent = selectedDiceContinents.isEmpty ||
                 continent.map { selectedDiceContinents.contains($0) } == true
             let matchesAirline = selectedDiceAirlines.isEmpty || airlineDestinations.contains(country.code)

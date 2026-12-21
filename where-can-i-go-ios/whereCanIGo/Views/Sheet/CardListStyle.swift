@@ -37,7 +37,7 @@ private struct ExtendsUnderSideStrip: ViewModifier {
     @Environment(\.sideStripWidth) private var sideStripWidth
 
     func body(content: Content) -> some View {
-        GeometryReader { _ in
+        Group {
             if sideStripWidth > 0 {
                 content
                     .contentMargins(.trailing, sideStripWidth, for: .scrollContent)

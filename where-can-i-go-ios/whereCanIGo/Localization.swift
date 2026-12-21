@@ -1,11 +1,41 @@
 import Foundation
 
-extension Country {
-    func localizedName(locale: Locale = .autoupdatingCurrent) -> String {
-        if iso2.uppercased() == "CN", let override = Self.chinaName(for: locale) {
-            return override
+/// Caches ICU localized region names per locale identifier so sorting and filtering avoid repeated lookups.
+nonisolated final class CountryNameCache: @unchecked Sendable {
+    static let shared = CountryNameCache()
+
+    private let lock = NSLock()
+    private var cachedLocaleID: String = ""
+    private var namesByISO2: [String: String] = [:]
+
+    func name(for country: Country, locale: Locale = .autoupdatingCurrent) -> String {
+        let localeID = locale.identifier
+        let upperISO2 = country.iso2.uppercased()
+
+        lock.lock()
+        if cachedLocaleID != localeID {
+            cachedLocaleID = localeID
+            namesByISO2.removeAll(keepingCapacity: true)
         }
-        return locale.localizedString(forRegionCode: iso2) ?? name
+        if let cached = namesByISO2[upperISO2] {
+            lock.unlock()
+            return cached
+        }
+        lock.unlock()
+
+        let resolved: String
+        if upperISO2 == "CN", let override = Self.chinaName(for: locale) {
+            resolved = override
+        } else {
+            resolved = locale.localizedString(forRegionCode: upperISO2) ?? country.name
+        }
+
+        lock.lock()
+        if cachedLocaleID == localeID {
+            namesByISO2[upperISO2] = resolved
+        }
+        lock.unlock()
+        return resolved
     }
 
     private static func chinaName(for locale: Locale) -> String? {
@@ -15,7 +45,7 @@ extension Country {
             if let script = language.script?.identifier {
                 return script == "Hant" ? "中國" : "中国"
             }
-            switch language.region?.identifier {
+            switch language.region?.identifier ?? locale.region?.identifier {
             case "TW", "HK", "MO": return "中國"
             default: return "中国"
             }
@@ -24,6 +54,12 @@ extension Country {
         default:
             return nil
         }
+    }
+}
+
+extension Country {
+    nonisolated func localizedName(locale: Locale = .autoupdatingCurrent) -> String {
+        CountryNameCache.shared.name(for: self, locale: locale)
     }
 }
 

@@ -74,34 +74,45 @@ struct AboutView: View {
 }
 
 struct AcknowledgementsView: View {
+    @Environment(\.locale) private var locale
+
     private struct Source: Identifiable {
         let id: String
         let title: LocalizedStringKey
-        let url: URL
+        let url: URL?
     }
 
-    private static let sources: [Source] = [
-        Source(id: "HKG", title: "Hong Kong: Immigration Department",
-               url: URL(string: "https://www.immd.gov.hk/hkt/service/travel_document/visa_free_access.html")!),
-        Source(id: "MAC", title: "Macao: Identification Services Bureau",
-               url: URL(string: "https://www.dsi.gov.mo/en/visa")!),
-        Source(id: "CHN", title: "China: source summary",
-               url: URL(string: "https://github.com/marc0cheung/where-can-i-go/blob/main/where-can-i-go-ios/whereCanIGo/Resources/Source/default_visas_CHN.sources.md")!),
-        Source(id: "TWN", title: "Taiwan: source summary",
-               url: URL(string: "https://github.com/marc0cheung/where-can-i-go/blob/main/where-can-i-go-ios/whereCanIGo/Resources/Source/default_visas_TWN.sources.md")!),
-    ]
+    private var sources: [Source] {
+        let isChinese = locale.language.languageCode?.identifier == "zh"
+        let hkgURL = isChinese
+            ? URL(string: "https://www.immd.gov.hk/hkt/service/travel_document/visa_free_access.html")
+            : URL(string: "https://www.immd.gov.hk/eng/service/travel_document/visa_free_access.html")
+        let macURL = isChinese
+            ? URL(string: "https://www.dsi.gov.mo/zh-hant/visa")
+            : URL(string: "https://www.dsi.gov.mo/en/visa")
+        return [
+            Source(id: "HKG", title: "Hong Kong: Immigration Department", url: hkgURL),
+            Source(id: "MAC", title: "Macao: Identification Services Bureau", url: macURL),
+            Source(id: "CHN", title: "China: source summary",
+                   url: URL(string: "https://github.com/marc0cheung/where-can-i-go/blob/main/where-can-i-go-ios/whereCanIGo/Resources/Source/default_visas_CHN.sources.md")),
+            Source(id: "TWN", title: "Taiwan: source summary",
+                   url: URL(string: "https://github.com/marc0cheung/where-can-i-go/blob/main/where-can-i-go-ios/whereCanIGo/Resources/Source/default_visas_TWN.sources.md")),
+        ]
+    }
 
     var body: some View {
         Form {
             Section {
-                ForEach(Self.sources) { source in
-                    Link(destination: source.url) {
-                        LabeledContent {
-                            Image(systemName: "arrow.up.right")
-                                .foregroundStyle(.secondary)
-                        } label: {
-                            Text(source.title)
-                                .foregroundStyle(Color.primary)
+                ForEach(sources) { source in
+                    if let url = source.url {
+                        Link(destination: url) {
+                            LabeledContent {
+                                Image(systemName: "arrow.up.right")
+                                    .foregroundStyle(.secondary)
+                            } label: {
+                                Text(source.title)
+                                    .foregroundStyle(Color.primary)
+                            }
                         }
                     }
                 }
@@ -113,16 +124,11 @@ struct AcknowledgementsView: View {
 
             Section {
                 Text("acknowledgements.wikipedia.body")
-                Link("acknowledgements.wikipedia.chn",
-                     destination: URL(string: "https://en.wikipedia.org/wiki/Visa_requirements_for_Chinese_citizens")!)
-                Link("acknowledgements.wikipedia.chn.history",
-                     destination: URL(string: "https://en.wikipedia.org/w/index.php?title=Visa_requirements_for_Chinese_citizens&action=history")!)
-                Link("acknowledgements.wikipedia.twn",
-                     destination: URL(string: "https://en.wikipedia.org/wiki/Visa_requirements_for_Taiwanese_citizens")!)
-                Link("acknowledgements.wikipedia.twn.history",
-                     destination: URL(string: "https://en.wikipedia.org/w/index.php?title=Visa_requirements_for_Taiwanese_citizens&action=history")!)
-                Link("CC BY-SA 4.0",
-                     destination: URL(string: "https://creativecommons.org/licenses/by-sa/4.0/")!)
+                optionalLink("acknowledgements.wikipedia.chn", "https://en.wikipedia.org/wiki/Visa_requirements_for_Chinese_citizens")
+                optionalLink("acknowledgements.wikipedia.chn.history", "https://en.wikipedia.org/w/index.php?title=Visa_requirements_for_Chinese_citizens&action=history")
+                optionalLink("acknowledgements.wikipedia.twn", "https://en.wikipedia.org/wiki/Visa_requirements_for_Taiwanese_citizens")
+                optionalLink("acknowledgements.wikipedia.twn.history", "https://en.wikipedia.org/w/index.php?title=Visa_requirements_for_Taiwanese_citizens&action=history")
+                optionalVerbatimLink("CC BY-SA 4.0", "https://creativecommons.org/licenses/by-sa/4.0/")
                 Link("acknowledgements.adapted.source", destination: AppInfo.repositoryURL)
             } header: {
                 Text("acknowledgements.wikipedia.title")
@@ -130,27 +136,38 @@ struct AcknowledgementsView: View {
 
             Section {
                 Text("acknowledgements.map.body")
-                Link("Natural Earth",
-                     destination: URL(string: "https://www.naturalearthdata.com/")!)
-                Link("acknowledgements.map.terms",
-                     destination: URL(string: "https://www.naturalearthdata.com/about/terms-of-use/")!)
-                Link("datasets/geo-countries",
-                     destination: URL(string: "https://github.com/datasets/geo-countries")!)
-                Link("PDDL 1.0",
-                     destination: URL(string: "https://opendatacommons.org/licenses/pddl/1.0/")!)
+                optionalVerbatimLink("Natural Earth", "https://www.naturalearthdata.com/")
+                optionalLink("acknowledgements.map.terms", "https://www.naturalearthdata.com/about/terms-of-use/")
+                optionalVerbatimLink("datasets/geo-countries", "https://github.com/datasets/geo-countries")
+                optionalVerbatimLink("PDDL 1.0", "https://opendatacommons.org/licenses/pddl/1.0/")
             } header: {
                 Text("acknowledgements.map.title")
             }
 
             Section {
                 Text("acknowledgements.airports.body")
-                Link("OurAirports",
-                     destination: URL(string: "https://ourairports.com/data/")!)
+                optionalVerbatimLink("OurAirports", "https://ourairports.com/data/")
             } header: {
                 Text("acknowledgements.airports.title")
             }
         }
         .navigationTitle("Acknowledgements & Sources")
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    @ViewBuilder
+    private func optionalLink(_ key: LocalizedStringKey, _ urlString: String) -> some View {
+        if let url = URL(string: urlString) {
+            Link(key, destination: url)
+        }
+    }
+
+    @ViewBuilder
+    private func optionalVerbatimLink(_ label: String, _ urlString: String) -> some View {
+        if let url = URL(string: urlString) {
+            Link(destination: url) {
+                Text(verbatim: label)
+            }
+        }
     }
 }

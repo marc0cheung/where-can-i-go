@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Reason for visiting a country, logged per trip.
-enum VisitPurpose: String, Codable, CaseIterable, Hashable, Identifiable {
+nonisolated enum VisitPurpose: String, Codable, CaseIterable, Hashable, Identifiable, Sendable {
     case leisure  = "leisure"
     case business = "business"
     case family   = "family"

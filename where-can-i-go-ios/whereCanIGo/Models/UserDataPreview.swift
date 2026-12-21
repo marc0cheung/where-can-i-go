@@ -10,7 +10,7 @@ import Foundation
 // MARK: - Display-only mappings for UI (no business logic)
 
 /// Read-only info about a backup file, for the import preview screen.
-struct UserDataBackupPreviewDetails: Equatable {
+nonisolated struct UserDataBackupPreviewDetails: Equatable, Sendable {
     var exportedAt: Date
     var appVersion: String          // "" when unknown
     var passportCode: String        // "" when not included
@@ -24,7 +24,7 @@ struct UserDataBackupPreviewDetails: Equatable {
     var includesSharingIdentity: Bool
 }
 
-extension UserDataBackup {
+nonisolated extension UserDataBackup {
     var previewDetails: UserDataBackupPreviewDetails {
         UserDataBackupPreviewDetails(
             exportedAt: exportedAt,
