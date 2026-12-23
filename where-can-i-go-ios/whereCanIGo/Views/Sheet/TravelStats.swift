@@ -42,7 +42,7 @@ struct TravelStats {
         firstTrip = starts.min()
         lastTrip = starts.max()
 
-        flags = countries.filter { codes.contains($0.code) }.map(\.flag).sorted()
+        flags = countries.filter { codes.contains($0.code) && !$0.flag.isEmpty }.map(\.flag).sorted()
         visitedCodes = codes
     }
 }
@@ -150,7 +150,7 @@ struct TravelCompactCard: View {
 
             Group {
                 if flags.isEmpty {
-                    Text("🏳️")
+                    Text(verbatim: "🏳️")
                         .font(.body)
                         .hidden()
                 } else {

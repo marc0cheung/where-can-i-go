@@ -190,7 +190,11 @@ struct ContentView: View {
                     panelState: panelState,
                     portraitHeight: portraitHeight,
                     tracksVisibleHeight: appState.selectedCountryCode != nil,
-                    onVisibleHeightChange: { liveCompactPanelHeight = $0 }
+                    onVisibleHeightChange: { height in
+                        guard appState.selectedCountryCode != nil else { return }
+                        if let current = liveCompactPanelHeight, abs(current - height) < 0.5 { return }
+                        liveCompactPanelHeight = height
+                    }
                 ) { tab in
                     selectedTab = tab
                     if panelState == .low {
@@ -299,7 +303,10 @@ struct ContentView: View {
                             .padding(
                                 .bottom,
                                 isCollapsible
-                                    ? collapsibleCardBottomPadding
+                                    ? collapsibleCardBottomPadding(
+                                        viewportHeight: proxy.size.height,
+                                        topSafeInset: proxy.safeAreaInsets.top
+                                    )
                                     : (sideStrip ? PanelState.sideStripPreviewHeight + 20 : 294)
                             )
                             .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -359,12 +366,15 @@ struct ContentView: View {
         return sideStrip ? PanelState.sideStripPreviewHeight + 120 : 274 + 112
     }
 
-    private var collapsibleCardBottomPadding: CGFloat {
+    private func collapsibleCardBottomPadding(viewportHeight: CGFloat, topSafeInset: CGFloat) -> CGFloat {
         let fallbackHeight: CGFloat = switch panelState {
         case .low: PanelState.compactLowHeight
         case .medium, .high: PanelState.compactMediumHeight
         }
-        return max(liveCompactPanelHeight ?? fallbackHeight, PanelState.compactLowHeight) + 12
+        let raw = max(liveCompactPanelHeight ?? fallbackHeight, PanelState.compactLowHeight) + 12
+        // Keep the card below the top safe area / loading pill when dragging toward .high.
+        let maxPadding = max(PanelState.compactLowHeight + 12, viewportHeight - topSafeInset - 160)
+        return min(raw, maxPadding)
     }
 
     private func countryDetailCard(code: String, country: Country) -> some View {

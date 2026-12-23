@@ -167,45 +167,55 @@ struct FlightyImportView: View {
     }
 
     private func excludedChipButton(code: String) -> some View {
-        Button {
+        let name = viewModel.countryDisplayName(code)
+        return Button {
             withAnimation(.snappy) { _ = viewModel.excludedBaseCountries.remove(code) }
         } label: {
             HStack(spacing: 6) {
                 Text(viewModel.countryFlag(code)).accessibilityHidden(true)
-                Text(verbatim: viewModel.countryDisplayName(code))
+                Text(verbatim: name)
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(.primary)
                 Image(systemName: "xmark.circle.fill")
                     .font(.footnote)
                     .foregroundStyle(Color.accentColor)
+                    .accessibilityHidden(true)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .contentShape(Capsule())
             .background(Color.accentColor.opacity(0.14), in: Capsule())
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: name))
+        .accessibilityHint(Text("flighty.base.removeHint"))
     }
 
     private func suggestionChipButton(code: String) -> some View {
-        Button {
+        let name = viewModel.countryDisplayName(code)
+        return Button {
             withAnimation(.snappy) { _ = viewModel.excludedBaseCountries.insert(code) }
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: "plus")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
                 Text(viewModel.countryFlag(code)).accessibilityHidden(true)
-                Text(verbatim: viewModel.countryDisplayName(code))
+                Text(verbatim: name)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .contentShape(Capsule())
             .background(Color(.tertiarySystemFill), in: Capsule())
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: name))
+        .accessibilityHint(Text("flighty.base.addHint"))
     }
 
     private var addBaseCountryButton: some View {
@@ -215,13 +225,15 @@ struct FlightyImportView: View {
             HStack(spacing: 5) {
                 Image(systemName: "plus")
                     .font(.caption.weight(.semibold))
+                    .accessibilityHidden(true)
                 Text("flighty.base.add")
                     .font(.subheadline.weight(.medium))
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .contentShape(Capsule())
             .background(Color(.tertiarySystemFill), in: Capsule())
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }

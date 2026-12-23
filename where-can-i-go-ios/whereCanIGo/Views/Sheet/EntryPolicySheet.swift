@@ -260,6 +260,9 @@ struct EntryPolicySheet: View {
             }
 
             if hasPersonalVisaChanges, let personalVisaID, let visaExpiry {
+                guard appState.data.personalVisas.contains(where: { $0.id == personalVisaID }) else {
+                    throw EntryPolicyEditError.visaNotFound
+                }
                 let trimmedNotes = visaNotes.trimmingCharacters(in: .whitespacesAndNewlines)
                 try appState.updatePersonalVisa(
                     PersonalVisa(
@@ -339,5 +342,13 @@ struct EntryPolicySheet: View {
             action: { category = option },
             label: label
         )
+    }
+}
+
+private enum EntryPolicyEditError: LocalizedError {
+    case visaNotFound
+
+    var errorDescription: String? {
+        String(localized: "This visa is no longer available. It may have been deleted.")
     }
 }

@@ -30,12 +30,19 @@ struct PlannedTripEditorSheet: View {
         _endDate = State(initialValue: existingTrip?.endDate)
     }
 
+    private var parsedEstimatedDaysResult: EstimatedDaysParseResult {
+        Self.parseEstimatedDays(estimatedDays)
+    }
+
     private var parsedEstimatedDays: Int? {
-        Int(estimatedDays.trimmingCharacters(in: .whitespacesAndNewlines))
+        if case .valid(let days) = parsedEstimatedDaysResult {
+            return days
+        }
+        return nil
     }
 
     private var canSave: Bool {
-        country != nil && (durationMode != .estimatedDays || (parsedEstimatedDays ?? 0) > 0)
+        country != nil && (durationMode != .estimatedDays || parsedEstimatedDays != nil)
     }
 
     private var titleKey: LocalizedStringKey {
@@ -84,7 +91,13 @@ struct PlannedTripEditorSheet: View {
                     Section {
                         estimatedDaysRow
                     } footer: {
-                        if (parsedEstimatedDays ?? 0) <= 0 {
+                        switch parsedEstimatedDaysResult {
+                        case .valid:
+                            EmptyView()
+                        case .exceedsMax:
+                            Text("Enter a number between 1 and \(Self.maxStepperDays).")
+                                .foregroundStyle(.red)
+                        case .invalid:
                             Text("Enter a positive whole number of days.")
                                 .foregroundStyle(.red)
                         }
@@ -144,13 +157,74 @@ struct PlannedTripEditorSheet: View {
         }
     }
 
-    private static let maxStepperDays = 99_999
+    enum EstimatedDaysParseResult: Equatable {
+        case valid(Int)
+        case exceedsMax
+        case invalid
+    }
 
-    private var estimatedDaysStepperBinding: Binding<Int> {
-        Binding(
-            get: { min(max(parsedEstimatedDays ?? 1, 1), Self.maxStepperDays) },
-            set: { estimatedDays = String($0) }
-        )
+    static let maxStepperDays = 99_999
+
+    static func parseEstimatedDays(_ raw: String) -> EstimatedDaysParseResult {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .invalid }
+
+        var value = 0
+        var overflowed = false
+        for scalar in trimmed.unicodeScalars {
+            guard scalar.properties.numericType == .decimal,
+                  let numeric = scalar.properties.numericValue,
+                  numeric.isFinite,
+                  numeric.rounded() == numeric else {
+                return .invalid
+            }
+            let digit = Int(numeric)
+            guard (0...9).contains(digit) else {
+                return .invalid
+            }
+            guard !overflowed else { continue }
+            let (multiplied, multOverflow) = value.multipliedReportingOverflow(by: 10)
+            let (sum, addOverflow) = multiplied.addingReportingOverflow(digit)
+            if multOverflow || addOverflow || sum > maxStepperDays {
+                overflowed = true
+            } else {
+                value = sum
+            }
+        }
+
+        if overflowed {
+            return .exceedsMax
+        }
+        return value >= 1 ? .valid(value) : .invalid
+    }
+
+    static func steppedEstimatedDays(for result: EstimatedDaysParseResult, increment: Bool) -> Int {
+        switch result {
+        case .valid(let days):
+            return increment ? min(maxStepperDays, days + 1) : max(1, days - 1)
+        case .exceedsMax:
+            return maxStepperDays
+        case .invalid:
+            return 1
+        }
+    }
+
+    static func isValidEstimatedDays(_ value: Int?) -> Bool {
+        guard let value else { return false }
+        return (1...maxStepperDays).contains(value)
+    }
+
+    static func steppedEstimatedDays(current: Int?, increment: Bool) -> Int {
+        guard let current, current >= 1 else {
+            return 1
+        }
+        if increment {
+            return current >= maxStepperDays ? maxStepperDays : current + 1
+        }
+        if current > maxStepperDays {
+            return maxStepperDays
+        }
+        return max(1, current - 1)
     }
 
     private var estimatedDaysRow: some View {
@@ -165,11 +239,11 @@ struct PlannedTripEditorSheet: View {
                 .multilineTextAlignment(.trailing)
                 .frame(minWidth: 44, maxWidth: 80)
                 .accessibilityLabel(Text("Estimated days"))
-            Stepper(
-                "Estimated days",
-                value: estimatedDaysStepperBinding,
-                in: 1...Self.maxStepperDays
-            )
+            Stepper("Estimated days") {
+                estimatedDays = String(Self.steppedEstimatedDays(for: parsedEstimatedDaysResult, increment: true))
+            } onDecrement: {
+                estimatedDays = String(Self.steppedEstimatedDays(for: parsedEstimatedDaysResult, increment: false))
+            }
             .labelsHidden()
             .fixedSize()
         }

@@ -5,8 +5,10 @@ extension View {
         self
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(Color.accentColor)
+            .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity, minHeight: 48)
             .padding(.horizontal, 16)
+            .padding(.vertical, 12)
             .background(.thinMaterial, in: Capsule())
             .background(Color.accentColor.opacity(0.14), in: Capsule())
             .overlay(

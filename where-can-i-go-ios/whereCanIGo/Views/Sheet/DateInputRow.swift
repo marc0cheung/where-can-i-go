@@ -88,7 +88,7 @@ private struct DatePillButtonStyle: ButtonStyle {
                 in: Capsule()
             )
             .opacity(configuration.isPressed ? 0.75 : 1)
-            .padding(.vertical, 5)
+            .frame(minHeight: 44)
             .contentShape(Rectangle())
     }
 }

@@ -112,10 +112,15 @@ nonisolated enum VisaAttachmentStore {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("VisaAttachmentShares", isDirectory: true)
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try createProtectedDirectory(at: dir)
         let destination = dir.appendingPathComponent(fileName)
-        try FileManager.default.copyItem(at: sourceURL, to: destination)
-        return destination
+        do {
+            try FileManager.default.copyItem(at: sourceURL, to: destination)
+            return destination
+        } catch {
+            try? FileManager.default.removeItem(at: dir)
+            throw error
+        }
     }
 
     static func cleanupShareDirectory(containing url: URL) {
@@ -175,10 +180,10 @@ nonisolated enum VisaAttachmentStore {
     }
 
     static func delete(fileName: String, for visaID: UUID) {
+        VisaAttachmentThumbnailCache.shared.remove(fileName: fileName, visaID: visaID)
         guard let url = fileURL(fileName: fileName, visaID: visaID) else { return }
         do {
             try FileManager.default.removeItem(at: url)
-            VisaAttachmentThumbnailCache.shared.remove(fileName: fileName, visaID: visaID)
         } catch CocoaError.fileNoSuchFile {
             return
         } catch {
@@ -187,6 +192,7 @@ nonisolated enum VisaAttachmentStore {
     }
 
     static func deleteFolder(for visaID: UUID) {
+        VisaAttachmentThumbnailCache.shared.removeAll(for: visaID)
         do {
             try FileManager.default.removeItem(at: folderURL(for: visaID))
         } catch CocoaError.fileNoSuchFile {
@@ -399,9 +405,39 @@ nonisolated final class VisaAttachmentThumbnailCache: @unchecked Sendable {
         c.countLimit = 120
         return c
     }()
+    private let keysLock = NSLock()
+    private var keysByVisaID: [UUID: Set<NSString>] = [:]
+    private var generationByVisaID: [UUID: UInt64] = [:]
 
     private func key(fileName: String, visaID: UUID, maxPixelSize: Int) -> NSString {
         "\(visaID.uuidString)|\(fileName)|\(maxPixelSize)" as NSString
+    }
+
+    func currentGeneration(for visaID: UUID) -> UInt64 {
+        keysLock.lock()
+        let generation = generationByVisaID[visaID] ?? 0
+        keysLock.unlock()
+        return generation
+    }
+
+    @discardableResult
+    func storeIfCurrent(
+        _ image: UIImage,
+        fileName: String,
+        visaID: UUID,
+        maxPixelSize: Int,
+        expectedGeneration: UInt64
+    ) -> Bool {
+        guard !Task.isCancelled else { return false }
+        let cacheKey = key(fileName: fileName, visaID: visaID, maxPixelSize: maxPixelSize)
+        keysLock.lock()
+        defer { keysLock.unlock() }
+        guard !Task.isCancelled, (generationByVisaID[visaID] ?? 0) == expectedGeneration else {
+            return false
+        }
+        cache.setObject(image, forKey: cacheKey)
+        keysByVisaID[visaID, default: []].insert(cacheKey)
+        return true
     }
 
     func cachedImage(fileName: String, visaID: UUID, maxPixelSize: Int) -> UIImage? {
@@ -409,18 +445,37 @@ nonisolated final class VisaAttachmentThumbnailCache: @unchecked Sendable {
     }
 
     func remove(fileName: String, visaID: UUID) {
-        for size in [240, 1200] {
-            cache.removeObject(forKey: key(fileName: fileName, visaID: visaID, maxPixelSize: size))
+        let prefix = "\(visaID.uuidString)|\(fileName)|"
+        keysLock.lock()
+        let matchingKeys = (keysByVisaID[visaID] ?? []).filter { ($0 as String).hasPrefix(prefix) }
+        if !matchingKeys.isEmpty {
+            keysByVisaID[visaID]?.subtract(matchingKeys)
+        }
+        keysLock.unlock()
+        for cacheKey in matchingKeys {
+            cache.removeObject(forKey: cacheKey)
+        }
+    }
+
+    func removeAll(for visaID: UUID) {
+        keysLock.lock()
+        generationByVisaID[visaID] = (generationByVisaID[visaID] ?? 0) &+ 1
+        let keys = keysByVisaID.removeValue(forKey: visaID) ?? []
+        keysLock.unlock()
+        for cacheKey in keys {
+            cache.removeObject(forKey: cacheKey)
         }
     }
 
     @concurrent
     func loadThumbnail(fileName: String, visaID: UUID, maxPixelSize: Int = 240) async -> UIImage? {
+        let expectedGeneration = currentGeneration(for: visaID)
         let cacheKey = key(fileName: fileName, visaID: visaID, maxPixelSize: maxPixelSize)
         if let hit = cache.object(forKey: cacheKey) {
             return hit
         }
-        guard let url = VisaAttachmentStore.fileURL(fileName: fileName, visaID: visaID),
+        guard !Task.isCancelled,
+              let url = VisaAttachmentStore.fileURL(fileName: fileName, visaID: visaID),
               let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -431,7 +486,15 @@ nonisolated final class VisaAttachmentThumbnailCache: @unchecked Sendable {
             return nil
         }
         let image = UIImage(cgImage: cgImage)
-        cache.setObject(image, forKey: cacheKey)
+        guard storeIfCurrent(
+            image,
+            fileName: fileName,
+            visaID: visaID,
+            maxPixelSize: maxPixelSize,
+            expectedGeneration: expectedGeneration
+        ) else {
+            return nil
+        }
         return image
     }
 }

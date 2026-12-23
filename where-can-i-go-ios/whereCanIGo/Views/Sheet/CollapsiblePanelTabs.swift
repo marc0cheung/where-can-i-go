@@ -49,6 +49,7 @@ struct CollapsiblePanelTabs<Header: View, Content: View>: UIViewControllerRepres
             tracksVisibleHeight: tracksVisibleHeight,
             onVisibleHeightChange: onVisibleHeightChange,
             onSelect: onSelect,
+            header: header,
             content: content
         )
     }
@@ -66,7 +67,7 @@ final class CollapsibleSheetViewController<Header: View, Content: View>: UIViewC
     private let collapseStatsThreshold: CGFloat = 355
 
     private let layoutState = PanelSheetLayoutState()
-    private let headerBuilder: () -> Header
+    private var headerBuilder: () -> Header
     private var contentBuilder: (PanelTab) -> Content
 
     private var tabs: [PanelTab]
@@ -88,10 +89,16 @@ final class CollapsibleSheetViewController<Header: View, Content: View>: UIViewC
 
     private let headerContainer = UIView()
     private let headerMaskLayer = CALayer()
-    private lazy var headerHost = UIHostingController(rootView: headerBuilder())
+    private lazy var headerHost = UIHostingController(rootView: makeHeaderView())
     private var headerNaturalHeight: CGFloat = 0
     private var lastMeasuredWidth: CGFloat = 0
     private var lastContentSizeCategory: UIContentSizeCategory?
+    private var needsTabContentRefresh = false
+    private var needsHeaderRefresh = false
+    private var pendingCompactStats: (compact: Bool, animated: Bool)?
+    private var isCompactStatsFlushScheduled = false
+    private var pendingVisibleHeightReport: CGFloat?
+    private var isVisibleHeightReportScheduled = false
 
     private weak var attachedPresentedView: UIView?
     private var centerObservation: NSKeyValueObservation?
@@ -223,9 +230,10 @@ final class CollapsibleSheetViewController<Header: View, Content: View>: UIViewC
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         attachPresentationObserversIfNeeded()
-        updateHeaderMeasurementIfNeeded()
+        updateHeaderMeasurementIfNeeded(force: false)
         layoutHeaderAndTabMasks()
-        applyPresentationHeight(currentVisibleHeight())
+        guard view.window != nil else { return }
+        applyPresentationHeight(currentVisibleHeight(), deferCallbacks: true)
         scheduleTracking()
     }
 
@@ -237,6 +245,7 @@ final class CollapsibleSheetViewController<Header: View, Content: View>: UIViewC
         tracksVisibleHeight: Bool,
         onVisibleHeightChange: @escaping (CGFloat) -> Void,
         onSelect: @escaping (PanelTab) -> Void,
+        header: @escaping () -> Header,
         content: @escaping (PanelTab) -> Content
     ) {
         let tabsChanged = self.tabs != tabs
@@ -250,17 +259,36 @@ final class CollapsibleSheetViewController<Header: View, Content: View>: UIViewC
         self.tracksVisibleHeight = tracksVisibleHeight
         self.onVisibleHeightChange = onVisibleHeightChange
         self.onSelect = onSelect
+        self.headerBuilder = header
         self.contentBuilder = content
+
+        let isIdle = displayLink == nil || displayLink?.isPaused == true
+        let headerHeightChanged: Bool
+        if isIdle {
+            headerHost.rootView = makeHeaderView()
+            headerHeightChanged = updateHeaderMeasurementIfNeeded(force: true)
+            needsHeaderRefresh = false
+        } else {
+            headerHeightChanged = false
+            needsHeaderRefresh = true
+        }
 
         if tabsChanged {
             rebuildHosts()
+            needsTabContentRefresh = false
         } else {
-            // Update localized titles without reassigning `rootView` on drag frames.
+            // Update localized titles without reassigning `rootView` on active drag frames.
             for (tab, host) in zip(tabs, hosts) {
                 let title = tab.localizedTitle
                 if host.tabBarItem.title != title {
                     host.tabBarItem.title = title
                 }
+            }
+            if isIdle {
+                refreshTabHostRoots()
+                needsTabContentRefresh = false
+            } else {
+                needsTabContentRefresh = true
             }
         }
 
@@ -270,15 +298,18 @@ final class CollapsibleSheetViewController<Header: View, Content: View>: UIViewC
 
         if !tracksVisibleHeight {
             lastReportedVisibleHeight = -1
+            pendingVisibleHeightReport = nil
         }
 
-        if panelStateChanged || portraitChanged || tabsChanged {
+        if headerHeightChanged || panelStateChanged || portraitChanged || tabsChanged {
             layoutHeaderAndTabMasks()
-            applyPresentationHeight(currentVisibleHeight(), deferHeightCallback: true)
-            scheduleTracking()
-        } else if tracksVisibleHeight {
-            let h = currentVisibleHeight()
-            reportVisibleHeightIfNeeded(h, deferred: true)
+            if view.window != nil {
+                applyPresentationHeight(currentVisibleHeight(), deferCallbacks: true)
+                scheduleTracking()
+            }
+        } else if tracksVisibleHeight, view.window != nil {
+            let visibleHeight = currentVisibleHeight()
+            reportVisibleHeightIfNeeded(visibleHeight, deferred: true)
         }
     }
 
@@ -304,13 +335,29 @@ final class CollapsibleSheetViewController<Header: View, Content: View>: UIViewC
 
     // MARK: - Hosts & Layout
 
+    private func makeHeaderView() -> AnyView {
+        AnyView(
+            headerBuilder()
+                .environment(\.panelSheetLayoutState, layoutState)
+        )
+    }
+
+    private func makeTabView(_ tab: PanelTab) -> AnyView {
+        AnyView(
+            contentBuilder(tab)
+                .environment(\.panelSheetLayoutState, layoutState)
+        )
+    }
+
+    private func refreshTabHostRoots() {
+        for (tab, host) in zip(tabs, hosts) {
+            host.rootView = makeTabView(tab)
+        }
+    }
+
     private func rebuildHosts() {
         let newHosts = tabs.enumerated().map { index, tab -> UIHostingController<AnyView> in
-            let wrapped = AnyView(
-                contentBuilder(tab)
-                    .environment(\.panelSheetLayoutState, layoutState)
-            )
-            let host = UIHostingController(rootView: wrapped)
+            let host = UIHostingController(rootView: makeTabView(tab))
             host.view.backgroundColor = .clear
             host.tabBarItem = UITabBarItem(
                 title: tab.localizedTitle,
@@ -331,19 +378,23 @@ final class CollapsibleSheetViewController<Header: View, Content: View>: UIViewC
         layoutHeaderAndTabMasks()
     }
 
-    private func updateHeaderMeasurementIfNeeded() {
+    @discardableResult
+    private func updateHeaderMeasurementIfNeeded(force: Bool) -> Bool {
         let width = view.bounds.width
-        guard width > 0 else { return }
+        guard width > 0 else { return false }
         let category = traitCollection.preferredContentSizeCategory
-        guard headerNaturalHeight == 0 || abs(width - lastMeasuredWidth) > 0.5 || category != lastContentSizeCategory else {
-            return
+        guard force || headerNaturalHeight == 0 || abs(width - lastMeasuredWidth) > 0.5 || category != lastContentSizeCategory else {
+            return false
         }
         lastMeasuredWidth = width
         lastContentSizeCategory = category
         let measured = headerHost.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height
-        if measured > 0 {
-            headerNaturalHeight = ceil(measured)
+        let rounded = ceil(measured)
+        if rounded > 0, abs(rounded - headerNaturalHeight) > 0.5 {
+            headerNaturalHeight = rounded
+            return true
         }
+        return false
     }
 
     private func layoutHeaderAndTabMasks() {
@@ -374,16 +425,45 @@ final class CollapsibleSheetViewController<Header: View, Content: View>: UIViewC
 
     // MARK: - Presentation-Layer Tracking
 
-    private func findPresentedView() -> UIView? {
+    private func findSheetPresentationController() -> UISheetPresentationController? {
         var responder: UIResponder? = self
         while let current = responder {
-            if let sheet = (current as? UIViewController)?.sheetPresentationController,
-               let presented = sheet.presentedView {
-                return presented
+            if let sheet = (current as? UIViewController)?.sheetPresentationController {
+                return sheet
             }
             responder = current.next
         }
         return nil
+    }
+
+    private func findPresentedView() -> UIView? {
+        findSheetPresentationController()?.presentedView
+    }
+
+    private var preferredSheetCornerRadius: CGFloat {
+        if let radius = findSheetPresentationController()?.preferredCornerRadius,
+           radius.isFinite,
+           radius > 0 {
+            return radius
+        }
+        return 55
+    }
+
+    private func hasActivePresentationAnimations(in window: UIWindow) -> Bool {
+        var layer: CALayer? = (attachedPresentedView ?? view)?.layer
+        while let current = layer {
+            if let keys = current.animationKeys(), !keys.isEmpty {
+                return true
+            }
+            if current === window.layer {
+                break
+            }
+            layer = current.superlayer
+        }
+        if let keys = view.layer.animationKeys(), !keys.isEmpty {
+            return true
+        }
+        return false
     }
 
     private func attachPresentationObserversIfNeeded() {
@@ -424,50 +504,70 @@ final class CollapsibleSheetViewController<Header: View, Content: View>: UIViewC
         displayLink?.isPaused = false
     }
 
+    private func flushPendingContentRefreshes() {
+        if needsHeaderRefresh {
+            headerHost.rootView = makeHeaderView()
+            needsHeaderRefresh = false
+            if updateHeaderMeasurementIfNeeded(force: true) {
+                layoutHeaderAndTabMasks()
+            }
+        }
+        if needsTabContentRefresh {
+            refreshTabHostRoots()
+            needsTabContentRefresh = false
+        }
+    }
+
     private func displayLinkTick() {
         guard !isTornDown else {
             tearDown()
             return
         }
-        let h = currentVisibleHeight()
-        applyPresentationHeight(h)
+        guard let window = view.window else {
+            displayLink?.isPaused = true
+            flushPendingContentRefreshes()
+            return
+        }
+        let visibleHeight = currentVisibleHeight()
+        applyPresentationHeight(visibleHeight, deferCallbacks: false)
 
-        let hasActiveAnimations = !(attachedPresentedView?.layer.animationKeys()?.isEmpty ?? true)
-            || !(view.layer.animationKeys()?.isEmpty ?? true)
+        let hasActiveAnimations = hasActivePresentationAnimations(in: window)
 
-        if !hasActiveAnimations && abs(h - lastTickHeight) < 0.25 {
+        if !hasActiveAnimations && abs(visibleHeight - lastTickHeight) < 0.25 {
             settledFrameCount += 1
             if settledFrameCount >= 3 {
                 displayLink?.isPaused = true
-                if h <= PanelState.compactLowHeight + 1 {
-                    setCompactStats(true, animated: false)
+                flushPendingContentRefreshes()
+                if tracksVisibleHeight {
+                    reportVisibleHeightIfNeeded(visibleHeight, deferred: false, force: true)
+                }
+                if visibleHeight <= PanelState.compactLowHeight + 1 {
+                    setCompactStats(true, animated: false, deferred: false)
                 }
             }
         } else {
             settledFrameCount = 0
         }
-        lastTickHeight = h
+        lastTickHeight = visibleHeight
     }
 
     private func currentVisibleHeight() -> CGFloat {
-        guard let window = view.window else {
-            return max(0, view.bounds.height - view.safeAreaInsets.bottom)
+        guard let window = view.window, let targetView = attachedPresentedView ?? view else {
+            return 0
         }
-        let targetView = attachedPresentedView ?? view!
         let presentationLayer = targetView.layer.presentation() ?? targetView.layer
-        let frameInWindow = presentationLayer.convert(presentationLayer.bounds, to: window.layer)
-        let visibleTop = frameInWindow.minY
-        let visibleBottom = min(frameInWindow.maxY, window.bounds.maxY)
-        let rawVisible = max(0, visibleBottom - visibleTop)
-        let bottomSafeInset: CGFloat = frameInWindow.maxY > window.bounds.maxY - 1
-            ? window.safeAreaInsets.bottom
-            : targetView.safeAreaInsets.bottom
-        return max(0, rawVisible - bottomSafeInset)
+        let windowLayer = window.layer.presentation() ?? window.layer
+        let frameInWindow = presentationLayer.convert(presentationLayer.bounds, to: windowLayer)
+        return PanelVisibleHeightCalculator.computeVisibleHeight(
+            frameInWindow: frameInWindow,
+            windowBounds: window.bounds,
+            bottomSafeAreaInset: window.safeAreaInsets.bottom
+        )
     }
 
     // MARK: - Frame Interpolation
 
-    private func applyPresentationHeight(_ visibleHeight: CGFloat, deferHeightCallback: Bool = false) {
+    private func applyPresentationHeight(_ visibleHeight: CGFloat, deferCallbacks: Bool = false) {
         let lowHeight = PanelState.compactLowHeight
         let mediumHeight = PanelState.compactMediumHeight
         let available = max(0, visibleHeight - lowHeight)
@@ -481,7 +581,7 @@ final class CollapsibleSheetViewController<Header: View, Content: View>: UIViewC
         let glassAlpha = 1 - reveal
         glassView.alpha = glassAlpha
         glassView.isHidden = glassAlpha <= 0.001
-        glassView.layer.cornerRadius = min(max(view.bounds.height, visibleHeight) / 2, 55)
+        glassView.layer.cornerRadius = min(max(view.bounds.height, visibleHeight) / 2, preferredSheetCornerRadius)
 
         materialView.alpha = reveal
         materialView.isHidden = reveal <= 0.001
@@ -516,36 +616,65 @@ final class CollapsibleSheetViewController<Header: View, Content: View>: UIViewC
         // Avoid flipping OverviewTab's stat layout mid-collapse when heading to .low.
         let isCollapsingToLow = panelState == .low && visibleHeight > lowHeight + 1
         if !isCollapsingToLow {
-            if let currentlyCompact = layoutState.compactStatsOverride {
+            if let currentlyCompact = pendingCompactStats?.compact ?? layoutState.compactStatsOverride {
                 if currentlyCompact && visibleHeight >= expandStatsThreshold {
-                    setCompactStats(false, animated: true)
+                    setCompactStats(false, animated: true, deferred: deferCallbacks)
                 } else if !currentlyCompact && visibleHeight <= collapseStatsThreshold {
-                    setCompactStats(true, animated: true)
+                    setCompactStats(true, animated: true, deferred: deferCallbacks)
                 }
             } else {
-                setCompactStats(visibleHeight < expandStatsThreshold, animated: false)
+                setCompactStats(visibleHeight < expandStatsThreshold, animated: false, deferred: deferCallbacks)
             }
         }
 
         if tracksVisibleHeight {
-            reportVisibleHeightIfNeeded(visibleHeight, deferred: deferHeightCallback)
+            reportVisibleHeightIfNeeded(visibleHeight, deferred: deferCallbacks)
         }
     }
 
-    private func reportVisibleHeightIfNeeded(_ visibleHeight: CGFloat, deferred: Bool) {
-        guard abs(visibleHeight - lastReportedVisibleHeight) >= 0.5 else { return }
+    private func reportVisibleHeightIfNeeded(_ visibleHeight: CGFloat, deferred: Bool, force: Bool = false) {
+        guard force || abs(visibleHeight - lastReportedVisibleHeight) >= 0.5 else { return }
         lastReportedVisibleHeight = visibleHeight
         if deferred {
+            pendingVisibleHeightReport = visibleHeight
+            guard !isVisibleHeightReportScheduled else { return }
+            isVisibleHeightReportScheduled = true
             Task { @MainActor [weak self] in
-                guard let self, !self.isTornDown, self.tracksVisibleHeight else { return }
-                self.onVisibleHeightChange(visibleHeight)
+                guard let self else { return }
+                self.isVisibleHeightReportScheduled = false
+                guard !self.isTornDown, self.tracksVisibleHeight,
+                      let height = self.pendingVisibleHeightReport else { return }
+                self.pendingVisibleHeightReport = nil
+                self.onVisibleHeightChange(height)
             }
         } else {
+            pendingVisibleHeightReport = nil
             onVisibleHeightChange(visibleHeight)
         }
     }
 
-    private func setCompactStats(_ compact: Bool, animated: Bool) {
+    private func setCompactStats(_ compact: Bool, animated: Bool, deferred: Bool) {
+        if deferred {
+            guard pendingCompactStats?.compact != compact || (pendingCompactStats == nil && layoutState.compactStatsOverride != compact) else {
+                return
+            }
+            pendingCompactStats = (compact, animated)
+            guard !isCompactStatsFlushScheduled else { return }
+            isCompactStatsFlushScheduled = true
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.isCompactStatsFlushScheduled = false
+                guard !self.isTornDown, let pending = self.pendingCompactStats else { return }
+                self.pendingCompactStats = nil
+                self.applyCompactStats(pending.compact, animated: pending.animated)
+            }
+        } else {
+            pendingCompactStats = nil
+            applyCompactStats(compact, animated: animated)
+        }
+    }
+
+    private func applyCompactStats(_ compact: Bool, animated: Bool) {
         guard layoutState.compactStatsOverride != compact else { return }
         if animated && !UIAccessibility.isReduceMotionEnabled {
             withAnimation(.spring(duration: 0.38, bounce: 0.08)) {
@@ -558,5 +687,23 @@ final class CollapsibleSheetViewController<Header: View, Content: View>: UIViewC
                 layoutState.compactStatsOverride = compact
             }
         }
+    }
+}
+
+enum PanelVisibleHeightCalculator {
+    static func computeVisibleHeight(
+        frameInWindow: CGRect,
+        windowBounds: CGRect,
+        bottomSafeAreaInset: CGFloat
+    ) -> CGFloat {
+        guard frameInWindow.origin.x.isFinite, frameInWindow.origin.y.isFinite,
+              frameInWindow.size.width.isFinite, frameInWindow.size.height.isFinite,
+              windowBounds.maxY.isFinite, bottomSafeAreaInset.isFinite else {
+            return 0
+        }
+        let safeBottomY = windowBounds.maxY - max(0, bottomSafeAreaInset)
+        let visibleTop = frameInWindow.minY
+        let visibleBottom = min(frameInWindow.maxY, safeBottomY)
+        return max(0, visibleBottom - visibleTop)
     }
 }

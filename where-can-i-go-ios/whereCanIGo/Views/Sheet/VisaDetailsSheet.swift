@@ -21,8 +21,11 @@ struct VisaDetailsSheet: View {
     let isEditing: Bool
     let onDelete: (() throws -> Void)?
     let onDone: (Country?, String, String, Date?, Date?, String, [String], VisaCoverage) throws -> Void
+    private let persistedCountryName: String
+    private let persistedVisaType: String
 
     init(country: Country?,
+         countryCode: String? = nil,
          visaID: UUID,
          attachmentFileNames: [String] = [],
          visaType: String,
@@ -49,6 +52,8 @@ struct VisaDetailsSheet: View {
         self.isEditing = isEditing
         self.onDelete = onDelete
         self.onDone = onDone
+        self.persistedCountryName = country?.localizedName() ?? countryCode ?? ""
+        self.persistedVisaType = visaType.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private var titleKey: LocalizedStringKey {
@@ -122,10 +127,9 @@ struct VisaDetailsSheet: View {
                 if isEditing, let onDelete {
                     Section {
                         Button("Delete Visa", role: .destructive) {
-                            let countryName = draftCountry?.localizedName() ?? ""
                             pendingDeletion = .visa(
-                                country: countryName,
-                                type: draftVisaType.trimmingCharacters(in: .whitespacesAndNewlines)
+                                country: persistedCountryName,
+                                type: persistedVisaType
                             ) {
                                 try onDelete()
                                 attachmentDraft.rollback()

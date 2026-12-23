@@ -31,7 +31,7 @@ struct CountryDetailCard: View {
 
     private func summary(_ eligibility: VisaEligibility, country: Country?) -> some View {
         HStack(spacing: 14) {
-            Text(country?.flag ?? "🏳️")
+            Text(verbatim: country?.flag ?? "🏳️")
                 .font(.system(size: 44))
                 .accessibilityHidden(true)
 
@@ -54,12 +54,12 @@ struct CountryDetailCard: View {
                 if let dur = duration(for: eligibility), !dur.isEmpty {
                     Text(verbatim: dur)
                         .font(.subheadline)
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(.white.opacity(0.82))
                 }
                 if let visa = eligibility.sourceVisa {
                     Text("Expires \(visa.expiryDate.formatted(date: .abbreviated, time: .omitted))")
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(.white.opacity(0.82))
                 }
             }
             .fixedSize(horizontal: false, vertical: true)

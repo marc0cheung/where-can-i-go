@@ -95,6 +95,7 @@ struct VisaAttachmentPreviewSheet: View {
     @State private var pdfDocument: PDFDocument?
     @State private var isLoading = true
     @State private var shareURL: URL?
+    @State private var didDisappear = false
 
     private var isPDF: Bool { fileName.lowercased().hasSuffix(".pdf") }
 
@@ -118,7 +119,14 @@ struct VisaAttachmentPreviewSheet: View {
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+        .onAppear {
+            didDisappear = false
+        }
         .task(id: "\(visaID.uuidString)|\(fileName)") {
+            if let existingShareURL = shareURL {
+                shareURL = nil
+                VisaAttachmentStore.cleanupShareDirectory(containing: existingShareURL)
+            }
             isLoading = true
             defer { isLoading = false }
             if isPDF {
@@ -128,10 +136,23 @@ struct VisaAttachmentPreviewSheet: View {
                     fileName: fileName, visaID: visaID, maxPixelSize: 2048
                 )
             }
-            shareURL = try? await VisaAttachmentStore.makeShareCopy(fileName: fileName, for: visaID)
+            guard !Task.isCancelled, !didDisappear else { return }
+            let url = try? await VisaAttachmentStore.makeShareCopy(fileName: fileName, for: visaID)
+            if Task.isCancelled || didDisappear {
+                if let url {
+                    VisaAttachmentStore.cleanupShareDirectory(containing: url)
+                }
+                return
+            }
+            if let previous = shareURL, previous != url {
+                VisaAttachmentStore.cleanupShareDirectory(containing: previous)
+            }
+            shareURL = url
         }
         .onDisappear {
+            didDisappear = true
             if let shareURL {
+                self.shareURL = nil
                 VisaAttachmentStore.cleanupShareDirectory(containing: shareURL)
             }
         }

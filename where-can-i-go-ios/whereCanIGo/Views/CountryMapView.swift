@@ -8,27 +8,88 @@ nonisolated enum CountryCameraFraming {
     private static let metersPerDegreeLatitude: Double = 111_320.0
     static let minDistance: Double = 2_200_000.0
     static let maxDistance: Double = 28_000_000.0
+    static let maxCameraLatitude: Double = 85.0
+
+    /// Normalizes any longitude in degrees to the closed interval `[-180, 180]`.
+    static func normalizedLongitude(_ degrees: Double) -> Double {
+        guard degrees.isFinite else { return 0.0 }
+        var lon = degrees.truncatingRemainder(dividingBy: 360.0)
+        if lon > 180.0 { lon -= 360.0 }
+        if lon < -180.0 { lon += 360.0 }
+        return lon
+    }
+
+    private static func isValidRect(_ rect: MKMapRect) -> Bool {
+        !rect.isNull
+            && rect.origin.x.isFinite && rect.origin.y.isFinite
+            && rect.size.width.isFinite && rect.size.height.isFinite
+            && rect.size.width >= 0.0 && rect.size.height >= 0.0
+    }
+
+    /// Deterministically expands `mainRect` with nearby sibling polygons using fixed-point
+    /// iteration sorted by descending area then origin, avoiding order-dependent chaining.
+    static func combinedFramingRect(mainRect: MKMapRect, candidateRects: [MKMapRect]) -> MKMapRect {
+        guard isValidRect(mainRect) else { return mainRect }
+        let maxGap = min(
+            max(mainRect.width, mainRect.height) * 0.65,
+            CountryGeometry.mapPoints(fromDegrees: 8.0)
+        )
+        let maxTotalWidth = CountryGeometry.mapPoints(fromDegrees: 140.0)
+        let sorted = candidateRects
+            .filter(isValidRect)
+            .sorted { lhs, rhs in
+                let lhsArea = lhs.size.width * lhs.size.height
+                let rhsArea = rhs.size.width * rhs.size.height
+                if lhsArea != rhsArea { return lhsArea > rhsArea }
+                if lhs.origin.x != rhs.origin.x { return lhs.origin.x < rhs.origin.x }
+                if lhs.origin.y != rhs.origin.y { return lhs.origin.y < rhs.origin.y }
+                if lhs.size.width != rhs.size.width { return lhs.size.width > rhs.size.width }
+                return lhs.size.height > rhs.size.height
+            }
+
+        var combined = mainRect
+        var didExpand = true
+        while didExpand {
+            didExpand = false
+            for rect in sorted {
+                guard combined.insetBy(dx: -maxGap, dy: -maxGap).intersects(rect) else { continue }
+                let candidate = combined.union(rect)
+                guard candidate.width <= maxTotalWidth, !MKMapRectEqualToRect(candidate, combined) else { continue }
+                combined = candidate
+                didExpand = true
+            }
+        }
+        return combined
+    }
 
     /// Exact Earth central angle (radians) subtended from camera nadir to a point at
     /// `screenHeightFraction` of full screen height from center.
     static func centralAngle(distance: Double, screenHeightFraction: Double) -> Double {
+        guard distance.isFinite, screenHeightFraction.isFinite else { return 0.0 }
+        let safeDistance = max(0.0, distance)
         let alpha = atan(2.0 * abs(screenHeightFraction) * tanHalfVerticalFOV)
-        let s = ((earthRadiusMeters + distance) / earthRadiusMeters) * sin(alpha)
-        if s >= 1.0 {
-            return .pi / 2.0 - alpha
+        let sinTerm = ((earthRadiusMeters + safeDistance) / earthRadiusMeters) * sin(alpha)
+        if !sinTerm.isFinite || sinTerm >= 1.0 {
+            return max(0.0, .pi / 2.0 - alpha)
         }
-        return asin(s) - alpha
+        return asin(sinTerm) - alpha
     }
 
-    /// Solves the inverse spherical camera equation for distance `d` so `meters` fills
+    /// Solves the inverse spherical camera equation for distance so `meters` fills
     /// `fillRatio` of `availableFractionOfFullHeight` of the full screen height.
     static func distanceForSpan(meters: Double, availableFractionOfFullHeight: Double, fillRatio: Double) -> Double {
-        let halfArc = min((meters / 2.0) / earthRadiusMeters, 55.0 * .pi / 180.0)
-        let f = 0.5 * availableFractionOfFullHeight * fillRatio
-        let alpha = atan(2.0 * f * tanHalfVerticalFOV)
-        guard alpha > 1e-9 else { return maxDistance }
-        let d = earthRadiusMeters * (sin(halfArc + alpha) / sin(alpha) - 1.0)
-        return max(0.0, d)
+        guard meters.isFinite, availableFractionOfFullHeight.isFinite, fillRatio.isFinite else {
+            return minDistance
+        }
+        let safeMeters = max(0.0, meters)
+        let halfArc = min((safeMeters / 2.0) / earthRadiusMeters, 55.0 * .pi / 180.0)
+        let halfScreenFraction = 0.5 * max(0.0, availableFractionOfFullHeight) * max(0.0, fillRatio)
+        let alpha = atan(2.0 * halfScreenFraction * tanHalfVerticalFOV)
+        let sinAlpha = sin(alpha)
+        guard alpha > 1e-9, sinAlpha > 1e-9 else { return maxDistance }
+        let computed = earthRadiusMeters * (sin(halfArc + alpha) / sinAlpha - 1.0)
+        guard computed.isFinite else { return maxDistance }
+        return max(0.0, computed)
     }
 
     static func framing(
@@ -38,28 +99,55 @@ nonisolated enum CountryCameraFraming {
         bottomOcclusion: CGFloat,
         isLandscapeOrRegular: Bool
     ) -> (targetCoordinate: CLLocationCoordinate2D, cameraCenterLat: Double, distance: Double) {
+        guard isValidRect(rect) else {
+            return (
+                targetCoordinate: CLLocationCoordinate2D(latitude: 0, longitude: 0),
+                cameraCenterLat: 0,
+                distance: minDistance
+            )
+        }
+
         let northLat = MKMapPoint(x: rect.midX, y: rect.minY).coordinate.latitude
         let southLat = MKMapPoint(x: rect.midX, y: rect.maxY).coordinate.latitude
         let westLon = MKMapPoint(x: rect.minX, y: rect.midY).coordinate.longitude
-        let eastLon = MKMapPoint(x: rect.maxX, y: rect.midY).coordinate.longitude
+        let widthDegrees = min(360.0, max(0.0, rect.width / MKMapSize.world.width * 360.0))
         let midLat = (northLat + southLat) / 2.0
-        let midLon = (westLon + eastLon) / 2.0
+        let midLon = normalizedLongitude(westLon + widthDegrees / 2.0)
+
+        guard midLat.isFinite, midLon.isFinite, northLat.isFinite, southLat.isFinite else {
+            return (
+                targetCoordinate: CLLocationCoordinate2D(latitude: 0, longitude: 0),
+                cameraCenterLat: 0,
+                distance: minDistance
+            )
+        }
 
         let heightMeters = abs(northLat - southLat) * metersPerDegreeLatitude
-        let widthMeters = abs(eastLon - westLon) * metersPerDegreeLatitude * max(cos(midLat * .pi / 180.0), 0.15)
+        let crossesEquator = (southLat <= 0.0 && northLat >= 0.0) || (northLat <= 0.0 && southLat >= 0.0)
+        let widthLatCosine = crossesEquator
+            ? 1.0
+            : max(cos(southLat * .pi / 180.0), cos(northLat * .pi / 180.0), 0.15)
+        let widthMeters = widthDegrees * metersPerDegreeLatitude * widthLatCosine
 
-        let fullHeight = viewportSize.height > 0 ? Double(viewportSize.height) : 852.0
-        let fullWidth = viewportSize.width > 0 ? Double(viewportSize.width) : 393.0
-        let topInset = Double(safeAreaInsets.top) + 12.0
-        let bottomInset = isLandscapeOrRegular
-            ? (Double(safeAreaInsets.bottom) + 24.0)
-            : (Double(safeAreaInsets.bottom) + Double(bottomOcclusion))
-        let visibleHeight = max(120.0, fullHeight - topInset - bottomInset)
+        let fullHeight = viewportSize.height.isFinite && viewportSize.height > 0
+            ? Double(viewportSize.height)
+            : 852.0
+        let fullWidth = viewportSize.width.isFinite && viewportSize.width > 0
+            ? Double(viewportSize.width)
+            : 393.0
+        let safeTop = safeAreaInsets.top.isFinite ? max(0.0, Double(safeAreaInsets.top)) : 0.0
+        let safeBottom = safeAreaInsets.bottom.isFinite ? max(0.0, Double(safeAreaInsets.bottom)) : 0.0
+        let safeOcclusion = bottomOcclusion.isFinite ? max(0.0, Double(bottomOcclusion)) : 0.0
+
+        let topInset = safeTop + 12.0
+        let bottomInset = isLandscapeOrRegular ? (safeBottom + 24.0) : (safeBottom + safeOcclusion)
+        let availableHeight = (fullHeight - bottomInset) - topInset
+        let framingHeight = max(120.0, availableHeight)
         let visibleWidth = max(120.0, fullWidth - 32.0)
 
         let dHeight = distanceForSpan(
             meters: heightMeters,
-            availableFractionOfFullHeight: visibleHeight / fullHeight,
+            availableFractionOfFullHeight: framingHeight / fullHeight,
             fillRatio: 0.72
         )
         let dWidth = distanceForSpan(
@@ -73,12 +161,19 @@ nonisolated enum CountryCameraFraming {
         if isLandscapeOrRegular {
             latOffset = 0.0
         } else {
-            let visibleCenterY = topInset + visibleHeight * 0.53
+            let visibleCenterY: Double
+            if availableHeight > 0.0 {
+                let desiredY = topInset + availableHeight * 0.53
+                visibleCenterY = min(max(desiredY, topInset), fullHeight - bottomInset)
+            } else {
+                // Sheet covers or exceeds viewport; keep target pinned near the top safe area.
+                visibleCenterY = min(topInset, fullHeight * 0.5)
+            }
             let shiftUpFraction = (fullHeight * 0.5 - visibleCenterY) / fullHeight
             let sign = shiftUpFraction >= 0 ? 1.0 : -1.0
             latOffset = -centralAngle(distance: distance, screenHeightFraction: shiftUpFraction) * (180.0 / .pi) * sign
         }
-        let cameraCenterLat = min(max(midLat + latOffset, -75.0), 75.0)
+        let cameraCenterLat = min(max(midLat + latOffset, -maxCameraLatitude), maxCameraLatitude)
 
         return (
             targetCoordinate: CLLocationCoordinate2D(latitude: midLat, longitude: midLon),
@@ -321,22 +416,15 @@ struct CountryMapView: UIViewRepresentable {
         /// rejecting far-flung overseas territories and antimeridian wraparound.
         private func framingRect(for isoCode: String) -> MKMapRect? {
             guard let mainRect = metaByISO[isoCode]?.mainBoundingRect else { return nil }
-            let maxGap = min(max(mainRect.width, mainRect.height) * 0.65, CountryGeometry.mapPoints(fromDegrees: 8.0))
-            let maxTotalWidth = CountryGeometry.mapPoints(fromDegrees: 140.0)
-            var combined = mainRect
+            var candidateRects: [MKMapRect] = []
             if let overlays = levelOverlaysByISO[currentLevel]?[isoCode] {
                 for overlay in overlays {
                     for polygon in Self.polygons(of: overlay) {
-                        let rect = polygon.boundingMapRect
-                        guard combined.insetBy(dx: -maxGap, dy: -maxGap).intersects(rect) else { continue }
-                        let candidate = combined.union(rect)
-                        if candidate.width <= maxTotalWidth {
-                            combined = candidate
-                        }
+                        candidateRects.append(polygon.boundingMapRect)
                     }
                 }
             }
-            return combined
+            return CountryCameraFraming.combinedFramingRect(mainRect: mainRect, candidateRects: candidateRects)
         }
 
         // MARK: - Dice spin animation
@@ -395,7 +483,10 @@ struct CountryMapView: UIViewRepresentable {
                                         in mapView: MKMapView) {
             startSpinAnimation(
                 toCoordinate: coordinate,
-                cameraCenterLat: min(max(coordinate.latitude, -75), 75),
+                cameraCenterLat: min(
+                    max(coordinate.latitude, -CountryCameraFraming.maxCameraLatitude),
+                    CountryCameraFraming.maxCameraLatitude
+                ),
                 endDistance: CountryCameraFraming.minDistance,
                 targetCode: targetCode,
                 in: mapView

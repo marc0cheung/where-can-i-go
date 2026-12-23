@@ -1,11 +1,23 @@
 import SwiftUI
 
+private struct AddVisaRequest: Identifiable {
+    let id = UUID()
+    let initialCountry: Country?
+}
+
+private enum VisaEditError: LocalizedError {
+    case visaNotFound
+
+    var errorDescription: String? {
+        String(localized: "This visa is no longer available. It may have been deleted.")
+    }
+}
+
 struct MyVisasTab: View {
     @Environment(AppState.self) private var appState
 
-    @State private var addingInitialCountry: Country? = nil
-    @State private var showAddVisaSheet = false
-    @State private var visaBeingEdited: PersonalVisa? = nil
+    @State private var addVisaRequest: AddVisaRequest?
+    @State private var visaBeingEdited: PersonalVisa?
     @State private var visaPendingDeletion: RecordDeletion?
 
     private var sortedVisas: [PersonalVisa] {
@@ -26,8 +38,7 @@ struct MyVisasTab: View {
                 )
 
                 Button {
-                    addingInitialCountry = nil
-                    showAddVisaSheet = true
+                    addVisaRequest = AddVisaRequest(initialCountry: nil)
                 } label: {
                     Label("Add Visa", systemImage: "plus.circle.fill")
                         .cardActionLabel()
@@ -60,11 +71,10 @@ struct MyVisasTab: View {
         }
         .cardListStyle()
         .recordDeletionConfirmation($visaPendingDeletion)
-        .sheet(isPresented: $showAddVisaSheet) {
-            let newVisaID = UUID()
+        .sheet(item: $addVisaRequest, onDismiss: consumePendingAddVisaCountry) { request in
             VisaDetailsSheet(
-                country: addingInitialCountry,
-                visaID: newVisaID,
+                country: request.initialCountry,
+                visaID: request.id,
                 attachmentFileNames: [],
                 visaType: "",
                 duration: "",
@@ -78,7 +88,7 @@ struct MyVisasTab: View {
                 let trimmedNotes = newNotes.trimmingCharacters(in: .whitespacesAndNewlines)
                 try appState.addPersonalVisa(
                     PersonalVisa(
-                        id: newVisaID,
+                        id: request.id,
                         countryCode: addedCountry.code,
                         visaType: newVisaType,
                         duration: newDuration,
@@ -91,9 +101,10 @@ struct MyVisasTab: View {
                 )
             }
         }
-        .sheet(item: $visaBeingEdited) { visa in
+        .sheet(item: $visaBeingEdited, onDismiss: consumePendingAddVisaCountry) { visa in
             VisaDetailsSheet(
                 country: appState.country(for: visa.countryCode),
+                countryCode: visa.countryCode,
                 visaID: visa.id,
                 attachmentFileNames: visa.attachmentFileNames,
                 visaType: visa.visaType,
@@ -108,6 +119,9 @@ struct MyVisasTab: View {
                 }
             ) { newCountry, newVisaType, newDuration, newExpiry, newEffectiveDate, newNotes, newAttachments, newCoverage in
                 guard let updatedCountry = newCountry, let newExpiry else { return }
+                guard appState.data.personalVisas.contains(where: { $0.id == visa.id }) else {
+                    throw VisaEditError.visaNotFound
+                }
                 let trimmedNotes = newNotes.trimmingCharacters(in: .whitespacesAndNewlines)
                 try appState.updatePersonalVisa(
                     PersonalVisa(
@@ -131,34 +145,40 @@ struct MyVisasTab: View {
     }
 
     private func consumePendingAddVisaCountry() {
+        guard addVisaRequest == nil, visaBeingEdited == nil else { return }
         guard let code = appState.pendingAddVisaCountryCode else { return }
         appState.pendingAddVisaCountryCode = nil
-        addingInitialCountry = appState.country(for: code)
-        showAddVisaSheet = true
+        guard let country = appState.country(for: code) else { return }
+        addVisaRequest = AddVisaRequest(initialCountry: country)
     }
 
     // MARK: - Saved visa row
 
     @ViewBuilder
-    private func personalVisaRow(_ v: PersonalVisa) -> some View {
-        let c = appState.country(for: v.countryCode)
+    private func personalVisaRow(_ visa: PersonalVisa) -> some View {
+        let country = appState.country(for: visa.countryCode)
         let refDate = appState.visaReferenceDate
-        let status = VisaStatus.status(for: v, on: refDate)
+        let status = VisaStatus.status(for: visa, on: refDate)
+        let typeAndDuration = [visa.visaType, visa.duration]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " · ")
+
         Button {
-            visaBeingEdited = v
+            visaBeingEdited = visa
         } label: {
             HStack(spacing: 12) {
-                Text(c?.flag ?? "🛂")
+                Text(verbatim: country?.flag ?? "🛂")
                     .font(.title2)
                     .frame(width: 30)
                     .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
-                        Text(verbatim: c?.localizedName() ?? v.countryCode)
+                        Text(verbatim: country?.localizedName() ?? visa.countryCode)
                             .font(.subheadline.weight(.semibold))
                             .lineLimit(1)
-                        if v.coverage == .schengenArea {
+                        if visa.coverage == .schengenArea {
                             Text("Schengen")
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(Color.accentColor)
@@ -168,35 +188,19 @@ struct MyVisasTab: View {
                         }
                     }
 
-                    Text("\(v.visaType) · \(v.duration)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-
-                    HStack(spacing: 8) {
-                        if status == .upcoming, let effectiveDate = v.effectiveDate {
-                            Text("Valid from \(effectiveDate.formatted(date: .abbreviated, time: .omitted))")
-                                .font(.caption2)
-                                .foregroundStyle(.blue)
-                        }
-                        Text("Expires \(v.expiryDate.formatted(date: .abbreviated, time: .omitted))")
-                            .font(.caption2)
-                            .foregroundStyle(v.expiryReminderColor(referenceDate: refDate))
-                        if !v.attachmentFileNames.isEmpty {
-                            HStack(spacing: 2) {
-                                Image(systemName: "paperclip")
-                                Text(v.attachmentFileNames.count, format: .number)
-                                    .monospacedDigit()
-                            }
-                            .font(.caption2)
+                    if !typeAndDuration.isEmpty {
+                        Text(verbatim: typeAndDuration)
+                            .font(.caption)
                             .foregroundStyle(.secondary)
-                        }
+                            .lineLimit(1)
                     }
 
-                    if let notes = v.notes, !notes.isEmpty {
+                    visaMetadataRow(visa, status: status, refDate: refDate)
+
+                    if let notes = visa.notes, !notes.isEmpty {
                         Text(verbatim: notes)
                             .font(.caption2)
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
                 }
@@ -229,7 +233,7 @@ struct MyVisasTab: View {
         .buttonStyle(.plain)
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button {
-                visaPendingDeletion = deletionRequest(for: v)
+                visaPendingDeletion = deletionRequest(for: visa)
             } label: {
                 Image(systemName: "trash")
             }
@@ -237,6 +241,47 @@ struct MyVisasTab: View {
             .tint(.red)
         }
         .cardListRow()
+    }
+
+    private func visaMetadataRow(_ visa: PersonalVisa, status: VisaStatus, refDate: Date) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                visaMetadataItems(visa, status: status, refDate: refDate)
+            }
+            .fixedSize(horizontal: true, vertical: false)
+
+            VStack(alignment: .leading, spacing: 2) {
+                visaMetadataItems(visa, status: status, refDate: refDate)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func visaMetadataItems(_ visa: PersonalVisa, status: VisaStatus, refDate: Date) -> some View {
+        if status == .upcoming, let effectiveDate = visa.effectiveDate {
+            Text("Valid from \(effectiveDate.formatted(date: .abbreviated, time: .omitted))")
+                .font(.caption2)
+                .foregroundStyle(.blue)
+        }
+        Text("Expires \(visa.expiryDate.formatted(date: .abbreviated, time: .omitted))")
+            .font(.caption2)
+            .foregroundStyle(visa.expiryReminderColor(referenceDate: refDate))
+        if !visa.attachmentFileNames.isEmpty {
+            HStack(spacing: 2) {
+                Image(systemName: "paperclip")
+                    .accessibilityHidden(true)
+                Text(visa.attachmentFileNames.count, format: .number)
+                    .monospacedDigit()
+            }
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(
+                visa.attachmentFileNames.count == 1
+                    ? String(localized: "1 attachment")
+                    : String(localized: "\(visa.attachmentFileNames.count) attachments")
+            )
+        }
     }
 
     private func deletionRequest(for visa: PersonalVisa) -> RecordDeletion {

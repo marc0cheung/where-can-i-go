@@ -34,6 +34,7 @@ final class AppState {
     var pendingAddWishlistCountryCode: String? = nil
     var diceSpinTarget: String? = nil
     private(set) var visaReferenceDate: Date = Date()
+    private var lastVisaTimeZoneID: String = TimeZone.current.identifier
     private(set) var bundledEntryPolicyUpdatedAt: Date?
 
     // Backup & restore state
@@ -369,6 +370,7 @@ final class AppState {
         diceSpinTarget = nil
 
         visaReferenceDate = Date()
+        lastVisaTimeZoneID = TimeZone.current.identifier
         data = candidate
         refreshBundledPolicyDate(for: passport)
         needsPassportSelection = false
@@ -400,8 +402,12 @@ final class AppState {
 
     func refreshVisaValidity() {
         let now = Date()
-        guard !Calendar.current.isDate(visaReferenceDate, inSameDayAs: now) else { return }
+        let currentTimeZoneID = TimeZone.current.identifier
+        let dayChanged = !Calendar.current.isDate(visaReferenceDate, inSameDayAs: now)
+        let timeZoneChanged = currentTimeZoneID != lastVisaTimeZoneID
+        guard dayChanged || timeZoneChanged else { return }
         visaReferenceDate = now
+        lastVisaTimeZoneID = currentTimeZoneID
         rebuildIndices()
     }
 

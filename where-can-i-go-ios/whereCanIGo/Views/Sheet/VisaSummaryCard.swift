@@ -86,7 +86,7 @@ struct VisaSummaryStats {
         coveredCountryCount = coveredCodes.count
         totalCount = visas.count
         flags = countries
-            .filter { issuingCodes.contains($0.code) }
+            .filter { issuingCodes.contains($0.code) && !$0.flag.isEmpty }
             .map(\.flag)
             .sorted()
     }
@@ -98,22 +98,28 @@ struct VisaSummaryStats {
         on referenceDate: Date,
         calendar: Calendar = .current
     ) -> [PersonalVisa] {
-        visas.sorted { lhs, rhs in
-            let leftStatus = VisaStatus.status(for: lhs, on: referenceDate, calendar: calendar)
-            let rightStatus = VisaStatus.status(for: rhs, on: referenceDate, calendar: calendar)
-            if leftStatus != rightStatus {
-                return leftStatus < rightStatus
-            }
-            if lhs.expiryDate != rhs.expiryDate {
-                return leftStatus == .expired
-                    ? lhs.expiryDate > rhs.expiryDate
-                    : lhs.expiryDate < rhs.expiryDate
-            }
-            if lhs.countryCode != rhs.countryCode {
-                return lhs.countryCode < rhs.countryCode
-            }
-            return lhs.id.uuidString < rhs.id.uuidString
+        let decorated = visas.map { visa in
+            (
+                visa: visa,
+                status: VisaStatus.status(for: visa, on: referenceDate, calendar: calendar),
+                expiryDay: calendar.startOfDay(for: visa.expiryDate)
+            )
         }
+        return decorated.sorted { lhs, rhs in
+            if lhs.status != rhs.status {
+                return lhs.status < rhs.status
+            }
+            if lhs.expiryDay != rhs.expiryDay {
+                return lhs.status == .expired
+                    ? lhs.expiryDay > rhs.expiryDay
+                    : lhs.expiryDay < rhs.expiryDay
+            }
+            if lhs.visa.countryCode != rhs.visa.countryCode {
+                return lhs.visa.countryCode < rhs.visa.countryCode
+            }
+            return lhs.visa.id.uuidString < rhs.visa.id.uuidString
+        }
+        .map(\.visa)
     }
 }
 

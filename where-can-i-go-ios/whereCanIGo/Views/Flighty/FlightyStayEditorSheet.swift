@@ -38,9 +38,13 @@ struct FlightyStayEditorSheet: View {
         _notes = State(initialValue: stay.notes)
     }
 
+    static func isValidDateRange(start: Date?, end: Date?, calendar: Calendar = .current) -> Bool {
+        guard let start, let end else { return false }
+        return calendar.startOfDay(for: start) <= calendar.startOfDay(for: end)
+    }
+
     private var canSave: Bool {
-        guard let startDate, let endDate else { return false }
-        return startDate <= endDate
+        Self.isValidDateRange(start: startDate, end: endDate)
     }
 
     var body: some View {
