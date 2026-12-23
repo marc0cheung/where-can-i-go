@@ -1,15 +1,18 @@
 import SwiftUI
 
-/// Footer note reminding users that bundled entry policies must be confirmed before travel.
+/// Notice reminding users that bundled entry policies must be confirmed before travel.
 struct TravelConfirmationNotice: View {
-    @Environment(\.colorScheme) private var colorScheme
+    private var reflowedMessage: String {
+        String(localized: "travel.warning.body")
+            .replacingOccurrences(of: #"(?<=[。！？])\s*\n\s*"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"\s*\n\s*"#, with: " ", options: .regularExpression)
+    }
 
     var body: some View {
-        Text("travel.warning.body")
+        Text(verbatim: reflowedMessage)
             .font(.footnote)
-            .foregroundStyle(colorScheme == .dark ? Color.orange : Color(red: 0.72, green: 0.34, blue: 0.0))
+            .foregroundStyle(.primary)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 4)
     }
 }

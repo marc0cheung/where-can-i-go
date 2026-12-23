@@ -29,7 +29,7 @@ struct DateInputRow: View {
     @State private var selection: DateSelection?
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 4) {
             Text(title)
             Spacer(minLength: 8)
             Button {
@@ -45,23 +45,22 @@ struct DateInputRow: View {
                         Text("Select date")
                     }
                 }
-                .font(.subheadline)
+                .font(.body)
+                .foregroundStyle(selection != nil ? Color.accentColor : (date == nil ? .secondary : .primary))
                 .multilineTextAlignment(.center)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-                .frame(minHeight: 44)
-                .contentShape(Capsule())
-                .glassEffect(.regular.interactive(), in: .capsule)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(DatePillButtonStyle())
             .accessibilityLabel(Text(title))
 
             if date != nil {
                 Button { date = nil } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.title3)
+                        .font(.body)
                         .foregroundStyle(.secondary)
                         .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(Text(clearLabel))
@@ -78,6 +77,19 @@ struct DateInputRow: View {
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
+    }
+}
+
+private struct DatePillButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(
+                configuration.isPressed ? Color(.secondarySystemFill) : Color(.tertiarySystemFill),
+                in: Capsule()
+            )
+            .opacity(configuration.isPressed ? 0.75 : 1)
+            .padding(.vertical, 5)
+            .contentShape(Rectangle())
     }
 }
 
@@ -117,14 +129,13 @@ private struct DateInputSheet: View {
             .centeredNavigationTitle(Text(title))
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("Cancel") { dismiss() }
+                    Button(role: .cancel) { dismiss() }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") {
+                    Button(role: .confirm) {
                         onDone(Calendar.current.startOfDay(for: selectedDate))
                         dismiss()
                     }
-                    .fontWeight(.semibold)
                 }
             }
         }

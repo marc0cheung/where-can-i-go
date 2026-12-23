@@ -183,13 +183,14 @@ struct MyVisasTab: View {
     }
 
     private func filledCard(@ViewBuilder content: () -> some View) -> some View {
-        VStack(spacing: 4, content: content)
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        return VStack(spacing: 4, content: content)
             .frame(maxWidth: .infinity, minHeight: 72)
             .padding(.vertical, 12)
-            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+            .background(.thinMaterial, in: shape)
+            .background(Color(.tertiarySystemFill).opacity(0.35), in: shape)
             .overlay(
-                RoundedRectangle(cornerRadius: 12)
-                    .stroke(Color.gray.opacity(0.4), lineWidth: 1)
+                shape.strokeBorder(Color(.separator).opacity(0.55), lineWidth: 1)
             )
     }
 
@@ -303,7 +304,7 @@ struct MyVisasTab: View {
                 Spacer()
             }
             .padding()
-            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 10))
+            .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .contentShape(Rectangle())
             .accessibilityElement(children: .combine)
         }
@@ -336,6 +337,7 @@ private struct ButtonCard: View {
     let color: Color
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         VStack(spacing: 4) {
             Text(String(localized: label).uppercased(with: .current))
                 .font(.caption2.weight(.semibold))
@@ -348,10 +350,10 @@ private struct ButtonCard: View {
         }
         .frame(maxWidth: .infinity, minHeight: 72)
         .padding(.vertical, 16)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .background(.thinMaterial, in: shape)
+        .background(Color(.tertiarySystemFill).opacity(0.35), in: shape)
         .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(color.opacity(0.4), lineWidth: 1)
+            shape.strokeBorder(Color(.separator).opacity(0.55), lineWidth: 1)
         )
     }
 }

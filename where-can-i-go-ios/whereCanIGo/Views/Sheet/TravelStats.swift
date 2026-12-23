@@ -91,7 +91,7 @@ struct TravelCountryRow: View {
         .padding(.vertical, 10)
         .padding(.horizontal, 12)
         .frame(minHeight: 44)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 10))
+        .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
@@ -215,28 +215,26 @@ struct VisitPurposePicker: View {
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            GlassEffectContainer(spacing: 8) {
-                HStack(spacing: 8) {
-                    ForEach(VisitPurpose.allCases) { option in
-                        GlassChip(
-                            isSelected: selection == option,
-                            color: option.color,
-                            systemImage: option.systemImage
-                        ) {
-                            selection = option
-                        } label: {
-                            Text(option.localizedDisplayName)
-                        }
+            HStack(spacing: 8) {
+                ForEach(VisitPurpose.allCases) { option in
+                    GlassChip(
+                        isSelected: selection == option,
+                        color: option.color,
+                        systemImage: option.systemImage
+                    ) {
+                        selection = option
+                    } label: {
+                        Text(option.localizedDisplayName)
                     }
                 }
-                .padding(.vertical, 4)
-                .padding(.horizontal, 4)
             }
+            .padding(.vertical, 2)
         }
     }
 }
 
 struct GlassChip<Label: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let isSelected: Bool
     let color: Color
     var systemImage: String? = nil
@@ -251,23 +249,33 @@ struct GlassChip<Label: View>: View {
                 }
                 label()
             }
-            .font(.caption.weight(.semibold))
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .foregroundStyle(isSelected ? color : .secondary)
-            .contentShape(Capsule())
-            .glassEffect(
-                isSelected
-                    ? .regular.tint(color.opacity(0.25)).interactive()
-                    : .regular.interactive(),
-                in: .capsule
+            .font(.subheadline.weight(isSelected ? .semibold : .medium))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .foregroundStyle(isSelected ? .white : .secondary)
+            .background(
+                isSelected ? color : Color(.secondarySystemGroupedBackground),
+                in: Capsule()
             )
             .overlay(
-                Capsule().stroke(isSelected ? color : .clear, lineWidth: 1.5)
+                Capsule().strokeBorder(
+                    isSelected ? .clear : Color(.separator).opacity(0.25),
+                    lineWidth: 0.5
+                )
             )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(SelectableChipButtonStyle())
+        .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: isSelected)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+private struct SelectableChipButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.96 : 1)
+            .opacity(configuration.isPressed ? 0.85 : 1)
+            .contentShape(Capsule())
     }
 }
 

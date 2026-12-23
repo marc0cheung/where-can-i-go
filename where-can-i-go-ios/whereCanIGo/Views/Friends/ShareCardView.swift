@@ -104,7 +104,7 @@ struct ShareCardSheet: View {
             ShareCardView(onFinish: { dismiss() })
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
-                        Button("Cancel") { dismiss() }
+                        Button(role: .cancel) { dismiss() }
                     }
                 }
         }

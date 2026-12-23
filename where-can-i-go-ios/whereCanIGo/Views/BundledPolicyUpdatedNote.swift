@@ -28,11 +28,10 @@ struct BundledPolicyUpdatedNote: View {
                     .padding(.top, 8)
             case .leading:
                 message
-                    .font(.footnote)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 4)
             }
         }
     }

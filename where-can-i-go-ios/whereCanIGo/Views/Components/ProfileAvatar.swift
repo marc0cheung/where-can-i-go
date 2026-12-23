@@ -18,6 +18,7 @@ struct ProfileAvatar: View {
                     .scaledToFit()
                     .foregroundStyle(Color(uiColor: .secondaryLabel))
                     .padding(size * 0.23)
+                    .frame(width: size, height: size)
                     .background(Color(uiColor: .tertiarySystemFill))
             }
         }

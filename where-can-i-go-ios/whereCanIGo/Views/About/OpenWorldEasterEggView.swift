@@ -66,7 +66,7 @@ struct OpenWorldEasterEggView: View {
                 .padding(.bottom)
             }
         }
-        .preferredColorScheme(.dark)
+        .environment(\.colorScheme, .dark)
         .sensoryFeedback(.success, trigger: finished)
         .task { await openTheWorld() }
     }

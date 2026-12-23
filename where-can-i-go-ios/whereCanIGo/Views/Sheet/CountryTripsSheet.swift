@@ -69,7 +69,7 @@ struct CountryTripsSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
+                    Button(role: .close) { dismiss() }
                 }
             }
             .sheet(isPresented: $showAddTrip, onDismiss: dismissIfEmpty) {

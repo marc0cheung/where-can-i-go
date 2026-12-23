@@ -3,6 +3,7 @@ import SwiftUI
 struct OverviewTab: View {
     @Environment(AppState.self) private var appState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.panelSheetLayoutState) private var panelSheetLayoutState
     var onLocate: (String) -> Void
     @State private var search: String = ""
     @State private var isCompactHeight = false
@@ -15,6 +16,10 @@ struct OverviewTab: View {
     @State private var selectedVisitStatus: OverviewVisitStatus? = nil
     @State private var errorMessage: String?
 
+    private var usesCompactStats: Bool {
+        panelSheetLayoutState?.compactStatsOverride ?? isCompactHeight
+    }
+
     var body: some View {
         let counts = appState.accessibleCounts
         let countries = filteredCountries
@@ -22,32 +27,37 @@ struct OverviewTab: View {
 
         List {
             VStack(spacing: 16) {
-                if isCompactHeight {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 10) {
-                            categoryStat(value: counts.visaFree, label: "Visa Free", category: .visaFree)
-                            categoryStat(value: counts.visaOnArrival, label: "Visa on Arrival", category: .visaOnArrival)
-                            categoryStat(value: counts.eta, label: "ETA", category: .eta)
-                            categoryStat(value: counts.myVisa, label: "My Visas", category: .myVisa)
-                            accessibleStat(total: counts.totalAccessible)
+                Group {
+                    if usesCompactStats {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 10) {
+                                categoryStat(value: counts.visaFree, label: "Visa Free", category: .visaFree)
+                                categoryStat(value: counts.visaOnArrival, label: "Visa on Arrival", category: .visaOnArrival)
+                                categoryStat(value: counts.eta, label: "ETA", category: .eta)
+                                categoryStat(value: counts.myVisa, label: "My Visas", category: .myVisa)
+                                accessibleStat(total: counts.totalAccessible)
+                            }
+                            .padding(.horizontal)
+                            .padding(.vertical, 8)
+                        }
+                        .transition(.identity)
+                    } else {
+                        VStack(spacing: 10) {
+                            HStack(spacing: 10) {
+                                categoryStat(value: counts.visaFree, label: "Visa Free", category: .visaFree, width: .flexible)
+                                categoryStat(value: counts.visaOnArrival, label: "Visa on Arrival", category: .visaOnArrival, width: .flexible)
+                                categoryStat(value: counts.eta, label: "ETA", category: .eta, width: .flexible)
+                            }
+                            HStack(spacing: 10) {
+                                categoryStat(value: counts.myVisa, label: "My Visas", category: .myVisa, width: .flexible)
+                                accessibleStat(total: counts.totalAccessible, width: .flexible)
+                            }
                         }
                         .padding(.horizontal)
-                        .padding(.vertical, 8)
+                        .transition(.identity)
                     }
-                } else {
-                    VStack(spacing: 10) {
-                        HStack(spacing: 10) {
-                            categoryStat(value: counts.visaFree, label: "Visa Free", category: .visaFree, width: .flexible)
-                            categoryStat(value: counts.visaOnArrival, label: "Visa on Arrival", category: .visaOnArrival, width: .flexible)
-                            categoryStat(value: counts.eta, label: "ETA", category: .eta, width: .flexible)
-                        }
-                        HStack(spacing: 10) {
-                            categoryStat(value: counts.myVisa, label: "My Visas", category: .myVisa, width: .flexible)
-                            accessibleStat(total: counts.totalAccessible, width: .flexible)
-                        }
-                    }
-                    .padding(.horizontal)
                 }
+                .transaction { $0.animation = nil }
 
                 CapsuleSearchField(text: $search)
                     .padding(.horizontal)
@@ -144,11 +154,11 @@ struct OverviewTab: View {
                     confirmReset = true
                 } label: {
                     Text("RESET TO DEFAULT DATA")
-                        .font(.subheadline.bold())
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity)
-                        .padding()
-                        .foregroundStyle(.primary)
-                        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 10))
+                        .padding(.vertical, 14)
+                        .background(Color(.tertiarySystemFill), in: Capsule())
                 }
                 .padding(.top, 8)
                 .confirmationDialog(
@@ -170,11 +180,15 @@ struct OverviewTab: View {
             }
         }
         .cardListStyle()
-        .animation(nil, value: isCompactHeight)
+        .animation(nil, value: usesCompactStats)
         .onGeometryChange(for: Bool.self) { proxy in
             proxy.size.height < 430
         } action: { compact in
-            isCompactHeight = compact
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                isCompactHeight = compact
+            }
         }
         .sheet(item: $countryBeingEdited) { country in
             EntryPolicySheet(
@@ -210,76 +224,76 @@ struct OverviewTab: View {
     }
 
     private var filterControls: some View {
-        GlassEffectContainer(spacing: 4) {
-            HStack(spacing: hasActiveFilters ? 6 : 10) {
-                Menu {
-                    Toggle("All Entry Requirements", isOn: allSelectionBinding($selectedCategories))
-                    Divider()
-                    ForEach(VisaCategory.allCases, id: \.self) { category in
-                        Toggle(
-                            category == .myVisa ? String(localized: "My Visas") : category.localizedDisplayName,
-                            isOn: setMembershipBinding($selectedCategories, element: category)
-                        )
-                    }
-                } label: {
-                    filterLabel("Entry", systemImage: "doc.text", count: selectedCategories.count)
+        HStack(spacing: hasActiveFilters ? 6 : 10) {
+            Menu {
+                Toggle("All Entry Requirements", isOn: allSelectionBinding($selectedCategories))
+                Divider()
+                ForEach(VisaCategory.allCases, id: \.self) { category in
+                    Toggle(
+                        category == .myVisa ? String(localized: "My Visas") : category.localizedDisplayName,
+                        isOn: setMembershipBinding($selectedCategories, element: category)
+                    )
                 }
-                .accessibilityLabel("Entry Requirement")
-                .frame(maxWidth: .infinity)
-                .accessibilityValue(selectedCategories.isEmpty ? String(localized: "All Entry Requirements") : selectedCategories.sorted { $0.rawValue < $1.rawValue }.map(\.localizedDisplayName).joined(separator: ", "))
-                .tint(selectedCategories.isEmpty ? Color.primary : Color.accentColor)
-
-                Menu {
-                    Toggle("All Continents", isOn: allSelectionBinding($selectedContinents))
-                    Divider()
-                    ForEach(Continent.allCases, id: \.self) { continent in
-                        Toggle(continent.localizedTitle, isOn: setMembershipBinding($selectedContinents, element: continent))
-                    }
-                } label: {
-                    filterLabel("Continent", systemImage: "globe", count: selectedContinents.count)
-                }
-                .frame(maxWidth: .infinity)
-                .accessibilityValue(selectedContinents.isEmpty ? String(localized: "All Continents") : selectedContinents.sorted { $0.rawValue < $1.rawValue }.map(\.localizedTitle).joined(separator: ", "))
-                .tint(selectedContinents.isEmpty ? Color.primary : Color.accentColor)
-
-                Menu {
-                    Picker("Visited Status", selection: $selectedVisitStatus) {
-                        Text("All Visit Statuses").tag(nil as OverviewVisitStatus?)
-                        Divider()
-                        ForEach(OverviewVisitStatus.allCases, id: \.self) { visitStatus in
-                            Text(visitStatus.localizedTitle).tag(Optional(visitStatus))
-                        }
-                    }
-                    .pickerStyle(.inline)
-                } label: {
-                    filterLabel(visitFilterTitle, systemImage: "mappin.and.ellipse", count: 0)
-                }
-                .accessibilityLabel("Visited Status")
-                .frame(maxWidth: .infinity)
-                .accessibilityValue(selectedVisitStatus?.localizedTitle ?? String(localized: "All Visit Statuses"))
-                .tint(selectedVisitStatus == nil ? Color.primary : Color.accentColor)
-
-                if hasActiveFilters {
-                    Button(action: clearFilters) {
-                        Image(systemName: "xmark")
-                            .font(.caption.weight(.semibold))
-                            .frame(width: 44, height: 44)
-                            .contentShape(Circle())
-                    }
-                    .accessibilityLabel("Clear Filters")
-                    .help("Clear Filters")
-                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
-                }
+            } label: {
+                filterLabel("Entry", systemImage: "doc.text", count: selectedCategories.count, isActive: !selectedCategories.isEmpty)
             }
-            .buttonStyle(.plain)
-            .menuActionDismissBehavior(.disabled)
-            .padding(.horizontal)
-            .padding(.vertical, 4)
+            .accessibilityLabel("Entry Requirement")
+            .frame(maxWidth: .infinity)
+            .accessibilityValue(selectedCategories.isEmpty ? String(localized: "All Entry Requirements") : selectedCategories.sorted { $0.rawValue < $1.rawValue }.map(\.localizedDisplayName).joined(separator: ", "))
+            .tint(selectedCategories.isEmpty ? Color.primary : Color.accentColor)
+
+            Menu {
+                Toggle("All Continents", isOn: allSelectionBinding($selectedContinents))
+                Divider()
+                ForEach(Continent.allCases, id: \.self) { continent in
+                    Toggle(continent.localizedTitle, isOn: setMembershipBinding($selectedContinents, element: continent))
+                }
+            } label: {
+                filterLabel("Continent", systemImage: "globe", count: selectedContinents.count, isActive: !selectedContinents.isEmpty)
+            }
+            .frame(maxWidth: .infinity)
+            .accessibilityValue(selectedContinents.isEmpty ? String(localized: "All Continents") : selectedContinents.sorted { $0.rawValue < $1.rawValue }.map(\.localizedTitle).joined(separator: ", "))
+            .tint(selectedContinents.isEmpty ? Color.primary : Color.accentColor)
+
+            Menu {
+                Picker("Visited Status", selection: $selectedVisitStatus) {
+                    Text("All Visit Statuses").tag(nil as OverviewVisitStatus?)
+                    Divider()
+                    ForEach(OverviewVisitStatus.allCases, id: \.self) { visitStatus in
+                        Text(visitStatus.localizedTitle).tag(Optional(visitStatus))
+                    }
+                }
+                .pickerStyle(.inline)
+            } label: {
+                filterLabel(visitFilterTitle, systemImage: "mappin.and.ellipse", count: 0, isActive: selectedVisitStatus != nil)
+            }
+            .accessibilityLabel("Visited Status")
+            .frame(maxWidth: .infinity)
+            .accessibilityValue(selectedVisitStatus?.localizedTitle ?? String(localized: "All Visit Statuses"))
+            .tint(selectedVisitStatus == nil ? Color.primary : Color.accentColor)
+
+            if hasActiveFilters {
+                Button(action: clearFilters) {
+                    Image(systemName: "xmark")
+                        .font(.caption.weight(.semibold))
+                        .frame(width: 32, height: 32)
+                        .background(Color(.tertiarySystemFill), in: Circle())
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
+                }
+                .accessibilityLabel("Clear Filters")
+                .help("Clear Filters")
+                .transition(.opacity.combined(with: .scale(scale: 0.9)))
+            }
         }
+        .buttonStyle(.plain)
+        .menuActionDismissBehavior(.disabled)
+        .padding(.horizontal)
+        .padding(.vertical, 4)
         .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: hasActiveFilters)
     }
 
-    private func filterLabel(_ title: LocalizedStringKey, systemImage: String, count: Int) -> some View {
+    private func filterLabel(_ title: LocalizedStringKey, systemImage: String, count: Int, isActive: Bool) -> some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 5) {
                 Image(systemName: systemImage)
@@ -310,7 +324,9 @@ struct OverviewTab: View {
         }
         .transaction { $0.animation = nil }
         .font(.caption.weight(.semibold))
-        .padding(.horizontal, 6)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(isActive ? Color.accentColor.opacity(0.12) : .clear, in: Capsule())
         .frame(maxWidth: .infinity, minHeight: 44)
         .contentShape(Capsule())
     }
@@ -338,7 +354,7 @@ struct OverviewTab: View {
         return Button {
             selectedCategories = isSelected ? [] : accessibleCategories
         } label: {
-            StatCard(value: total, label: "Total Accessible", color: .primary, width: width, isSelected: isSelected)
+            StatCard(value: total, label: "Total Accessible", color: .primary, width: width, isSelected: isSelected, isNeutral: true)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -388,13 +404,23 @@ private struct StatCard: View {
         case flexible
     }
 
+    @Environment(\.colorScheme) private var colorScheme
     let value: Int
     let label: LocalizedStringResource
     let color: Color
     var width: WidthMode = .fixed(152)
     var isSelected = false
+    var isNeutral = false
+
+    private var borderColor: Color {
+        if isNeutral {
+            return isSelected ? .primary : Color(.label).opacity(colorScheme == .dark ? 0.42 : 0.35)
+        }
+        return colorScheme == .dark ? color.mix(with: .white, by: 0.22) : color
+    }
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         VStack(spacing: 4) {
             Text(value, format: .number)
                 .font(.largeTitle.bold())
@@ -407,17 +433,21 @@ private struct StatCard: View {
         .frame(maxWidth: fixedWidth == nil ? .infinity : nil)
         .frame(width: fixedWidth)
         .padding(.vertical, 16)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
-        .background(isSelected ? color.opacity(0.15) : .clear, in: RoundedRectangle(cornerRadius: 12))
+        .background(.thinMaterial, in: shape)
+        .background(
+            isSelected
+                ? (isNeutral ? Color.primary.opacity(0.10) : color.opacity(colorScheme == .dark ? 0.24 : 0.16))
+                : (isNeutral ? Color(.tertiarySystemFill).opacity(0.45) : color.opacity(colorScheme == .dark ? 0.12 : 0.07)),
+            in: shape
+        )
         .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(color, lineWidth: isSelected ? 2 : 1)
+            shape.strokeBorder(borderColor, lineWidth: isSelected ? 2.2 : 1.25)
         )
         .overlay(alignment: .topTrailing) {
             if isSelected {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.caption)
-                    .foregroundStyle(color)
+                    .foregroundStyle(borderColor)
                     .padding(6)
             }
         }
@@ -475,9 +505,13 @@ private struct CountryRow: View {
             Circle().fill(eligibility.category.color).frame(width: 10, height: 10)
                 .accessibilityHidden(true)
         }
-        .padding(.vertical, 8)
-        .padding(.horizontal, 10)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 10))
+        .padding(.vertical, 10)
+        .padding(.horizontal, 12)
+        .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(Color(.separator).opacity(0.22), lineWidth: 0.5)
+        )
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }

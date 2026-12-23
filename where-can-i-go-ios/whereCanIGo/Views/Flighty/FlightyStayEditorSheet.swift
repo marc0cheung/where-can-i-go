@@ -123,41 +123,27 @@ struct FlightyStayEditorSheet: View {
 
                 if onSplit != nil || !sameCountryPeers.isEmpty {
                     Section {
-                        GlassEffectContainer(spacing: 10) {
-                            VStack(spacing: 10) {
-                                if let onSplit {
-                                    Button {
-                                        onSplit()
-                                        dismiss()
-                                    } label: {
-                                        Label("flighty.action.split", systemImage: "arrow.branch")
-                                            .frame(maxWidth: .infinity)
-                                    }
-                                    .controlSize(.large)
-                                    .buttonSizing(.flexible)
-                                    .buttonStyle(.glass)
-                                }
-
-                                if !sameCountryPeers.isEmpty {
-                                    Menu {
-                                        ForEach(sameCountryPeers) { peer in
-                                            Button(peerLabel(peer)) {
-                                                onMerge(peer)
-                                                dismiss()
-                                            }
-                                        }
-                                    } label: {
-                                        Label("flighty.action.mergeWith", systemImage: "arrow.triangle.merge")
-                                            .frame(maxWidth: .infinity)
-                                    }
-                                    .controlSize(.large)
-                                    .buttonSizing(.flexible)
-                                    .buttonStyle(.glass)
-                                }
+                        if let onSplit {
+                            Button {
+                                onSplit()
+                                dismiss()
+                            } label: {
+                                Label("flighty.action.split", systemImage: "arrow.branch")
                             }
                         }
-                        .listRowBackground(Color.clear)
-                        .listRowInsets(EdgeInsets())
+
+                        if !sameCountryPeers.isEmpty {
+                            Menu {
+                                ForEach(sameCountryPeers) { peer in
+                                    Button(peerLabel(peer)) {
+                                        onMerge(peer)
+                                        dismiss()
+                                    }
+                                }
+                            } label: {
+                                Label("flighty.action.mergeWith", systemImage: "arrow.triangle.merge")
+                            }
+                        }
                     }
                 }
             }

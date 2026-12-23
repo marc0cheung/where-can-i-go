@@ -144,53 +144,35 @@ struct PlannedTripEditorSheet: View {
         }
     }
 
+    private static let maxStepperDays = 99_999
+
+    private var estimatedDaysStepperBinding: Binding<Int> {
+        Binding(
+            get: { min(max(parsedEstimatedDays ?? 1, 1), Self.maxStepperDays) },
+            set: { estimatedDays = String($0) }
+        )
+    }
+
     private var estimatedDaysRow: some View {
         HStack(spacing: 12) {
             Text("Estimated days")
-                .font(.subheadline)
                 .lineLimit(1)
-                .minimumScaleFactor(0.6)
+                .minimumScaleFactor(0.75)
             Spacer(minLength: 0)
             TextField("Estimated days", text: $estimatedDays)
                 .keyboardType(.numberPad)
                 .monospacedDigit()
                 .multilineTextAlignment(.trailing)
-                .frame(minWidth: 52, maxWidth: 96)
+                .frame(minWidth: 44, maxWidth: 80)
                 .accessibilityLabel(Text("Estimated days"))
-            GlassEffectContainer(spacing: 8) {
-                HStack(spacing: 8) {
-                    Button {
-                        estimatedDays = String(max(1, (parsedEstimatedDays ?? 1) - 1))
-                    } label: {
-                        Image(systemName: "minus")
-                            .font(.body.weight(.semibold))
-                            .frame(width: 44, height: 44)
-                            .contentShape(Circle())
-                            .glassEffect(.regular.interactive(), in: .circle)
-                    }
-                    .disabled((parsedEstimatedDays ?? 1) <= 1)
-                    .accessibilityLabel(Text("Decrease estimated days"))
-                    .help(Text("Decrease estimated days"))
-
-                    Button {
-                        let current = parsedEstimatedDays ?? 0
-                        if current < Int.max { estimatedDays = String(max(1, current + 1)) }
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.body.weight(.semibold))
-                            .frame(width: 44, height: 44)
-                            .contentShape(Circle())
-                            .glassEffect(.regular.interactive(), in: .circle)
-                    }
-                    .disabled(parsedEstimatedDays == Int.max)
-                    .accessibilityLabel(Text("Increase estimated days"))
-                    .help(Text("Increase estimated days"))
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(Color.accentColor)
-            }
+            Stepper(
+                "Estimated days",
+                value: estimatedDaysStepperBinding,
+                in: 1...Self.maxStepperDays
+            )
+            .labelsHidden()
+            .fixedSize()
         }
-        .frame(minHeight: 44)
     }
 
     private func makeTrip() -> PlannedTrip? {

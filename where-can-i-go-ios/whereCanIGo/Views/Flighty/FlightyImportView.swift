@@ -51,7 +51,7 @@ struct FlightyImportView: View {
             .centeredNavigationTitle("flighty.title")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("Cancel") { dismiss() }
+                    Button(role: .cancel) { dismiss() }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -155,16 +155,14 @@ struct FlightyImportView: View {
             viewModel.countryDisplayName(lhs)
                 .localizedStandardCompare(viewModel.countryDisplayName(rhs)) == .orderedAscending
         }
-        return GlassEffectContainer(spacing: 8) {
-            HStack(spacing: 8) {
-                ForEach(sortedExcluded, id: \.self) { code in
-                    excludedChipButton(code: code)
-                }
-                ForEach(viewModel.suggestedBaseCountries, id: \.self) { code in
-                    suggestionChipButton(code: code)
-                }
-                addBaseCountryButton
+        return HStack(spacing: 8) {
+            ForEach(sortedExcluded, id: \.self) { code in
+                excludedChipButton(code: code)
             }
+            ForEach(viewModel.suggestedBaseCountries, id: \.self) { code in
+                suggestionChipButton(code: code)
+            }
+            addBaseCountryButton
         }
     }
 
@@ -176,14 +174,15 @@ struct FlightyImportView: View {
                 Text(viewModel.countryFlag(code)).accessibilityHidden(true)
                 Text(verbatim: viewModel.countryDisplayName(code))
                     .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.primary)
                 Image(systemName: "xmark.circle.fill")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.accentColor)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .contentShape(Capsule())
-            .glassEffect(.regular.tint(Color.accentColor.opacity(0.2)).interactive(), in: .capsule)
+            .background(Color.accentColor.opacity(0.14), in: Capsule())
         }
         .buttonStyle(.plain)
     }
@@ -204,7 +203,7 @@ struct FlightyImportView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .contentShape(Capsule())
-            .glassEffect(.regular.interactive(), in: .capsule)
+            .background(Color(.tertiarySystemFill), in: Capsule())
         }
         .buttonStyle(.plain)
     }
@@ -222,7 +221,7 @@ struct FlightyImportView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .contentShape(Capsule())
-            .glassEffect(.regular.interactive(), in: .capsule)
+            .background(Color(.tertiarySystemFill), in: Capsule())
         }
         .buttonStyle(.plain)
     }

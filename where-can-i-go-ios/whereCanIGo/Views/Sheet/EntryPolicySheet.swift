@@ -3,6 +3,7 @@ import SwiftUI
 struct EntryPolicySheet: View {
     @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
 
     @State private var selectedCountry: Country?
     @State private var category: VisaCategory
@@ -63,16 +64,13 @@ struct EntryPolicySheet: View {
 
                 Section {
                     ScrollView(.horizontal, showsIndicators: false) {
-                        GlassEffectContainer(spacing: 8) {
-                            HStack(spacing: 8) {
-                                policyTypeChip(.visaRequired) { Text("Visa Required") }
-                                policyTypeChip(.visaFree) { Text("Visa Free") }
-                                policyTypeChip(.visaOnArrival) { Text("EntryPolicy.VisaOnArrival") }
-                                policyTypeChip(.eta) { Text("EntryPolicy.ETA") }
-                            }
-                            .padding(.vertical, 4)
-                            .padding(.horizontal, 4)
+                        HStack(spacing: 8) {
+                            policyTypeChip(.visaRequired) { Text("Visa Required") }
+                            policyTypeChip(.visaFree) { Text("Visa Free") }
+                            policyTypeChip(.visaOnArrival) { Text("EntryPolicy.VisaOnArrival") }
+                            policyTypeChip(.eta) { Text("EntryPolicy.ETA") }
                         }
+                        .padding(.vertical, 2)
                     }
                     .accessibilityElement(children: .contain)
                     .accessibilityLabel("Entry policy type")
@@ -94,12 +92,11 @@ struct EntryPolicySheet: View {
                         .accessibilityLabel("Remark")
                 } header: {
                     FormSectionLabel("REMARK")
-                } footer: {
-                    if isUsingBundledPolicy {
-                        VStack(alignment: .leading, spacing: 6) {
-                            BundledPolicyUpdatedNote(updatedAt: appState.bundledEntryPolicyUpdatedAt, style: .leading)
-                            TravelConfirmationNotice()
-                        }
+                }
+
+                if isUsingBundledPolicy {
+                    Section {
+                        bundledPolicyNoticeCard
                     }
                 }
 
@@ -310,6 +307,29 @@ struct EntryPolicySheet: View {
         attachmentDraft = visa.map {
             VisaAttachmentDraftState(visaID: $0.id, existingFileNames: $0.attachmentFileNames)
         }
+    }
+
+    private var bundledPolicyNoticeCard: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.subheadline)
+                .foregroundStyle(.orange)
+                .padding(.top, 1)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 6) {
+                TravelConfirmationNotice()
+                if let updatedAt = appState.bundledEntryPolicyUpdatedAt {
+                    BundledPolicyUpdatedNote(updatedAt: updatedAt, style: .leading)
+                }
+            }
+        }
+        .padding(.vertical, 2)
+        .listRowBackground(
+            ZStack {
+                Color(.secondarySystemGroupedBackground)
+                Color.orange.opacity(colorScheme == .dark ? 0.12 : 0.08)
+            }
+        )
     }
 
     private func policyTypeChip(_ option: VisaCategory, @ViewBuilder label: @escaping () -> Text) -> some View {

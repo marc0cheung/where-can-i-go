@@ -28,20 +28,19 @@ struct UserProfileView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 24) {
-                    if profileStore.loadFailed {
+            Form {
+                if profileStore.loadFailed {
+                    Section {
                         Label(
                             profileStore.loadError ?? String(localized: "Unable to load profile."),
                             systemImage: "exclamationmark.triangle.fill"
                         )
                         .font(.footnote)
                         .foregroundStyle(.orange)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding()
-                        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
                     }
+                }
 
+                Section {
                     VStack(spacing: 8) {
                         Menu {
                             if draft.photoData != nil {
@@ -74,64 +73,57 @@ struct UserProfileView: View {
                                 .accessibilityLabel("Loading photo")
                         }
                     }
-                    .padding(.top, 12)
-
-                    VStack(spacing: 16) {
-                        HStack(spacing: 16) {
-                            Text("Name")
-                                .foregroundStyle(.secondary)
-                            TextField("Your name", text: $draft.name)
-                                .multilineTextAlignment(.trailing)
-                                .textContentType(.name)
-                                .textInputAutocapitalization(.words)
-                                .submitLabel(.done)
-                                .accessibilityLabel("Name")
-                        }
-                        .padding()
-                        .background(Color(uiColor: .secondarySystemBackground),
-                                    in: RoundedRectangle(cornerRadius: 12))
-
-                        Button {
-                            showPassportPicker = true
-                        } label: {
-                            HStack {
-                                Text("Passport")
-                                    .foregroundStyle(.secondary)
-                                Spacer()
-                                if let country = appState.country(for: passportCode) {
-                                    Text("\(country.flag) \(country.localizedName())")
-                                } else {
-                                    Text(verbatim: passportCode)
-                                }
-                                Image(systemName: "chevron.right")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.tertiary)
-                                    .accessibilityHidden(true)
-                            }
-                            .foregroundStyle(.primary)
-                            .padding()
-                            .background(Color(uiColor: .secondarySystemBackground),
-                                        in: RoundedRectangle(cornerRadius: 12))
-                        }
-                        .buttonStyle(.plain)
-                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
                 }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 24)
+
+                Section {
+                    HStack(spacing: 12) {
+                        Text("Name")
+                        TextField("Your name", text: $draft.name)
+                            .multilineTextAlignment(.trailing)
+                            .textContentType(.name)
+                            .textInputAutocapitalization(.words)
+                            .submitLabel(.done)
+                            .accessibilityLabel("Name")
+                    }
+
+                    Button {
+                        showPassportPicker = true
+                    } label: {
+                        HStack {
+                            Text("Passport")
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            if let country = appState.country(for: passportCode) {
+                                Text("\(country.flag) \(country.localizedName())")
+                                    .foregroundStyle(.secondary)
+                            } else {
+                                Text(verbatim: passportCode)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                                .accessibilityHidden(true)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
             }
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Edit Profile")
             .centeredNavigationTitle("Edit Profile")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("Cancel", systemImage: "xmark") { dismiss() }
-                        .labelStyle(.iconOnly)
+                    Button(role: .cancel) { dismiss() }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Save Profile", systemImage: "checkmark") { save() }
-                        .labelStyle(.iconOnly)
-                        .buttonStyle(.borderedProminent)
-                        .buttonBorderShape(.circle)
+                    Button(role: .confirm) { save() }
+                        .accessibilityLabel(Text("Save Profile"))
                         .disabled(isLoadingPhoto || profileStore.loadFailed || appState.isRestoring)
                 }
             }

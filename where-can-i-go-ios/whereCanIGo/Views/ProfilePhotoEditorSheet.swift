@@ -150,9 +150,11 @@ struct ProfilePhotoEditorSheet: View {
             .background(.black)
             .navigationTitle("Move & Scale")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarColorScheme(.dark, for: .navigationBar)
             .optionalErrorAlert($photoError, title: "Unable to Save Photo")
         }
-        .preferredColorScheme(.dark)
+        .environment(\.colorScheme, .dark)
+        .presentationBackground(.black)
         .tint(.white)
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)

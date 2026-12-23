@@ -122,10 +122,7 @@ struct SheetHeader: View {
             }
             .padding(.horizontal, 20)
             .padding(.top, isFloatingPanel ? 0 : 16)
-            .padding(.bottom, 14)
-
-            Divider()
-                .ignoresSafeArea(.container, edges: sideStripWidth > 0 ? [] : .horizontal)
+            .padding(.bottom, 10)
         }
         .sheet(isPresented: $showProfile) {
             UserProfileView(profileStore: profileStore, passportCode: appState.data.passportCode)

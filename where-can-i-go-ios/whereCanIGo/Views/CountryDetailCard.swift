@@ -112,10 +112,10 @@ struct CountryDetailCard: View {
                     }
                 } label: {
                     Image(systemName: "ellipsis")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 28, height: 28)
-                        .background(.white.opacity(0.18), in: Circle())
+                        .frame(width: 32, height: 32)
+                        .background(Color.white.opacity(0.16), in: Circle())
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
@@ -127,10 +127,10 @@ struct CountryDetailCard: View {
                     appState.selectCountry(code: nil)
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.6))
-                        .frame(width: 28, height: 28)
-                        .background(.white.opacity(0.15), in: Circle())
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.75))
+                        .frame(width: 32, height: 32)
+                        .background(Color.white.opacity(0.16), in: Circle())
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
@@ -142,8 +142,8 @@ struct CountryDetailCard: View {
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 16)
-        .background(.black.opacity(0.82), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .shadow(color: .black.opacity(0.35), radius: 16, x: 0, y: 6)
+        .glassEffect(.regular.tint(.black.opacity(0.35)), in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .environment(\.colorScheme, .dark)
         .padding(.horizontal, 16)
     }
 }

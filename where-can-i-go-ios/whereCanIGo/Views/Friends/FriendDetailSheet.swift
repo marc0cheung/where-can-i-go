@@ -36,7 +36,7 @@ struct FriendDetailSheet: View {
                     if friend != nil { menu }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
+                    Button(role: .close) { dismiss() }
                 }
             }
             .navigationDestination(for: FriendCountryRoute.self) { route in

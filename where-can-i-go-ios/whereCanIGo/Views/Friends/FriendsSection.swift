@@ -137,7 +137,7 @@ struct FriendsSection: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding()
-            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+            .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .cardListRow()
         } else if friendStore.sortedFriends.isEmpty {
             EmptyStateCard(
@@ -196,7 +196,7 @@ struct FriendRow: View {
         .padding(.vertical, 10)
         .padding(.horizontal, 12)
         .frame(minHeight: 56)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }

@@ -105,7 +105,7 @@ struct VisaAttachmentPreviewSheet: View {
                 .centeredNavigationTitle(verbatim: displayTitle)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
-                        Button("Done") { dismiss() }
+                        Button(role: .close) { dismiss() }
                     }
                     if let shareURL {
                         ToolbarItem(placement: .topBarTrailing) {

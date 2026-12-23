@@ -79,7 +79,7 @@ struct CountryPlansSheet: View {
             .navigationTitle(Text(verbatim: country.localizedName()))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .topBarTrailing) { Button(role: .close) { dismiss() } }
             }
             .sheet(isPresented: $showAddTrip, onDismiss: dismissIfEmpty) {
                 PlannedTripEditorSheet(existingTrip: nil, initialCountry: country)

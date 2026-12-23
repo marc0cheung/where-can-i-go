@@ -39,7 +39,7 @@ struct PassportPickerView: View {
             .toolbar {
                 if !isFirstLaunch {
                     ToolbarItem(placement: .topBarLeading) {
-                        Button("Cancel") { dismiss() }
+                        Button(role: .cancel) { dismiss() }
                     }
                 } else if showsTravelWarning {
                     ToolbarItem(placement: .topBarLeading) {

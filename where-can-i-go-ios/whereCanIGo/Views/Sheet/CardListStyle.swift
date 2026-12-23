@@ -3,11 +3,16 @@ import SwiftUI
 extension View {
     func cardActionLabel() -> some View {
         self
-            .font(.headline)
-            .foregroundStyle(.primary)
-            .frame(maxWidth: .infinity)
-            .padding()
-            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(Color.accentColor)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .padding(.horizontal, 16)
+            .background(.thinMaterial, in: Capsule())
+            .background(Color.accentColor.opacity(0.14), in: Capsule())
+            .overlay(
+                Capsule()
+                    .strokeBorder(Color.accentColor.opacity(0.32), lineWidth: 1)
+            )
     }
 
     func cardListStyle() -> some View {

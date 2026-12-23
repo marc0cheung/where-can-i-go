@@ -67,7 +67,7 @@ struct ExportDataView: View {
             .centeredNavigationTitle("Export Data")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("Cancel") { dismiss() }
+                    Button(role: .cancel) { dismiss() }
                         .disabled(isBusy)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -255,9 +255,9 @@ struct ImportPreviewView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     if didImport {
-                        Button("Done") { dismiss() }
+                        Button(role: .close) { dismiss() }
                     } else {
-                        Button("Cancel") { dismiss() }
+                        Button(role: .cancel) { dismiss() }
                             .disabled(isBusy)
                     }
                 }

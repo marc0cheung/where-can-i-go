@@ -23,7 +23,7 @@ struct ContentView: View {
     @State private var sideStripWidth: CGFloat = 0
     /// Height of the sheet header in side-strip mode, where it overlays the tab view.
     @State private var sideStripHeaderHeight: CGFloat = 0
-    @State private var compactPanelHeight: CGFloat = 0
+    @State private var liveCompactPanelHeight: CGFloat? = nil
 
     // Regular size class (iPad / wide window) floating-panel metrics.
     private let regularPanelWidth: CGFloat = 390
@@ -115,9 +115,11 @@ struct ContentView: View {
         if isRegularWidth {
             // Lists extend beneath the native glass bar unless clipped to their safe-area layout.
             tabRoot(tab)
+                .scrollEdgeEffectStyle(.soft, for: .vertical)
                 .clipped()
         } else {
             tabRoot(tab)
+                .scrollEdgeEffectStyle(.soft, for: .vertical)
                 .modifier(SideStripTabContentLayout(
                     isEnabled: sideStrip, topInset: sideStripHeaderHeight, cornerRadius: sheetCornerRadius))
         }
@@ -162,27 +164,8 @@ struct ContentView: View {
             }
         }
         .toolbarBackground(sheetSolidBackground, for: .tabBar)
-        .toolbarBackground(sideStrip ? .hidden : .visible, for: .tabBar)
+        .toolbarBackground(isRegularWidth || sideStrip ? .hidden : .visible, for: .tabBar)
         .tint(.blue)
-    }
-
-    private func collapsibleTabs(reveal: CGFloat) -> some View {
-        CollapsiblePanelTabs(
-            tabs: panelTabItems,
-            selection: selectedTab,
-            reveal: reveal
-        ) { tab in
-            selectedTab = tab
-            if panelState == .low {
-                withAnimation(.smooth(duration: 0.25)) { panelState = .medium }
-            }
-        } content: { tab in
-            tabRoot(tab)
-                .scrollEdgeEffectStyle(.soft, for: .bottom)
-                .environment(appState)
-                .environment(profileStore)
-                .environment(friendStore)
-        }
     }
 
     @ViewBuilder
@@ -201,38 +184,31 @@ struct ContentView: View {
                             }
                     }
             } else if let portraitHeight {
-                GeometryReader { proxy in
-                    // Follow the sheet, not its selection: the system can change
-                    // the selected detent before or after the visible movement.
-                    let available = max(0, proxy.size.height - PanelState.compactLowHeight)
-                    let reveal = min(available / PanelState.compactLowHeight, 1)
-                    let mediumHeight = PanelState.compactMediumHeight
-                    let solid = min(max((proxy.size.height - mediumHeight) / max(1, portraitHeight - mediumHeight), 0), 1)
-                    VStack(spacing: 0) {
-                        sheetHeader(dicePreview: .medium)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxHeight: available, alignment: .top)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .clipped()
-                            .opacity(reveal)
-                            .allowsHitTesting(reveal == 1)
-                            .accessibilityHidden(reveal < 1)
-                        collapsibleTabs(reveal: reveal)
-                            .ignoresSafeArea(.container, edges: .bottom)
+                CollapsiblePanelTabs(
+                    tabs: panelTabItems,
+                    selection: selectedTab,
+                    panelState: panelState,
+                    portraitHeight: portraitHeight,
+                    tracksVisibleHeight: appState.selectedCountryCode != nil,
+                    onVisibleHeightChange: { liveCompactPanelHeight = $0 }
+                ) { tab in
+                    selectedTab = tab
+                    if panelState == .low {
+                        withAnimation(.smooth(duration: 0.25)) { panelState = .medium }
                     }
-                    .background {
-                        ZStack {
-                            Color.clear
-                                .glassEffect(.regular, in: .capsule)
-                                .opacity(1 - reveal)
-                            Rectangle().fill(.thinMaterial)
-                                .overlay { sheetSolidBackground.opacity(solid) }
-                                .opacity(reveal)
-                        }
-                        .ignoresSafeArea()
-                        .allowsHitTesting(false)
-                    }
+                } header: {
+                    sheetHeader(dicePreview: .medium)
+                        .environment(appState)
+                        .environment(profileStore)
+                        .environment(friendStore)
+                } content: { tab in
+                    tabRoot(tab)
+                        .scrollEdgeEffectStyle(.soft, for: .vertical)
+                        .environment(appState)
+                        .environment(profileStore)
+                        .environment(friendStore)
                 }
+                .ignoresSafeArea(.container, edges: .all)
             } else {
                 VStack(spacing: 0) {
                     sheetHeader()
@@ -263,11 +239,6 @@ struct ContentView: View {
 
     private func collapsibleSheet(portraitHeight: CGFloat) -> some View {
         panelBody(sideStrip: false, portraitHeight: portraitHeight)
-            .onGeometryChange(for: CGFloat?.self) { [tracksCountryCard = appState.selectedCountryCode != nil] proxy in
-                tracksCountryCard ? proxy.size.height : nil
-            } action: { height in
-                if let height { compactPanelHeight = height }
-            }
             .presentationDetents(PanelState.detents(layout: .collapsible), selection: detentBinding(layout: .collapsible))
             .presentationCornerRadius(sheetCornerRadius)
             .presentationBackgroundInteraction(.enabled(upThrough: PanelState.medium.presentationDetent(layout: .collapsible)))
@@ -284,16 +255,28 @@ struct ContentView: View {
             let legacyLayout: PanelState.SheetLayout = sideStrip ? .sideStrip : .standard
 
             CountryMapView(onGeometryLoaded: { isMapLoading = false }, onCountryTapped: {
-                withAnimation(.smooth(duration: 0.25)) { panelState = .low }
+                if isCollapsible {
+                    if panelState == .high {
+                        withAnimation(.smooth(duration: 0.25)) { panelState = .medium }
+                    }
+                } else {
+                    withAnimation(.smooth(duration: 0.25)) { panelState = .low }
+                }
             })
                 .ignoresSafeArea()
                 .overlay(alignment: .top) {
                     if isMapLoading {
-                        ProgressView("Loading…")
-                            .padding(12)
-                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
-                            .padding(.top, 16)
-                            .allowsHitTesting(false)
+                        HStack(spacing: 8) {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text("Loading…")
+                                .font(.subheadline.weight(.medium))
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .glassEffect(.regular, in: .capsule)
+                        .padding(.top, 16)
+                        .allowsHitTesting(false)
                     }
                 }
                 .overlay(alignment: .bottomLeading) {
@@ -310,7 +293,7 @@ struct ContentView: View {
                             .padding(
                                 .bottom,
                                 isCollapsible
-                                    ? max(compactPanelHeight, PanelState.compactLowHeight) + 12
+                                    ? collapsibleCardBottomPadding
                                     : (sideStrip ? PanelState.sideStripPreviewHeight + 20 : 294)
                             )
                             .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -343,6 +326,9 @@ struct ContentView: View {
                     showIncomingCard(friendStore.incomingCardURL)
                 }
         }
+        .onChange(of: appState.selectedCountryCode) { _, code in
+            if code == nil { liveCompactPanelHeight = nil }
+        }
         .onChange(of: friendStore.incomingCardURL) { _, url in
             showIncomingCard(url)
         }
@@ -355,6 +341,14 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in
             appState.refreshVisaValidity()
         }
+    }
+
+    private var collapsibleCardBottomPadding: CGFloat {
+        let fallbackHeight: CGFloat = switch panelState {
+        case .low: PanelState.compactLowHeight
+        case .medium, .high: PanelState.compactMediumHeight
+        }
+        return max(liveCompactPanelHeight ?? fallbackHeight, PanelState.compactLowHeight) + 12
     }
 
     private func countryDetailCard(code: String, country: Country) -> some View {
@@ -405,13 +399,22 @@ struct ContentView: View {
     private func iPadFloatingPanel(currentHeight: CGFloat, availableHeight: CGFloat) -> some View {
         VStack(spacing: 0) {
             iPadDragHandle(availableHeight: availableHeight)
-            panelContent()
+            panelBody(sideStrip: false)
         }
         .frame(width: regularPanelWidth, height: currentHeight)
-        .background(sheetSolidBackground)
+        .background {
+            Rectangle().fill(.thinMaterial)
+                .overlay {
+                    sheetSolidBackground.opacity(panelState == .high ? 1 : 0)
+                }
+        }
         .environment(\.horizontalSizeClass, .compact)
         .clipShape(RoundedRectangle(cornerRadius: regularPanelCornerRadius, style: .continuous))
-        .shadow(color: .black.opacity(0.25), radius: 20, x: 0, y: 8)
+        .overlay(
+            RoundedRectangle(cornerRadius: regularPanelCornerRadius, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+        )
+        .shadow(color: .black.opacity(0.18), radius: 16, x: 0, y: 6)
     }
 
     @ViewBuilder
