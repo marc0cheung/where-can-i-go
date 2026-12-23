@@ -254,15 +254,21 @@ struct ContentView: View {
             let isCollapsible = usesCollapsibleSheet(proxy)
             let legacyLayout: PanelState.SheetLayout = sideStrip ? .sideStrip : .standard
 
-            CountryMapView(onGeometryLoaded: { isMapLoading = false }, onCountryTapped: {
-                if isCollapsible {
-                    if panelState == .high {
-                        withAnimation(.smooth(duration: 0.25)) { panelState = .medium }
+            let mapBottomOcclusion = mapBottomOcclusionHeight(sideStrip: sideStrip, isCollapsible: isCollapsible)
+
+            CountryMapView(
+                bottomOcclusionHeight: mapBottomOcclusion,
+                onGeometryLoaded: { isMapLoading = false },
+                onCountryTapped: {
+                    if isCollapsible {
+                        if panelState == .high {
+                            withAnimation(.smooth(duration: 0.25)) { panelState = .medium }
+                        }
+                    } else {
+                        withAnimation(.smooth(duration: 0.25)) { panelState = .low }
                     }
-                } else {
-                    withAnimation(.smooth(duration: 0.25)) { panelState = .low }
                 }
-            })
+            )
                 .ignoresSafeArea()
                 .overlay(alignment: .top) {
                     if isMapLoading {
@@ -341,6 +347,16 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in
             appState.refreshVisaValidity()
         }
+    }
+
+    private func mapBottomOcclusionHeight(sideStrip: Bool, isCollapsible: Bool) -> CGFloat {
+        if isRegularWidth { return 0 }
+        if isCollapsible {
+            return panelState == .low
+                ? PanelState.compactLowHeight + 112
+                : PanelState.compactMediumHeight + 112
+        }
+        return sideStrip ? PanelState.sideStripPreviewHeight + 120 : 274 + 112
     }
 
     private var collapsibleCardBottomPadding: CGFloat {

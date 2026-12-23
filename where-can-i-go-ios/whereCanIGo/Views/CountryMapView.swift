@@ -2,15 +2,102 @@ import MapKit
 import OSLog
 import SwiftUI
 
+nonisolated enum CountryCameraFraming {
+    private static let earthRadiusMeters: Double = 6_371_000.0
+    private static let tanHalfVerticalFOV: Double = tan(15.5 * .pi / 180.0)
+    private static let metersPerDegreeLatitude: Double = 111_320.0
+    static let minDistance: Double = 2_200_000.0
+    static let maxDistance: Double = 28_000_000.0
+
+    /// Exact Earth central angle (radians) subtended from camera nadir to a point at
+    /// `screenHeightFraction` of full screen height from center.
+    static func centralAngle(distance: Double, screenHeightFraction: Double) -> Double {
+        let alpha = atan(2.0 * abs(screenHeightFraction) * tanHalfVerticalFOV)
+        let s = ((earthRadiusMeters + distance) / earthRadiusMeters) * sin(alpha)
+        if s >= 1.0 {
+            return .pi / 2.0 - alpha
+        }
+        return asin(s) - alpha
+    }
+
+    /// Solves the inverse spherical camera equation for distance `d` so `meters` fills
+    /// `fillRatio` of `availableFractionOfFullHeight` of the full screen height.
+    static func distanceForSpan(meters: Double, availableFractionOfFullHeight: Double, fillRatio: Double) -> Double {
+        let halfArc = min((meters / 2.0) / earthRadiusMeters, 55.0 * .pi / 180.0)
+        let f = 0.5 * availableFractionOfFullHeight * fillRatio
+        let alpha = atan(2.0 * f * tanHalfVerticalFOV)
+        guard alpha > 1e-9 else { return maxDistance }
+        let d = earthRadiusMeters * (sin(halfArc + alpha) / sin(alpha) - 1.0)
+        return max(0.0, d)
+    }
+
+    static func framing(
+        for rect: MKMapRect,
+        viewportSize: CGSize,
+        safeAreaInsets: UIEdgeInsets,
+        bottomOcclusion: CGFloat,
+        isLandscapeOrRegular: Bool
+    ) -> (targetCoordinate: CLLocationCoordinate2D, cameraCenterLat: Double, distance: Double) {
+        let northLat = MKMapPoint(x: rect.midX, y: rect.minY).coordinate.latitude
+        let southLat = MKMapPoint(x: rect.midX, y: rect.maxY).coordinate.latitude
+        let westLon = MKMapPoint(x: rect.minX, y: rect.midY).coordinate.longitude
+        let eastLon = MKMapPoint(x: rect.maxX, y: rect.midY).coordinate.longitude
+        let midLat = (northLat + southLat) / 2.0
+        let midLon = (westLon + eastLon) / 2.0
+
+        let heightMeters = abs(northLat - southLat) * metersPerDegreeLatitude
+        let widthMeters = abs(eastLon - westLon) * metersPerDegreeLatitude * max(cos(midLat * .pi / 180.0), 0.15)
+
+        let fullHeight = viewportSize.height > 0 ? Double(viewportSize.height) : 852.0
+        let fullWidth = viewportSize.width > 0 ? Double(viewportSize.width) : 393.0
+        let topInset = Double(safeAreaInsets.top) + 12.0
+        let bottomInset = isLandscapeOrRegular
+            ? (Double(safeAreaInsets.bottom) + 24.0)
+            : (Double(safeAreaInsets.bottom) + Double(bottomOcclusion))
+        let visibleHeight = max(120.0, fullHeight - topInset - bottomInset)
+        let visibleWidth = max(120.0, fullWidth - 32.0)
+
+        let dHeight = distanceForSpan(
+            meters: heightMeters,
+            availableFractionOfFullHeight: visibleHeight / fullHeight,
+            fillRatio: 0.72
+        )
+        let dWidth = distanceForSpan(
+            meters: widthMeters,
+            availableFractionOfFullHeight: visibleWidth / fullHeight,
+            fillRatio: 0.78
+        )
+        let distance = min(max(max(dHeight, dWidth), minDistance), maxDistance)
+
+        let latOffset: Double
+        if isLandscapeOrRegular {
+            latOffset = 0.0
+        } else {
+            let visibleCenterY = topInset + visibleHeight * 0.53
+            let shiftUpFraction = (fullHeight * 0.5 - visibleCenterY) / fullHeight
+            let sign = shiftUpFraction >= 0 ? 1.0 : -1.0
+            latOffset = -centralAngle(distance: distance, screenHeightFraction: shiftUpFraction) * (180.0 / .pi) * sign
+        }
+        let cameraCenterLat = min(max(midLat + latOffset, -75.0), 75.0)
+
+        return (
+            targetCoordinate: CLLocationCoordinate2D(latitude: midLat, longitude: midLon),
+            cameraCenterLat: cameraCenterLat,
+            distance: distance
+        )
+    }
+}
+
 /// MapKit-backed choropleth of the world. Each country polygon is filled with the
 /// color of the matching `VisaCategory` for the currently-selected passport.
 struct CountryMapView: UIViewRepresentable {
     @Environment(AppState.self) var appState
+    var bottomOcclusionHeight: CGFloat = 0
     var onGeometryLoaded: () -> Void = {}
     var onCountryTapped: () -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(appState: appState, onGeometryLoaded: onGeometryLoaded)
+        Coordinator(appState: appState, bottomOcclusionHeight: bottomOcclusionHeight, onGeometryLoaded: onGeometryLoaded)
     }
 
     func makeUIView(context: Context) -> MKMapView {
@@ -46,6 +133,7 @@ struct CountryMapView: UIViewRepresentable {
 
     func updateUIView(_ uiView: MKMapView, context: Context) {
         context.coordinator.appState = appState
+        context.coordinator.bottomOcclusionHeight = bottomOcclusionHeight
         context.coordinator.onGeometryLoaded = onGeometryLoaded
         context.coordinator.onCountryTapped = onCountryTapped
         context.coordinator.refreshOverlayColors(on: uiView)
@@ -62,6 +150,7 @@ struct CountryMapView: UIViewRepresentable {
     final class Coordinator: NSObject, MKMapViewDelegate, UIGestureRecognizerDelegate {
         private static let logger = Logger(subsystem: "com.marcocheung.whereCanIGo", category: "CountryMap")
         var appState: AppState
+        var bottomOcclusionHeight: CGFloat
         var onGeometryLoaded: () -> Void
         var onCountryTapped: () -> Void = {}
         private var geometryTask: Task<Void, Never>?
@@ -129,20 +218,16 @@ struct CountryMapView: UIViewRepresentable {
         private var spinStartDistance: Double = 35_000_000
         private var spinStartPitch: CGFloat = 0
         private var spinStartHeading: CLLocationDirection = 0
-        private var spinEndDistance: Double = 12_000_000
+        private var spinEndDistance: Double = CountryCameraFraming.maxDistance
         private var spinTotalLonTravel: Double = 0
         private var spinTargetCode: String = ""
         private var spinEndCameraLat: Double = 20
         private weak var spinMapView: MKMapView?
         private var savedInteractionEnabled = true
 
-        private let spinMinEndDistance: Double = 2_500_000
-        private let spinMaxEndDistance: Double = 12_000_000
-        private let spinDistancePerCountrySize: Double = 4.0
-        private let spinPortraitLatOffset: Double = -18.0
-
-        init(appState: AppState, onGeometryLoaded: @escaping () -> Void) {
+        init(appState: AppState, bottomOcclusionHeight: CGFloat, onGeometryLoaded: @escaping () -> Void) {
             self.appState = appState
+            self.bottomOcclusionHeight = bottomOcclusionHeight
             self.onGeometryLoaded = onGeometryLoaded
             super.init()
             memoryWarningObserver = NotificationCenter.default.addObserver(
@@ -231,11 +316,27 @@ struct CountryMapView: UIViewRepresentable {
             metaByISO[isoCode]?.center
         }
 
-        private func preferredCameraDistance(for isoCode: String) -> Double {
-            guard let rect = metaByISO[isoCode]?.mainBoundingRect else { return spinMaxEndDistance }
-            let latitude = MKMapPoint(x: rect.midX, y: rect.midY).coordinate.latitude
-            let sizeMeters = max(rect.width, rect.height) * MKMetersPerMapPointAtLatitude(latitude)
-            return min(max(sizeMeters * spinDistancePerCountrySize, spinMinEndDistance), spinMaxEndDistance)
+        /// Builds a framing rect starting from the country's main polygon and unioning
+        /// nearby sibling polygons (e.g., Japan/NZ/Italy/Indonesia archipelagos) while
+        /// rejecting far-flung overseas territories and antimeridian wraparound.
+        private func framingRect(for isoCode: String) -> MKMapRect? {
+            guard let mainRect = metaByISO[isoCode]?.mainBoundingRect else { return nil }
+            let maxGap = min(max(mainRect.width, mainRect.height) * 0.65, CountryGeometry.mapPoints(fromDegrees: 8.0))
+            let maxTotalWidth = CountryGeometry.mapPoints(fromDegrees: 140.0)
+            var combined = mainRect
+            if let overlays = levelOverlaysByISO[currentLevel]?[isoCode] {
+                for overlay in overlays {
+                    for polygon in Self.polygons(of: overlay) {
+                        let rect = polygon.boundingMapRect
+                        guard combined.insetBy(dx: -maxGap, dy: -maxGap).intersects(rect) else { continue }
+                        let candidate = combined.union(rect)
+                        if candidate.width <= maxTotalWidth {
+                            combined = candidate
+                        }
+                    }
+                }
+            }
+            return combined
         }
 
         // MARK: - Dice spin animation
@@ -245,8 +346,10 @@ struct CountryMapView: UIViewRepresentable {
             if let target {
                 guard target != lastDiceSpinTarget else { return }
                 lastDiceSpinTarget = target
-                if let coordinate = centroid(for: target) {
-                    startSpinAnimation(to: coordinate, targetCode: target, in: mapView)
+                if let rect = framingRect(for: target) {
+                    startSpinAnimation(toRect: rect, targetCode: target, in: mapView)
+                } else if let coordinate = centroid(for: target) {
+                    startSpinAnimation(toCoordinate: coordinate, targetCode: target, in: mapView)
                 } else {
                     // Never mutate @Observable state synchronously inside updateUIView.
                     Task { @MainActor [weak self, weak mapView] in
@@ -266,7 +369,42 @@ struct CountryMapView: UIViewRepresentable {
             }
         }
 
-        private func startSpinAnimation(to coordinate: CLLocationCoordinate2D,
+        private func startSpinAnimation(toRect rect: MKMapRect,
+                                        targetCode: String,
+                                        in mapView: MKMapView) {
+            let isLandscape = mapView.bounds.width > mapView.bounds.height && mapView.bounds.width > 500
+            let isRegularWidth = mapView.traitCollection.horizontalSizeClass == .regular
+            let framing = CountryCameraFraming.framing(
+                for: rect,
+                viewportSize: mapView.bounds.size,
+                safeAreaInsets: mapView.safeAreaInsets,
+                bottomOcclusion: bottomOcclusionHeight,
+                isLandscapeOrRegular: isLandscape || isRegularWidth
+            )
+            startSpinAnimation(
+                toCoordinate: framing.targetCoordinate,
+                cameraCenterLat: framing.cameraCenterLat,
+                endDistance: framing.distance,
+                targetCode: targetCode,
+                in: mapView
+            )
+        }
+
+        private func startSpinAnimation(toCoordinate coordinate: CLLocationCoordinate2D,
+                                        targetCode: String,
+                                        in mapView: MKMapView) {
+            startSpinAnimation(
+                toCoordinate: coordinate,
+                cameraCenterLat: min(max(coordinate.latitude, -75), 75),
+                endDistance: CountryCameraFraming.minDistance,
+                targetCode: targetCode,
+                in: mapView
+            )
+        }
+
+        private func startSpinAnimation(toCoordinate coordinate: CLLocationCoordinate2D,
+                                        cameraCenterLat: Double,
+                                        endDistance: Double,
                                         targetCode: String,
                                         in mapView: MKMapView) {
             cancelSpin(restoreInteraction: true)
@@ -278,15 +416,8 @@ struct CountryMapView: UIViewRepresentable {
             spinStartDistance = cam.centerCoordinateDistance
             spinStartPitch = cam.pitch
             spinStartHeading = cam.heading
-            spinEndDistance = preferredCameraDistance(for: targetCode)
-
-            // Offset southward only on portrait compact screens where the detail card sits at the bottom.
-            let isLandscape = mapView.bounds.width > mapView.bounds.height && mapView.bounds.width > 500
-            let isRegularWidth = mapView.traitCollection.horizontalSizeClass == .regular
-            let effectiveLatOffset = (isLandscape || isRegularWidth)
-                ? 0
-                : spinPortraitLatOffset * spinEndDistance / spinMaxEndDistance
-            spinEndCameraLat = min(max(coordinate.latitude + effectiveLatOffset, -75), 75)
+            spinEndDistance = endDistance
+            spinEndCameraLat = cameraCenterLat
             spinTargetCode = targetCode
             spinMapView = mapView
             savedInteractionEnabled = mapView.isUserInteractionEnabled
