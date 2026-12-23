@@ -5,8 +5,14 @@ struct OverviewTab: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.panelSheetLayoutState) private var panelSheetLayoutState
     var onLocate: (String) -> Void
+    private static let expandStatsThreshold: CGFloat = 410
+    private static let collapseStatsThreshold: CGFloat = 355
+
     @State private var search: String = ""
     @State private var isCompactHeight = false
+    @State private var didMeasureHeight = false
+    @State private var statViewportWidth: CGFloat = 0
+    @State private var statsScrollPosition = ScrollPosition(edge: .leading)
     @State private var countryBeingEdited: Country?
     @State private var wishlistCountry: Country?
     @State private var plansCountry: Country?
@@ -27,37 +33,38 @@ struct OverviewTab: View {
 
         List {
             VStack(spacing: 16) {
-                Group {
-                    if usesCompactStats {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 10) {
-                                categoryStat(value: counts.visaFree, label: "Visa Free", category: .visaFree)
-                                categoryStat(value: counts.visaOnArrival, label: "Visa on Arrival", category: .visaOnArrival)
-                                categoryStat(value: counts.eta, label: "ETA", category: .eta)
-                                categoryStat(value: counts.myVisa, label: "My Visas", category: .myVisa)
-                                accessibleStat(total: counts.totalAccessible)
-                            }
-                            .padding(.horizontal)
-                            .padding(.vertical, 8)
-                        }
-                        .transition(.identity)
-                    } else {
-                        VStack(spacing: 10) {
-                            HStack(spacing: 10) {
-                                categoryStat(value: counts.visaFree, label: "Visa Free", category: .visaFree, width: .flexible)
-                                categoryStat(value: counts.visaOnArrival, label: "Visa on Arrival", category: .visaOnArrival, width: .flexible)
-                                categoryStat(value: counts.eta, label: "ETA", category: .eta, width: .flexible)
-                            }
-                            HStack(spacing: 10) {
-                                categoryStat(value: counts.myVisa, label: "My Visas", category: .myVisa, width: .flexible)
-                                accessibleStat(total: counts.totalAccessible, width: .flexible)
-                            }
-                        }
-                        .padding(.horizontal)
-                        .transition(.identity)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    StatCardsLayout(
+                        isCompact: usesCompactStats,
+                        viewportWidth: statViewportWidth
+                    ) {
+                        categoryStat(value: counts.visaFree, label: "Visa Free", category: .visaFree)
+                            .zIndex(1)
+                        categoryStat(value: counts.visaOnArrival, label: "Visa on Arrival", category: .visaOnArrival)
+                            .zIndex(1)
+                        categoryStat(value: counts.eta, label: "ETA", category: .eta)
+                            .zIndex(1)
+                        categoryStat(value: counts.myVisa, label: "My Visas", category: .myVisa)
+                            .zIndex(0)
+                        accessibleStat(total: counts.totalAccessible)
+                            .zIndex(0)
                     }
                 }
-                .transaction { $0.animation = nil }
+                .scrollPosition($statsScrollPosition)
+                .scrollDisabled(!usesCompactStats)
+                .clipped()
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                    if abs(width - statViewportWidth) > 0.5 {
+                        statViewportWidth = width
+                    }
+                }
+                .onChange(of: usesCompactStats) { _, compact in
+                    if !compact {
+                        withAnimation(reduceMotion ? nil : .spring(duration: 0.38, bounce: 0.08)) {
+                            statsScrollPosition.scrollTo(edge: .leading)
+                        }
+                    }
+                }
 
                 CapsuleSearchField(text: $search)
                     .padding(.horizontal)
@@ -180,14 +187,25 @@ struct OverviewTab: View {
             }
         }
         .cardListStyle()
-        .animation(nil, value: usesCompactStats)
-        .onGeometryChange(for: Bool.self) { proxy in
-            proxy.size.height < 430
-        } action: { compact in
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction) {
-                isCompactHeight = compact
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.height
+        } action: { height in
+            guard panelSheetLayoutState == nil else { return }
+            if !didMeasureHeight {
+                didMeasureHeight = true
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    isCompactHeight = height < Self.expandStatsThreshold
+                }
+            } else if isCompactHeight && height >= Self.expandStatsThreshold {
+                withAnimation(reduceMotion ? nil : .spring(duration: 0.38, bounce: 0.08)) {
+                    isCompactHeight = false
+                }
+            } else if !isCompactHeight && height <= Self.collapseStatsThreshold {
+                withAnimation(reduceMotion ? nil : .spring(duration: 0.38, bounce: 0.08)) {
+                    isCompactHeight = true
+                }
             }
         }
         .sheet(item: $countryBeingEdited) { country in
@@ -338,23 +356,23 @@ struct OverviewTab: View {
         )
     }
 
-    private func categoryStat(value: Int, label: LocalizedStringResource, category: VisaCategory, width: StatCard.WidthMode = .fixed(152)) -> some View {
+    private func categoryStat(value: Int, label: LocalizedStringResource, category: VisaCategory) -> some View {
         let selection = setMembershipBinding($selectedCategories, element: category)
         return Button {
             selection.wrappedValue.toggle()
         } label: {
-            StatCard(value: value, label: label, color: category.color, width: width, isSelected: selection.wrappedValue)
+            StatCard(value: value, label: label, color: category.color, isSelected: selection.wrappedValue)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selection.wrappedValue ? .isSelected : [])
     }
 
-    private func accessibleStat(total: Int, width: StatCard.WidthMode = .fixed(152)) -> some View {
+    private func accessibleStat(total: Int) -> some View {
         let isSelected = selectedCategories == accessibleCategories
         return Button {
             selectedCategories = isSelected ? [] : accessibleCategories
         } label: {
-            StatCard(value: total, label: "Total Accessible", color: .primary, width: width, isSelected: isSelected, isNeutral: true)
+            StatCard(value: total, label: "Total Accessible", color: .primary, isSelected: isSelected, isNeutral: true)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -398,17 +416,77 @@ private enum OverviewVisitStatus: String, CaseIterable {
     }
 }
 
-private struct StatCard: View {
-    enum WidthMode {
-        case fixed(CGFloat)
-        case flexible
+private struct StatCardsLayout: Layout {
+    var isCompact: Bool
+    var viewportWidth: CGFloat
+    var horizontalPadding: CGFloat = 16
+    var spacing: CGFloat = 10
+    var compactCardWidth: CGFloat = 152
+    var verticalPadding: CGFloat = 4
+
+    private func measuredRowHeight(subviews: Subviews, innerWidth: CGFloat) -> CGFloat {
+        let sampleWidth = min(compactCardWidth, max(80, (innerWidth - spacing * 2) / 3))
+        let proposal = ProposedViewSize(width: sampleWidth, height: nil)
+        let maxHeight = subviews.reduce(CGFloat(0)) { current, subview in
+            max(current, subview.sizeThatFits(proposal).height)
+        }
+        return max(88, maxHeight)
     }
 
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let w = viewportWidth > 0 ? viewportWidth : (proposal.width ?? 393)
+        let innerWidth = max(1, w - horizontalPadding * 2)
+        let rowH = measuredRowHeight(subviews: subviews, innerWidth: innerWidth)
+        if isCompact {
+            let count = CGFloat(subviews.count)
+            let gaps = CGFloat(max(0, subviews.count - 1)) * spacing
+            return CGSize(
+                width: horizontalPadding * 2 + count * compactCardWidth + gaps,
+                height: rowH + verticalPadding * 2
+            )
+        }
+        return CGSize(
+            width: w,
+            height: rowH * 2 + spacing + verticalPadding * 2
+        )
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let w = viewportWidth > 0 ? viewportWidth : bounds.width
+        let innerWidth = max(1, w - horizontalPadding * 2)
+        let rowH = measuredRowHeight(subviews: subviews, innerWidth: innerWidth)
+        let y0 = bounds.minY + verticalPadding
+
+        if isCompact {
+            let cardProposal = ProposedViewSize(width: compactCardWidth, height: rowH)
+            for (index, subview) in subviews.enumerated() {
+                let x = bounds.minX + horizontalPadding + CGFloat(index) * (compactCardWidth + spacing)
+                subview.place(at: CGPoint(x: x, y: y0), anchor: .topLeading, proposal: cardProposal)
+            }
+        } else {
+            let w3 = (innerWidth - spacing * 2) / 3
+            let w2 = (innerWidth - spacing) / 2
+            let row1Proposal = ProposedViewSize(width: w3, height: rowH)
+            let row2Proposal = ProposedViewSize(width: w2, height: rowH)
+            for (index, subview) in subviews.enumerated() {
+                if index < 3 {
+                    let x = bounds.minX + horizontalPadding + CGFloat(index) * (w3 + spacing)
+                    subview.place(at: CGPoint(x: x, y: y0), anchor: .topLeading, proposal: row1Proposal)
+                } else {
+                    let col = index - 3
+                    let x = bounds.minX + horizontalPadding + CGFloat(col) * (w2 + spacing)
+                    subview.place(at: CGPoint(x: x, y: y0 + rowH + spacing), anchor: .topLeading, proposal: row2Proposal)
+                }
+            }
+        }
+    }
+}
+
+private struct StatCard: View {
     @Environment(\.colorScheme) private var colorScheme
     let value: Int
     let label: LocalizedStringResource
     let color: Color
-    var width: WidthMode = .fixed(152)
     var isSelected = false
     var isNeutral = false
 
@@ -429,9 +507,11 @@ private struct StatCard: View {
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .padding(.horizontal, 6)
         }
-        .frame(maxWidth: fixedWidth == nil ? .infinity : nil)
-        .frame(width: fixedWidth)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.vertical, 16)
         .background(.thinMaterial, in: shape)
         .background(
@@ -450,13 +530,6 @@ private struct StatCard: View {
                     .foregroundStyle(borderColor)
                     .padding(6)
             }
-        }
-    }
-
-    private var fixedWidth: CGFloat? {
-        switch width {
-        case .fixed(let value): return value
-        case .flexible: return nil
         }
     }
 }

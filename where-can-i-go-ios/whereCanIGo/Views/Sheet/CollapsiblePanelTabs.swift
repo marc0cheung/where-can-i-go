@@ -62,6 +62,9 @@ struct CollapsiblePanelTabs<Header: View, Content: View>: UIViewControllerRepres
 }
 
 final class CollapsibleSheetViewController<Header: View, Content: View>: UIViewController, UITabBarControllerDelegate {
+    private let expandStatsThreshold: CGFloat = 410
+    private let collapseStatsThreshold: CGFloat = 355
+
     private let layoutState = PanelSheetLayoutState()
     private let headerBuilder: () -> Header
     private var contentBuilder: (PanelTab) -> Content
@@ -437,7 +440,7 @@ final class CollapsibleSheetViewController<Header: View, Content: View>: UIViewC
             if settledFrameCount >= 3 {
                 displayLink?.isPaused = true
                 if h <= PanelState.compactLowHeight + 1 {
-                    setCompactStats(true)
+                    setCompactStats(true, animated: false)
                 }
             }
         } else {
@@ -513,7 +516,15 @@ final class CollapsibleSheetViewController<Header: View, Content: View>: UIViewC
         // Avoid flipping OverviewTab's stat layout mid-collapse when heading to .low.
         let isCollapsingToLow = panelState == .low && visibleHeight > lowHeight + 1
         if !isCollapsingToLow {
-            setCompactStats(visibleHeight < 430)
+            if let currentlyCompact = layoutState.compactStatsOverride {
+                if currentlyCompact && visibleHeight >= expandStatsThreshold {
+                    setCompactStats(false, animated: true)
+                } else if !currentlyCompact && visibleHeight <= collapseStatsThreshold {
+                    setCompactStats(true, animated: true)
+                }
+            } else {
+                setCompactStats(visibleHeight < expandStatsThreshold, animated: false)
+            }
         }
 
         if tracksVisibleHeight {
@@ -534,12 +545,18 @@ final class CollapsibleSheetViewController<Header: View, Content: View>: UIViewC
         }
     }
 
-    private func setCompactStats(_ compact: Bool) {
+    private func setCompactStats(_ compact: Bool, animated: Bool) {
         guard layoutState.compactStatsOverride != compact else { return }
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
-            layoutState.compactStatsOverride = compact
+        if animated && !UIAccessibility.isReduceMotionEnabled {
+            withAnimation(.spring(duration: 0.38, bounce: 0.08)) {
+                layoutState.compactStatsOverride = compact
+            }
+        } else {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                layoutState.compactStatsOverride = compact
+            }
         }
     }
 }
