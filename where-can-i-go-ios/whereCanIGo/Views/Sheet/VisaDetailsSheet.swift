@@ -16,8 +16,10 @@ struct VisaDetailsSheet: View {
     @State private var attachmentDraft: VisaAttachmentDraftState
     @State private var didConfirm = false
     @State private var errorMessage: String?
+    @State private var pendingDeletion: RecordDeletion?
 
-    let isDraftMode: Bool
+    let isEditing: Bool
+    let onDelete: (() throws -> Void)?
     let onDone: (Country?, String, String, Date?, Date?, String, [String], VisaCoverage) throws -> Void
 
     init(country: Country?,
@@ -29,7 +31,8 @@ struct VisaDetailsSheet: View {
          effectiveDate: Date?,
          notes: String,
          coverage: VisaCoverage,
-         isDraftMode: Bool = false,
+         isEditing: Bool = false,
+         onDelete: (() throws -> Void)? = nil,
          onDone: @escaping (Country?, String, String, Date?, Date?, String, [String], VisaCoverage) throws -> Void) {
         _draftCountry = State(initialValue: country)
         _draftVisaType = State(initialValue: visaType)
@@ -43,8 +46,13 @@ struct VisaDetailsSheet: View {
             visaID: visaID,
             existingFileNames: attachmentFileNames
         ))
-        self.isDraftMode = isDraftMode
+        self.isEditing = isEditing
+        self.onDelete = onDelete
         self.onDone = onDone
+    }
+
+    private var titleKey: LocalizedStringKey {
+        isEditing ? "Edit Visa" : "Add Visa"
     }
 
     var body: some View {
@@ -110,10 +118,29 @@ struct VisaDetailsSheet: View {
                 } header: {
                     FormSectionLabel("ATTACHMENTS (OPTIONAL)")
                 }
+
+                if isEditing, let onDelete {
+                    Section {
+                        Button("Delete Visa", role: .destructive) {
+                            let countryName = draftCountry?.localizedName() ?? ""
+                            pendingDeletion = .visa(
+                                country: countryName,
+                                type: draftVisaType.trimmingCharacters(in: .whitespacesAndNewlines)
+                            ) {
+                                try onDelete()
+                                attachmentDraft.rollback()
+                                didConfirm = true
+                                dismiss()
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                }
             }
             .scrollDismissesKeyboard(.interactively)
-            .navigationTitle("Visa Details")
-            .centeredNavigationTitle("Visa Details")
+            .navigationTitle(titleKey)
+            .centeredNavigationTitle(titleKey)
+            .recordDeletionConfirmation($pendingDeletion)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button(role: .cancel) {
@@ -141,6 +168,7 @@ struct VisaDetailsSheet: View {
                             errorMessage = error.localizedDescription
                         }
                     }
+                    .accessibilityLabel(Text("Save"))
                     .disabled(!canDone || attachmentDraft.isImporting)
                 }
             }

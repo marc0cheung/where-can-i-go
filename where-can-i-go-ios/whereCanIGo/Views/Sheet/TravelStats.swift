@@ -122,6 +122,7 @@ struct TravelCompactCard: View {
     let tripLabel: LocalizedStringResource
     let flags: [String]
     let continentCount: Int
+    var leftMiniLabel: LocalizedStringResource = "Continents"
     let days: String
     let daysLabel: LocalizedStringResource
     var showsChevron = false
@@ -147,29 +148,35 @@ struct TravelCompactCard: View {
                 }
             }
 
-            if !flags.isEmpty {
-                ViewThatFits(in: .horizontal) {
-                    ForEach([12, 8, 4, 1], id: \.self) { limit in
-                        HStack(spacing: 2) {
-                            ForEach(Array(flags.prefix(limit).enumerated()), id: \.offset) { _, flag in
-                                Text(flag).font(.body)
+            Group {
+                if flags.isEmpty {
+                    Text("🏳️")
+                        .font(.body)
+                        .hidden()
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        ForEach([12, 8, 4, 1], id: \.self) { limit in
+                            HStack(spacing: 2) {
+                                ForEach(Array(flags.prefix(limit).enumerated()), id: \.offset) { _, flag in
+                                    Text(flag).font(.body)
+                                }
+                                if flags.count > limit {
+                                    Text("+\(flags.count - limit)")
+                                        .font(.caption2.weight(.bold))
+                                        .foregroundStyle(.white.opacity(0.8))
+                                }
                             }
-                            if flags.count > limit {
-                                Text("+\(flags.count - limit)")
-                                    .font(.caption2.weight(.bold))
-                                    .foregroundStyle(.white.opacity(0.8))
-                            }
+                            .fixedSize()
                         }
-                        .fixedSize()
                     }
                 }
-                .accessibilityHidden(true)
             }
+            .accessibilityHidden(true)
 
             Spacer(minLength: 0)
 
             HStack(spacing: 0) {
-                miniStat(continentCount.formatted(), "Continents")
+                miniStat(continentCount.formatted(), leftMiniLabel)
                 Divider().frame(height: 28).overlay(.white.opacity(0.25))
                 miniStat(days, daysLabel)
             }
