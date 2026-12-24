@@ -507,8 +507,8 @@ private struct StatCard: View {
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-                .lineLimit(2)
-                .minimumScaleFactor(0.7)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
                 .padding(.horizontal, 6)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

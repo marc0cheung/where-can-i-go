@@ -199,3 +199,9 @@ playground.xcworkspace
 ### Agent skills
 .agents/
 skills-lock.json
+
+### Web / PWA
+node_modules/
+where-can-i-go-web/dist/
+where-can-i-go-web/public/data/
+where-can-i-go-web/.vite/

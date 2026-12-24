@@ -24,6 +24,7 @@ struct ContentView: View {
     /// Height of the sheet header in side-strip mode, where it overlays the tab view.
     @State private var sideStripHeaderHeight: CGFloat = 0
     @State private var liveCompactPanelHeight: CGFloat? = nil
+    @State private var countryCardHeight: CGFloat = 0
 
     // Regular size class (iPad / wide window) floating-panel metrics.
     private let regularPanelWidth: CGFloat = 390
@@ -300,19 +301,40 @@ struct ContentView: View {
                        let code = appState.selectedCountryCode,
                        let country = appState.country(for: code) {
                         countryDetailCard(code: code, country: country)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                                countryCardHeight = $0
+                            }
                             .padding(
                                 .bottom,
-                                isCollapsible
-                                    ? collapsibleCardBottomPadding(
-                                        viewportHeight: proxy.size.height,
-                                        topSafeInset: proxy.safeAreaInsets.top
-                                    )
-                                    : (sideStrip ? PanelState.sideStripPreviewHeight + 20 : 294)
+                                compactSheetTopOffset(
+                                    sideStrip: sideStrip,
+                                    isCollapsible: isCollapsible,
+                                    viewportHeight: proxy.size.height,
+                                    topSafeInset: proxy.safeAreaInsets.top
+                                )
                             )
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                 }
+                .overlay(alignment: .bottomTrailing) {
+                    if isRegularWidth || panelState != .high {
+                        homeButton
+                            .padding(.trailing, sideStrip ? sideStripWidth + 16 : 16)
+                            .padding(
+                                .bottom,
+                                homeButtonBottomPadding(
+                                    sideStrip: sideStrip,
+                                    isCollapsible: isCollapsible,
+                                    viewportHeight: proxy.size.height,
+                                    topSafeInset: proxy.safeAreaInsets.top
+                                )
+                            )
+                            .transition(.opacity)
+                    }
+                }
                 .animation(.smooth(duration: 0.25), value: appState.selectedCountryCode)
+                .animation(.smooth(duration: 0.25), value: panelState)
+                .animation(.smooth(duration: 0.25), value: countryCardHeight)
                 // Visibility is derived from layout, not UIKit's dismissal write-back
                 // when a fold transition replaces the sheet with the floating panel.
                 .sheet(isPresented: .constant(!isRegularWidth && didConfigurePanel)) {
@@ -340,7 +362,10 @@ struct ContentView: View {
                 }
         }
         .onChange(of: appState.selectedCountryCode) { _, code in
-            if code == nil { liveCompactPanelHeight = nil }
+            if code == nil {
+                liveCompactPanelHeight = nil
+                countryCardHeight = 0
+            }
         }
         .onChange(of: friendStore.incomingCardURL) { _, url in
             showIncomingCard(url)
@@ -375,6 +400,52 @@ struct ContentView: View {
         // Keep the card below the top safe area / loading pill when dragging toward .high.
         let maxPadding = max(PanelState.compactLowHeight + 12, viewportHeight - topSafeInset - 160)
         return min(raw, maxPadding)
+    }
+
+    private func compactSheetTopOffset(sideStrip: Bool, isCollapsible: Bool, viewportHeight: CGFloat, topSafeInset: CGFloat) -> CGFloat {
+        isCollapsible
+            ? collapsibleCardBottomPadding(viewportHeight: viewportHeight, topSafeInset: topSafeInset)
+            : (sideStrip ? PanelState.sideStripPreviewHeight + 20 : 294)
+    }
+
+    private func homeButtonBottomPadding(sideStrip: Bool, isCollapsible: Bool, viewportHeight: CGFloat, topSafeInset: CGFloat) -> CGFloat {
+        if isRegularWidth { return regularPanelBottomInset }
+        let base = compactSheetTopOffset(
+            sideStrip: sideStrip,
+            isCollapsible: isCollapsible,
+            viewportHeight: viewportHeight,
+            topSafeInset: topSafeInset
+        )
+        if appState.selectedCountryCode != nil && countryCardHeight > 0 {
+            return base + countryCardHeight + 12
+        }
+        return base
+    }
+
+    private var homeButton: some View {
+        Button(action: goToPassportCountry) {
+            Image(systemName: "house.fill")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(.primary)
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .circle)
+        .disabled(appState.diceSpinTarget != nil)
+        .accessibilityLabel(Text("Go to passport country"))
+        .help(Text("Go to passport country"))
+    }
+
+    private func goToPassportCountry() {
+        guard appState.diceSpinTarget == nil else { return }
+        let passportCode = appState.data.passportCode
+        guard !passportCode.isEmpty else { return }
+        appState.selectedCountryCode = nil
+        appState.diceSpinTarget = passportCode
+        if panelState == .high {
+            withAnimation(.smooth(duration: 0.25)) { panelState = .medium }
+        }
     }
 
     private func countryDetailCard(code: String, country: Country) -> some View {

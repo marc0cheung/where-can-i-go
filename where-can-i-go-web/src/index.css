@@ -1,0 +1,136 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  color-scheme: light;
+  --wcig-visa-free: #296b6b;
+  --wcig-voa: #478c8c;
+  --wcig-eta: #619ead;
+  --wcig-my-visa: #8cb894;
+  --wcig-required: #d1d1d6;
+  --wcig-visited: #f59e0b;
+  --wcig-surface: rgba(255, 255, 255, 0.86);
+  --wcig-surface-solid: #ffffff;
+  --wcig-card: rgba(120, 120, 128, 0.09);
+  --wcig-card-hover: rgba(120, 120, 128, 0.16);
+  --wcig-border: rgba(15, 23, 42, 0.09);
+  --wcig-text: #0f172a;
+  --wcig-text-secondary: #64748b;
+}
+
+.dark {
+  color-scheme: dark;
+  --wcig-required: #48484a;
+  --wcig-surface: rgba(20, 24, 34, 0.84);
+  --wcig-surface-solid: #141822;
+  --wcig-card: rgba(255, 255, 255, 0.07);
+  --wcig-card-hover: rgba(255, 255, 255, 0.12);
+  --wcig-border: rgba(255, 255, 255, 0.1);
+  --wcig-text: #f1f5f9;
+  --wcig-text-secondary: #94a3b8;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background-color: #0b1120;
+  color: var(--wcig-text);
+  font-family:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI",
+    Roboto, "PingFang TC", "PingFang SC", "Noto Sans TC", "Noto Sans SC",
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.safe-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.panel-scroll {
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.glass-panel {
+  background-color: var(--wcig-surface);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  border: 1px solid var(--wcig-border);
+}
+
+.maplibregl-ctrl-attrib {
+  font-size: 10px !important;
+  opacity: 0.65;
+  background: rgba(255, 255, 255, 0.65) !important;
+  border-radius: 6px !important;
+}
+
+.dark .maplibregl-ctrl-attrib {
+  background: rgba(15, 23, 42, 0.65) !important;
+  color: #cbd5e1 !important;
+}
+
+.dark .maplibregl-ctrl-attrib a {
+  color: #cbd5e1 !important;
+}
+
+@media (max-width: 767px) {
+  .maplibregl-ctrl-bottom-right {
+    bottom: 122px !important;
+    right: 6px !important;
+  }
+  .maplibregl-ctrl-attrib-button {
+    transform: scale(0.85);
+  }
+}
+
+@keyframes spinDice {
+  0% {
+    transform: rotate(0deg) scale(1);
+  }
+  50% {
+    transform: rotate(180deg) scale(1.14);
+  }
+  100% {
+    transform: rotate(360deg) scale(1);
+  }
+}
+
+.animate-dice {
+  animation: spinDice 0.55s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+@keyframes fadeInUp {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.animate-fade-in-up {
+  animation: fadeInUp 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
