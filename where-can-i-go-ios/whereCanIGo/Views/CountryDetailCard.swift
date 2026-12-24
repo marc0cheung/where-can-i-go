@@ -1,5 +1,16 @@
 import SwiftUI
 
+extension Animation {
+    /// Country selection motion matching the smooth Liquid Glass transition.
+    static let countrySelection = Animation.smooth(duration: 0.25)
+}
+
+extension AnyTransition {
+    /// Short 12 pt fade-up so the card is readable on the first frames instead of
+    /// sliding in from the screen edge.
+    static let countryDetailCard = AnyTransition.opacity.combined(with: .offset(y: 12))
+}
+
 /// A compact floating card shown when the user taps a country on the map.
 struct CountryDetailCard: View {
     @Environment(AppState.self) private var appState

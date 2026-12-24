@@ -336,7 +336,7 @@ struct ContentView: View {
                                     topSafeInset: proxy.safeAreaInsets.top
                                 )
                             )
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                            .transition(.countryDetailCard)
                     }
                 }
                 .overlay(alignment: .bottomTrailing) {
@@ -357,7 +357,7 @@ struct ContentView: View {
                     }
                 }
                 .animation(
-                    isRegularWidth || reduceMotion ? nil : .smooth(duration: 0.25),
+                    isRegularWidth || reduceMotion ? nil : .countrySelection,
                     value: appState.selectedCountryCode
                 )
                 .animation(
@@ -365,7 +365,7 @@ struct ContentView: View {
                     value: panelState
                 )
                 .animation(
-                    isRegularWidth || reduceMotion ? nil : .smooth(duration: 0.25),
+                    isRegularWidth || reduceMotion ? nil : .countrySelection,
                     value: countryCardHeight
                 )
                 // Visibility is derived from layout, not UIKit's dismissal write-back
@@ -394,11 +394,9 @@ struct ContentView: View {
                     showIncomingCard(friendStore.incomingCardURL)
                 }
         }
-        .onChange(of: appState.selectedCountryCode) { oldCode, code in
+        .onChange(of: appState.selectedCountryCode) { _, code in
             if code == nil {
                 liveCompactPanelHeight = nil
-                countryCardHeight = 0
-            } else if oldCode != code {
                 countryCardHeight = 0
             }
         }
@@ -578,7 +576,7 @@ struct ContentView: View {
                 ) {
                     countryDetailCard(code: code, country: country)
                 }
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .transition(.countryDetailCard)
             }
         }
         // Total column width matches the card's built-in 16pt horizontal

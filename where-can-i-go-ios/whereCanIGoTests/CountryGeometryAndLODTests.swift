@@ -334,4 +334,249 @@ final class CountryGeometryAndLODTests: XCTestCase {
             XCTAssertFalse(text.contains("\r"), "Locale \(identifier) still contained CR: \(text)")
         }
     }
+
+    // MARK: - Screen-space selection projection, clipping & culling
+
+    func testSelectionCameraTopDownAndPitchedECEF() {
+        let viewport = CGSize(width: 393, height: 852)
+
+        let globeCamera = SelectionProjectionCamera(
+            centerCoordinate: CLLocationCoordinate2D(latitude: 0, longitude: 0),
+            centerCoordinateDistance: 30_000_000,
+            pitchDegrees: 0,
+            headingDegrees: 0,
+            viewportSize: viewport
+        )
+        XCTAssertLessThan(globeCamera.horizonThreshold, globeCamera.eyeEllipsoidScale)
+        XCTAssertGreaterThan(globeCamera.horizonAngle, 0)
+        XCTAssertLessThan(globeCamera.viewForward.x, -0.99)
+        XCTAssertGreaterThan(globeCamera.eye.x, 5.0)
+
+        let streetCamera = SelectionProjectionCamera(
+            centerCoordinate: CLLocationCoordinate2D(latitude: 22.3, longitude: 114.2),
+            centerCoordinateDistance: 3_000,
+            pitchDegrees: 0,
+            headingDegrees: 0,
+            viewportSize: viewport
+        )
+        XCTAssertLessThan(streetCamera.horizonThreshold, streetCamera.eyeEllipsoidScale)
+        XCTAssertGreaterThan(streetCamera.horizonAngle, 0)
+        let targetECEF = SelectionVertex.ecef(latitudeDegrees: 22.3, longitudeDegrees: 114.2)
+        XCTAssertGreaterThan(streetCamera.nearSignedDistance(targetECEF), 0)
+
+        let pitchedCamera = SelectionProjectionCamera(
+            centerCoordinate: CLLocationCoordinate2D(latitude: 0, longitude: 0),
+            centerCoordinateDistance: 2_000_000,
+            pitchDegrees: 60,
+            headingDegrees: 0,
+            viewportSize: viewport
+        )
+        // North-facing pitched camera moves the eye south of the equator and looks north + down.
+        XCTAssertLessThan(pitchedCamera.eye.z, 0)
+        XCTAssertGreaterThan(pitchedCamera.viewForward.z, 0)
+        XCTAssertLessThan(pitchedCamera.viewForward.x, 0)
+        let behindEye = pitchedCamera.eye - pitchedCamera.viewForward * 0.5
+        XCTAssertLessThan(pitchedCamera.nearSignedDistance(behindEye), 0)
+    }
+
+    func testSelectionClipperHorizonAndNearPlane() {
+        let viewport = CGSize(width: 393, height: 852)
+        let camera = SelectionProjectionCamera(
+            centerCoordinate: CLLocationCoordinate2D(latitude: 0, longitude: 0),
+            centerCoordinateDistance: 20_000_000,
+            pitchDegrees: 0,
+            headingDegrees: 0,
+            viewportSize: viewport
+        )
+
+        // Front hemisphere segment stays unclipped.
+        let frontA = SelectionVertex(coordinate: CLLocationCoordinate2D(latitude: 0, longitude: -10))
+        let frontB = SelectionVertex(coordinate: CLLocationCoordinate2D(latitude: 0, longitude: 10))
+        let frontClipped = SelectionClipper.clipSegment(from: frontA, to: frontB, camera: camera)
+        XCTAssertNotNil(frontClipped)
+        XCTAssertEqual(frontClipped?.clippedStart, false)
+        XCTAssertEqual(frontClipped?.clippedEnd, false)
+
+        // Back hemisphere segment is rejected.
+        let backA = SelectionVertex(coordinate: CLLocationCoordinate2D(latitude: 0, longitude: 170))
+        let backB = SelectionVertex(coordinate: CLLocationCoordinate2D(latitude: 0, longitude: -170))
+        XCTAssertNil(SelectionClipper.clipSegment(from: backA, to: backB, camera: camera))
+
+        // Segment crossing the globe limb clips cleanly onto the horizon plane.
+        let limbA = SelectionVertex(coordinate: CLLocationCoordinate2D(latitude: 0, longitude: 10))
+        let limbB = SelectionVertex(coordinate: CLLocationCoordinate2D(latitude: 0, longitude: 140))
+        let limbClipped = SelectionClipper.clipSegment(from: limbA, to: limbB, camera: camera)
+        XCTAssertNotNil(limbClipped)
+        XCTAssertEqual(limbClipped?.clippedStart, false)
+        XCTAssertEqual(limbClipped?.clippedEnd, true)
+        if let endECEF = limbClipped?.endECEF {
+            XCTAssertEqual(camera.horizonSignedDistance(endECEF), 0.0, accuracy: 1e-2)
+        }
+
+        // Near-plane rejection/clipping for a pitched camera.
+        let pitched = SelectionProjectionCamera(
+            centerCoordinate: CLLocationCoordinate2D(latitude: 0, longitude: 0),
+            centerCoordinateDistance: 2_000_000,
+            pitchDegrees: 65,
+            headingDegrees: 0,
+            viewportSize: viewport
+        )
+        let target = SelectionVertex(coordinate: CLLocationCoordinate2D(latitude: 0, longitude: 0))
+        let farSouth = SelectionVertex(coordinate: CLLocationCoordinate2D(latitude: -45, longitude: 0))
+        XCTAssertLessThan(pitched.nearSignedDistance(farSouth.ecef), 0)
+        let nearClipped = SelectionClipper.clipSegment(from: farSouth, to: target, camera: pitched)
+        XCTAssertNotNil(nearClipped)
+        XCTAssertEqual(nearClipped?.clippedStart, true)
+        XCTAssertEqual(nearClipped?.clippedEnd, false)
+    }
+
+    func testSelectionPolygonCapCullingKeepsLargestAndSkipsBackHemisphere() {
+        let viewport = CGSize(width: 393, height: 852)
+        let camera = SelectionProjectionCamera(
+            centerCoordinate: CLLocationCoordinate2D(latitude: 0, longitude: 0),
+            centerCoordinateDistance: 35_000_000,
+            pitchDegrees: 0,
+            headingDegrees: 0,
+            viewportSize: viewport
+        )
+
+        func makeSquarePolygon(lat: Double, lon: Double, halfSpan: Double, isLargest: Bool) -> SelectionPolygonData {
+            let ring = [
+                SelectionVertex(coordinate: CLLocationCoordinate2D(latitude: lat - halfSpan, longitude: lon - halfSpan)),
+                SelectionVertex(coordinate: CLLocationCoordinate2D(latitude: lat - halfSpan, longitude: lon + halfSpan)),
+                SelectionVertex(coordinate: CLLocationCoordinate2D(latitude: lat + halfSpan, longitude: lon + halfSpan)),
+                SelectionVertex(coordinate: CLLocationCoordinate2D(latitude: lat + halfSpan, longitude: lon - halfSpan))
+            ]
+            return SelectionPolygonData(rings: [ring], isLargest: isLargest)
+        }
+
+        let frontPoly = makeSquarePolygon(lat: 5, lon: 5, halfSpan: 5, isLargest: false)
+        XCTAssertFalse(camera.shouldSkipPolygon(frontPoly))
+        XCTAssertTrue(camera.isPolygonFullyVisible(frontPoly))
+
+        let backPoly = makeSquarePolygon(lat: 0, lon: 180, halfSpan: 5, isLargest: true)
+        XCTAssertTrue(camera.shouldSkipPolygon(backPoly))
+        XCTAssertFalse(camera.isPolygonFullyVisible(backPoly))
+
+        // Tiny micro-state polygon marked `isLargest` must never be size-culled even from 35,000 km.
+        let microState = makeSquarePolygon(lat: 0, lon: 0, halfSpan: 0.005, isLargest: true)
+        XCTAssertFalse(camera.shouldSkipPolygon(microState))
+
+        // Equivalently tiny non-largest sibling island is size-culled at globe zoom.
+        let tinyIslet = makeSquarePolygon(lat: 0, lon: 0, halfSpan: 0.005, isLargest: false)
+        XCTAssertTrue(camera.shouldSkipPolygon(tinyIslet))
+    }
+
+    @MainActor
+    func testSelectionProjectionMatchesLiveMKMapView3DGlobe() {
+        final class DotDelegate: NSObject, MKMapViewDelegate {
+            func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
+                let id = "dot"
+                let view = mapView.dequeueReusableAnnotationView(withIdentifier: id)
+                    ?? MKAnnotationView(annotation: annotation, reuseIdentifier: id)
+                view.annotation = annotation
+                view.frame = CGRect(x: 0, y: 0, width: 2, height: 2)
+                view.centerOffset = .zero
+                view.displayPriority = .required
+                view.canShowCallout = false
+                return view
+            }
+        }
+
+        let delegate = DotDelegate()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 852))
+        let rootVC = UIViewController()
+        window.rootViewController = rootVC
+        window.makeKeyAndVisible()
+
+        let map = MKMapView(frame: CGRect(x: 0, y: 0, width: 393, height: 852))
+        map.delegate = delegate
+        map.preferredConfiguration = MKHybridMapConfiguration(elevationStyle: .realistic)
+        map.pointOfInterestFilter = .excludingAll
+        map.showsCompass = false
+        map.showsScale = false
+        map.insetsLayoutMarginsFromSafeArea = false
+        map.layoutMargins = .zero
+        rootVC.view.addSubview(map)
+        defer {
+            map.delegate = nil
+            map.removeFromSuperview()
+            window.isHidden = true
+        }
+
+        let samples: [(String, CLLocationCoordinate2D)] = [
+            ("Hainan", CLLocationCoordinate2D(latitude: 19.0, longitude: 110.0)),
+            ("Xian", CLLocationCoordinate2D(latitude: 34.27, longitude: 108.94)),
+            ("Shanghai", CLLocationCoordinate2D(latitude: 31.2, longitude: 121.5)),
+            ("Beijing", CLLocationCoordinate2D(latitude: 39.9, longitude: 116.4)),
+            ("Heilong", CLLocationCoordinate2D(latitude: 50.0, longitude: 127.0)),
+            ("Xinjiang", CLLocationCoordinate2D(latitude: 42.0, longitude: 85.0)),
+            ("Moscow", CLLocationCoordinate2D(latitude: 55.75, longitude: 37.62)),
+            ("Tokyo", CLLocationCoordinate2D(latitude: 35.68, longitude: 139.69))
+        ]
+        var annotations: [(String, MKPointAnnotation)] = []
+        for (name, coord) in samples {
+            let ann = MKPointAnnotation()
+            ann.coordinate = coord
+            ann.title = name
+            map.addAnnotation(ann)
+            annotations.append((name, ann))
+        }
+
+        func pump(_ seconds: TimeInterval) {
+            let deadline = Date().addingTimeInterval(seconds)
+            while Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+        }
+
+        let cases: [(name: String, size: CGSize, lat: Double, lon: Double, dist: Double, pitch: CGFloat, heading: Double)] = [
+            ("asia_35M", CGSize(width: 393, height: 852), 20, 105, 35_000_000, 0, 0),
+            ("asia_15M", CGSize(width: 393, height: 852), 25, 105, 15_000_000, 0, 0),
+            ("asia_12M_p35", CGSize(width: 393, height: 852), 10, 110, 12_000_000, 35, 0),
+            ("asia_10M_p30", CGSize(width: 393, height: 852), 35, 105, 10_000_000, 30, 0),
+            ("asia_3M", CGSize(width: 393, height: 852), 35, 105, 3_000_000, 0, 0),
+            ("asia_1_5M_h40", CGSize(width: 393, height: 852), 34.27, 108.94, 1_500_000, 25, 40),
+            ("asia_15M_land", CGSize(width: 852, height: 393), 25, 105, 15_000_000, 0, 0)
+        ]
+
+        pump(0.5)
+        for c in cases {
+            map.frame = CGRect(origin: .zero, size: c.size)
+            map.layoutIfNeeded()
+            let cam = MKMapCamera(
+                lookingAtCenter: CLLocationCoordinate2D(latitude: c.lat, longitude: c.lon),
+                fromDistance: c.dist,
+                pitch: c.pitch,
+                heading: c.heading
+            )
+            map.setCamera(cam, animated: false)
+            pump(0.35)
+
+            let model = SelectionProjectionCamera(camera: map.camera, viewportSize: map.bounds.size)
+            let onScreenBounds = map.bounds.insetBy(dx: -40, dy: -40)
+            var checkedCount = 0
+            for (name, ann) in annotations {
+                guard let view = map.view(for: ann), !view.isHidden else { continue }
+                let observed = map.convert(view.center, from: view.superview)
+                guard onScreenBounds.contains(observed) else { continue }
+                let predicted = model.project(
+                    SelectionVertex.ecef(latitudeDegrees: ann.coordinate.latitude, longitudeDegrees: ann.coordinate.longitude)
+                )
+                let pt = try? XCTUnwrap(predicted)
+                guard let pt else {
+                    XCTFail("\(c.name) \(name): projection returned nil for on-screen point \(observed)")
+                    continue
+                }
+                let err = hypot(pt.x - observed.x, pt.y - observed.y)
+                XCTAssertLessThan(
+                    err,
+                    2.0,
+                    "\(c.name) \(name): predicted \(pt) vs MapKit \(observed), err=\(err) pt"
+                )
+                checkedCount += 1
+            }
+            XCTAssertGreaterThan(checkedCount, 0, "\(c.name): expected at least one on-screen annotation")
+        }
+    }
 }

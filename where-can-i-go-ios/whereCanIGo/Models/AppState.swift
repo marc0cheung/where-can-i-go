@@ -49,6 +49,9 @@ final class AppState {
     private(set) var plannedTripsByCountry: [String: [PlannedTrip]] = [:]
     private(set) var eligibilityByCode: [String: VisaEligibility] = [:]
     private(set) var accessibleCounts: AccessibleCountryCounts = AccessibleCountryCounts()
+    /// Incremented every time the indices above are rebuilt. The map uses it to skip
+    /// colour diffing when only the selection changed.
+    private(set) var indexRevision: Int = 0
 
     private let store: DataStore
     private nonisolated static let logger = Logger(subsystem: "com.marcocheung.whereCanIGo", category: "AppState")
@@ -192,6 +195,7 @@ final class AppState {
         }
         eligibilityByCode = eligMap
         accessibleCounts = counts
+        indexRevision &+= 1
     }
 
     // MARK: - Save-first mutations
@@ -418,7 +422,7 @@ final class AppState {
     // MARK: - Selection
 
     func selectCountry(code: String?) {
-        withAnimation(.smooth(duration: 0.25)) {
+        withAnimation(.countrySelection) {
             selectedCountryCode = code
         }
     }

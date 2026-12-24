@@ -195,8 +195,9 @@ struct CountryMapView: UIViewRepresentable {
         Coordinator(appState: appState, bottomOcclusionHeight: bottomOcclusionHeight, onGeometryLoaded: onGeometryLoaded)
     }
 
-    func makeUIView(context: Context) -> MKMapView {
-        let map = MKMapView()
+    func makeUIView(context: Context) -> CountryMapContainerView {
+        let container = CountryMapContainerView()
+        let map = container.mapView
         map.delegate = context.coordinator
 
         map.preferredConfiguration = MKHybridMapConfiguration(elevationStyle: .realistic)
@@ -205,6 +206,9 @@ struct CountryMapView: UIViewRepresentable {
         map.showsScale = false
         map.isRotateEnabled = true
         map.isPitchEnabled = true
+        // Keep MKMapView's camera principal point locked to bounds center (no safe-area warp).
+        map.insetsLayoutMarginsFromSafeArea = false
+        map.layoutMargins = .zero
 
         map.setCameraBoundary(nil, animated: false)
         map.setCameraZoomRange(nil, animated: false)
@@ -222,22 +226,30 @@ struct CountryMapView: UIViewRepresentable {
         tap.delegate = context.coordinator
         map.addGestureRecognizer(tap)
 
+        context.coordinator.selectionOverlayView = container.selectionOverlayView
+        container.onBoundsChanged = { [weak coordinator = context.coordinator, weak container] in
+            guard let container else { return }
+            coordinator?.updateSelectionOverlayProjection(on: container.mapView)
+        }
+
         context.coordinator.loadInitialArchive(into: map)
-        return map
+        return container
     }
 
-    func updateUIView(_ uiView: MKMapView, context: Context) {
+    func updateUIView(_ uiView: CountryMapContainerView, context: Context) {
         context.coordinator.appState = appState
         context.coordinator.bottomOcclusionHeight = bottomOcclusionHeight
         context.coordinator.onGeometryLoaded = onGeometryLoaded
         context.coordinator.onCountryTapped = onCountryTapped
-        context.coordinator.refreshOverlayColors(on: uiView)
-        context.coordinator.handleDiceSpinTargetIfNeeded(appState.diceSpinTarget, in: uiView)
+        context.coordinator.selectionOverlayView = uiView.selectionOverlayView
+        context.coordinator.refreshOverlayColors(on: uiView.mapView)
+        context.coordinator.handleDiceSpinTargetIfNeeded(appState.diceSpinTarget, in: uiView.mapView)
     }
 
-    static func dismantleUIView(_ uiView: MKMapView, coordinator: Coordinator) {
-        coordinator.stop(mapView: uiView)
-        uiView.delegate = nil
+    static func dismantleUIView(_ uiView: CountryMapContainerView, coordinator: Coordinator) {
+        uiView.onBoundsChanged = nil
+        coordinator.stop(mapView: uiView.mapView)
+        uiView.mapView.delegate = nil
     }
 
     // MARK: - Coordinator
@@ -248,6 +260,7 @@ struct CountryMapView: UIViewRepresentable {
         var bottomOcclusionHeight: CGFloat
         var onGeometryLoaded: () -> Void
         var onCountryTapped: () -> Void = {}
+        weak var selectionOverlayView: CountrySelectionOverlayView?
         private var geometryTask: Task<Void, Never>?
         private var lodLoadTasks: [Int: Task<Void, Never>] = [:]
         private var memoryWarningObserver: NSObjectProtocol?
@@ -255,7 +268,17 @@ struct CountryMapView: UIViewRepresentable {
 
         private var lastVisaSignature: Int? = nil
         private var lastVisitSignature: Int? = nil
+        /// `AppState.indexRevision` + `dataRevision` seen by the last full colour diff. Lets the very frequent
+        /// `updateUIView` calls (selection, sheet drags, card height) skip signature hashing.
+        private var lastIndexRevision: [Int]? = nil
         private var lastSelectedCode: String? = nil
+
+        // MARK: Instant tap (no double-tap wait)
+        private var lastTapTime: CFTimeInterval = 0
+        private var lastTapLocation: CGPoint = .zero
+        private var lastTapISO: String? = nil
+        private static let doubleTapInterval: CFTimeInterval = 0.35
+        private static let doubleTapSlop: CGFloat = 40
         private var categoryByISO3: [String: VisaCategory] = [:]
         private var visitedCodes: Set<String> = []
         private var visitedAnnotationsByCode: [String: VisitedAnnotation] = [:]
@@ -300,8 +323,15 @@ struct CountryMapView: UIViewRepresentable {
         private let maxToleranceInPoints = 0.5
         private let minToleranceInPoints = 0.18
 
-        // MARK: Selection highlight
-        private var highlightOverlays: [MKOverlay] = []
+        // MARK: Selection highlight (GPU screen-space CAShapeLayer overlay)
+        private struct HighlightKey: Hashable {
+            let level: Int
+            let iso: String
+        }
+        private var selectionGeometryCache: [HighlightKey: SelectionCountryGeometry] = [:]
+        private static let selectionGeometryCacheLimit = 32
+        private var activeSelectionGeometry: SelectionCountryGeometry?
+        private var activeSelectionLevel: Int = -1
 
         // MARK: Dice spin state (CADisplayLink for smooth 60/120 Hz ProMotion)
         private var lastDiceSpinTarget: String? = nil
@@ -357,7 +387,10 @@ struct CountryMapView: UIViewRepresentable {
             mapView.removeOverlays(mapView.overlays)
             mapView.removeAnnotations(Array(visitedAnnotationsByCode.values))
             rendererCache.removeAll()
-            highlightOverlays.removeAll()
+            activeSelectionGeometry = nil
+            activeSelectionLevel = -1
+            selectionGeometryCache.removeAll()
+            selectionOverlayView?.clear()
             visitedAnnotationsByCode.removeAll()
             levelOverlays.removeAll()
             levelOverlaysByISO.removeAll()
@@ -369,20 +402,20 @@ struct CountryMapView: UIViewRepresentable {
                 levelOverlays.removeValue(forKey: level)
                 levelOverlaysByISO.removeValue(forKey: level)
             }
+            selectionGeometryCache.removeAll()
             CountryLODArchive.clearCache()
         }
 
-        // MARK: - UIGestureRecognizerDelegate (preserve MapKit double-tap-to-zoom)
+        // MARK: - UIGestureRecognizerDelegate
 
+        /// The selection tap fires on the first touch-up instead of waiting for MapKit's
+        /// double-tap recognizer to fail (~300 ms). Recognizing simultaneously keeps
+        /// double-tap-to-zoom working; `handleTap` ignores the second tap of a double tap.
         func gestureRecognizer(
             _ gestureRecognizer: UIGestureRecognizer,
-            shouldRequireFailureOf otherGestureRecognizer: UIGestureRecognizer
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
         ) -> Bool {
-            if let otherTap = otherGestureRecognizer as? UITapGestureRecognizer,
-               otherTap.numberOfTapsRequired == 2 {
-                return true
-            }
-            return false
+            true
         }
 
         // MARK: - Country geometry lookups
@@ -561,11 +594,16 @@ struct CountryMapView: UIViewRepresentable {
                 heading: heading
             )
             mapView.setCamera(camera, animated: false)
+            if activeSelectionGeometry != nil {
+                updateSelectionOverlayProjection(on: mapView)
+            }
 
             guard t >= 1.0 else { return }
             let targetCode = spinTargetCode
             cancelSpin(restoreInteraction: true)
             updateOverlayDetailIfNeeded(on: mapView)
+            lastSelectedCode = targetCode
+            applySelectionChange(to: targetCode, on: mapView)
             appState.selectCountry(code: targetCode)
             refreshOverlayColors(on: mapView)
             appState.diceSpinTarget = nil
@@ -578,12 +616,29 @@ struct CountryMapView: UIViewRepresentable {
 
         @objc func handleTap(_ recognizer: UITapGestureRecognizer) {
             guard let mapView = recognizer.view as? MKMapView, !isSpinning else { return }
-            let coordinate = mapView.convert(recognizer.location(in: mapView), toCoordinateFrom: mapView)
+            let location = recognizer.location(in: mapView)
+            let coordinate = mapView.convert(location, toCoordinateFrom: mapView)
             let tappedISO = hitTest(mapPoint: MKMapPoint(coordinate))
 
-            appState.selectCountry(code: tappedISO == appState.selectedCountryCode ? nil : tappedISO)
-            if appState.selectedCountryCode != nil { onCountryTapped() }
-            refreshOverlayColors(on: mapView)
+            // Second tap of a double tap on the same country: MapKit zooms in, so keep the
+            // selection made by the first tap instead of toggling it off again.
+            let now = CACurrentMediaTime()
+            let isDoubleTap = now - lastTapTime < Self.doubleTapInterval
+                && hypot(location.x - lastTapLocation.x, location.y - lastTapLocation.y) < Self.doubleTapSlop
+                && tappedISO == lastTapISO
+            if isDoubleTap {
+                lastTapTime = 0
+                return
+            }
+            lastTapTime = now
+            lastTapLocation = location
+            lastTapISO = tappedISO
+
+            let nextCode = (tappedISO == appState.selectedCountryCode) ? nil : tappedISO
+            lastSelectedCode = nextCode
+            applySelectionChange(to: nextCode, on: mapView)
+            appState.selectCountry(code: nextCode)
+            if nextCode != nil { onCountryTapped() }
         }
 
         private func hitTest(mapPoint: MKMapPoint) -> String? {
@@ -593,14 +648,7 @@ struct CountryMapView: UIViewRepresentable {
             for overlay in currentLevelOverlays {
                 let rect = overlay.boundingMapRect
                 guard rect.contains(mapPoint) else { continue }
-                let matches: Bool
-                if let renderer = rendererCache[ObjectIdentifier(overlay)], let path = renderer.path {
-                    matches = path.contains(renderer.point(for: mapPoint))
-                } else {
-                    // Fallback when MapKit hasn't created a renderer for this overlay yet.
-                    matches = CountryGeometry.contains(mapPoint, in: overlay)
-                }
-                guard matches else { continue }
+                guard CountryGeometry.contains(mapPoint, in: overlay) else { continue }
                 let area = CountryGeometry.area(of: rect)
                 if area < bestArea {
                     bestArea = area
@@ -628,9 +676,11 @@ struct CountryMapView: UIViewRepresentable {
                     categoryByISO3 = Self.buildCategoryLookup(from: appState)
                     lastVisaSignature = Self.visaSignature(for: appState)
                     lastVisitSignature = nil
+                    lastIndexRevision = nil
                     isLoadingGeometry = false
 
                     map.addOverlays(overlays0, level: .aboveRoads)
+                    updateOverlayDetailIfNeeded(on: map)
                     refreshOverlayColors(on: map)
                     handleDiceSpinTargetIfNeeded(appState.diceSpinTarget, in: map)
                     onGeometryLoaded()
@@ -670,10 +720,18 @@ struct CountryMapView: UIViewRepresentable {
         func refreshOverlayColors(on map: MKMapView) {
             guard !isLoadingGeometry else { return }
 
-            if !isSpinning { updateOverlayDetailIfNeeded(on: map) }
-
             let newSelected = appState.selectedCountryCode
             let selectionChanged = newSelected != lastSelectedCode
+
+            // Fast path: data-derived indices unchanged, so only the selection can differ.
+            let indexRevision = [appState.indexRevision, appState.dataRevision]
+            if indexRevision == lastIndexRevision {
+                guard selectionChanged else { return }
+                lastSelectedCode = newSelected
+                applySelectionChange(to: newSelected, on: map)
+                return
+            }
+            lastIndexRevision = indexRevision
 
             let visaSignature = Self.visaSignature(for: appState)
             let visaChanged = visaSignature != lastVisaSignature
@@ -683,9 +741,7 @@ struct CountryMapView: UIViewRepresentable {
 
             guard visaChanged || visitDataChanged || selectionChanged else { return }
 
-            var codesToRedraw = selectionChanged
-                ? Set([lastSelectedCode, newSelected].compactMap { $0 })
-                : Set<String>()
+            var codesToRedraw = Set<String>()
             if visaChanged {
                 lastVisaSignature = visaSignature
                 let nextCategories = Self.buildCategoryLookup(from: appState)
@@ -702,20 +758,26 @@ struct CountryMapView: UIViewRepresentable {
                 }
             }
 
-            if !codesToRedraw.isEmpty {
-                let byISO = levelOverlaysByISO[currentLevel] ?? [:]
-                for iso in codesToRedraw {
-                    for overlay in byISO[iso] ?? [] {
-                        guard let renderer = rendererCache[ObjectIdentifier(overlay)] else { continue }
-                        apply(renderer: renderer, for: overlay)
-                        renderer.setNeedsDisplay()
-                    }
-                }
-            }
+            redrawFills(for: codesToRedraw)
 
             lastSelectedCode = newSelected
             if selectionChanged {
-                rebuildSelectionHighlight(on: map)
+                applySelectionChange(to: newSelected, on: map)
+            }
+        }
+
+        private func applySelectionChange(to newCode: String?, on map: MKMapView) {
+            reloadSelectionGeometry(for: newCode, on: map)
+        }
+
+        private func redrawFills(for codes: Set<String>) {
+            guard !codes.isEmpty, let byISO = levelOverlaysByISO[currentLevel] else { return }
+            for iso in codes {
+                for overlay in byISO[iso] ?? [] {
+                    guard let renderer = rendererCache[ObjectIdentifier(overlay)] else { continue }
+                    apply(renderer: renderer, for: overlay)
+                    renderer.setNeedsDisplay()
+                }
             }
         }
 
@@ -729,8 +791,7 @@ struct CountryMapView: UIViewRepresentable {
         private func apply(renderer: MKOverlayPathRenderer, for overlay: MKOverlay) {
             let iso = (overlay as? MKShape)?.title ?? nil
             let category = iso.flatMap { categoryByISO3[$0] } ?? .visaRequired
-            let isSelected = iso != nil && iso == appState.selectedCountryCode
-            renderer.fillColor = Self.fillColors[category]?.withAlphaComponent(isSelected ? 1.0 : 0.85)
+            renderer.fillColor = Self.fillColors[category]?.withAlphaComponent(0.85)
             renderer.strokeColor = Self.borderColor
             renderer.lineWidth = 0.5
         }
@@ -809,7 +870,7 @@ struct CountryMapView: UIViewRepresentable {
                     renderer.setNeedsDisplay()
                 }
             }
-            rebuildSelectionHighlight(on: map)
+            rebuildSelectionAfterLODChange(on: map)
 
             if wasRetiringNext {
                 // Previous level was on top; remove it immediately to preserve clean z-order.
@@ -838,31 +899,50 @@ struct CountryMapView: UIViewRepresentable {
             }
         }
 
-        // MARK: - Selection highlight
+        // MARK: - Selection highlight (screen-space GPU overlay)
 
-        private func rebuildSelectionHighlight(on map: MKMapView) {
-            if !highlightOverlays.isEmpty {
-                map.removeOverlays(highlightOverlays)
-                highlightOverlays.removeAll()
+        private func rebuildSelectionAfterLODChange(on map: MKMapView) {
+            reloadSelectionGeometry(for: lastSelectedCode, on: map)
+        }
+
+        private func reloadSelectionGeometry(for code: String?, on map: MKMapView) {
+            guard let code else {
+                activeSelectionGeometry = nil
+                activeSelectionLevel = -1
+                selectionOverlayView?.clear()
+                return
             }
 
-            guard let code = appState.selectedCountryCode,
-                  let matching = levelOverlaysByISO[currentLevel]?[code] else { return }
-
-            let polygons = matching.flatMap(Self.polygons(of:))
-            guard !polygons.isEmpty else { return }
-
-            var rings: [MKPolyline] = []
-            for polygon in polygons {
-                for ring in [polygon] + (polygon.interiorPolygons ?? []) {
-                    if ring.pointCount >= 2 {
-                        rings.append(MKPolyline(points: ring.points(), count: ring.pointCount))
-                    }
+            let level = currentLevel
+            let key = HighlightKey(level: level, iso: code)
+            let geometry: SelectionCountryGeometry
+            if let cached = selectionGeometryCache[key] {
+                geometry = cached
+            } else if let matching = levelOverlaysByISO[level]?[code] {
+                let built = SelectionCountryGeometry.build(from: matching)
+                if selectionGeometryCache.count >= Self.selectionGeometryCacheLimit {
+                    selectionGeometryCache.removeAll(keepingCapacity: true)
                 }
+                selectionGeometryCache[key] = built
+                geometry = built
+            } else {
+                activeSelectionGeometry = nil
+                activeSelectionLevel = -1
+                selectionOverlayView?.clear()
+                return
             }
-            guard !rings.isEmpty else { return }
-            highlightOverlays = [SelectionGlowOverlay(rings), SelectionLineOverlay(rings)]
-            map.addOverlays(highlightOverlays, level: .aboveRoads)
+
+            activeSelectionGeometry = geometry
+            activeSelectionLevel = level
+            updateSelectionOverlayProjection(on: map)
+        }
+
+        func updateSelectionOverlayProjection(on map: MKMapView) {
+            guard let geometry = activeSelectionGeometry, let overlayView = selectionOverlayView else {
+                selectionOverlayView?.clear()
+                return
+            }
+            overlayView.render(geometry: geometry, in: map)
         }
 
         static func visaSignature(for appState: AppState) -> Int {
@@ -906,12 +986,6 @@ struct CountryMapView: UIViewRepresentable {
 
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
             switch overlay {
-            case let glow as SelectionGlowOverlay:
-                return Self.outlineRenderer(for: glow, color: SelectionHighlightStyle.glowColor,
-                                            width: SelectionHighlightStyle.glowWidth)
-            case let line as SelectionLineOverlay:
-                return Self.outlineRenderer(for: line, color: SelectionHighlightStyle.lineColor,
-                                            width: SelectionHighlightStyle.lineWidth)
             case let polygon as MKPolygon:
                 return cachedFillRenderer(MKPolygonRenderer(polygon: polygon), for: overlay)
             case let multiPolygon as MKMultiPolygon:
@@ -919,15 +993,6 @@ struct CountryMapView: UIViewRepresentable {
             default:
                 return MKOverlayRenderer(overlay: overlay)
             }
-        }
-
-        private static func outlineRenderer(for overlay: MKMultiPolyline, color: UIColor, width: CGFloat) -> MKOverlayRenderer {
-            let renderer = MKMultiPolylineRenderer(multiPolyline: overlay)
-            renderer.strokeColor = color
-            renderer.lineWidth = width
-            renderer.lineJoin = .round
-            renderer.lineCap = .round
-            return renderer
         }
 
         private func cachedFillRenderer(_ renderer: MKOverlayPathRenderer, for overlay: MKOverlay) -> MKOverlayRenderer {
@@ -949,7 +1014,13 @@ struct CountryMapView: UIViewRepresentable {
             return view
         }
 
+        func mapViewDidChangeVisibleRegion(_ mapView: MKMapView) {
+            guard activeSelectionGeometry != nil else { return }
+            updateSelectionOverlayProjection(on: mapView)
+        }
+
         func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
+            updateSelectionOverlayProjection(on: mapView)
             if !isSpinning { updateOverlayDetailIfNeeded(on: mapView) }
         }
     }
