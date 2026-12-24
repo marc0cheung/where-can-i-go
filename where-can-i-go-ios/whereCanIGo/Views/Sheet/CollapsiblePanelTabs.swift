@@ -12,15 +12,34 @@ extension EnvironmentValues {
     @Entry var panelSheetLayoutState: PanelSheetLayoutState? = nil
 }
 
-/// Hosts the collapsible portrait sheet's background, header, and tab bar in one
-/// UIKit container synchronized to `presentedView.layer.presentation()` via
-/// `CADisplayLink` + KVO so grabber taps, flicks, and interactive drags animate smoothly.
+@Observable
+final class FloatingHeightTracker {
+    var height: CGFloat
+
+    init(initialHeight: CGFloat = PanelState.floatingMediumHeight) {
+        self.height = initialHeight
+    }
+}
+
+struct FloatingPanelConfig {
+    let maxHeight: CGFloat
+    let expandedCornerRadius: CGFloat
+    let heightTracker: FloatingHeightTracker
+    let onStateChanged: (PanelState) -> Void
+    let onAdjustPanelState: (AccessibilityAdjustmentDirection) -> Void
+}
+
+/// Hosts the collapsible sheet's (or iPad floating panel's) background, header,
+/// and tab bar in one UIKit container. In sheet mode it synchronizes to
+/// `presentedView.layer.presentation()` via `CADisplayLink` + KVO; in floating
+/// mode SwiftUI supplies the live interpolated height directly.
 struct CollapsiblePanelTabs<Header: View, Content: View>: UIViewControllerRepresentable {
     let tabs: [PanelTab]
     let selection: PanelTab
     let panelState: PanelState
     let portraitHeight: CGFloat
     let tracksVisibleHeight: Bool
+    var floatingConfig: FloatingPanelConfig?
     let onVisibleHeightChange: (CGFloat) -> Void
     let onSelect: (PanelTab) -> Void
     @ViewBuilder let header: () -> Header
@@ -33,6 +52,7 @@ struct CollapsiblePanelTabs<Header: View, Content: View>: UIViewControllerRepres
             panelState: panelState,
             portraitHeight: portraitHeight,
             tracksVisibleHeight: tracksVisibleHeight,
+            floatingConfig: floatingConfig,
             onVisibleHeightChange: onVisibleHeightChange,
             onSelect: onSelect,
             header: header,
@@ -47,6 +67,7 @@ struct CollapsiblePanelTabs<Header: View, Content: View>: UIViewControllerRepres
             panelState: panelState,
             portraitHeight: portraitHeight,
             tracksVisibleHeight: tracksVisibleHeight,
+            floatingConfig: floatingConfig,
             onVisibleHeightChange: onVisibleHeightChange,
             onSelect: onSelect,
             header: header,
@@ -62,10 +83,42 @@ struct CollapsiblePanelTabs<Header: View, Content: View>: UIViewControllerRepres
     }
 }
 
-final class CollapsibleSheetViewController<Header: View, Content: View>: UIViewController, UITabBarControllerDelegate {
-    private let expandStatsThreshold: CGFloat = 410
-    private let collapseStatsThreshold: CGFloat = 355
+private final class PanelPassThroughView: UIView {
+    var activeHitFrameProvider: (() -> CGRect)?
 
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        guard let provider = activeHitFrameProvider else {
+            return super.point(inside: point, with: event)
+        }
+        return provider().contains(point)
+    }
+}
+
+private final class FloatingGrabberView: UIView {
+    var onAdjust: ((AccessibilityAdjustmentDirection) -> Void)?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isAccessibilityElement = true
+        accessibilityTraits = [.adjustable]
+        accessibilityLabel = String(localized: "Resize panel")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func accessibilityIncrement() {
+        onAdjust?(.increment)
+    }
+
+    override func accessibilityDecrement() {
+        onAdjust?(.decrement)
+    }
+}
+
+final class CollapsibleSheetViewController<Header: View, Content: View>: UIViewController, UITabBarControllerDelegate, UIGestureRecognizerDelegate {
     private let layoutState = PanelSheetLayoutState()
     private var headerBuilder: () -> Header
     private var contentBuilder: (PanelTab) -> Content
@@ -75,9 +128,13 @@ final class CollapsibleSheetViewController<Header: View, Content: View>: UIViewC
     private var panelState: PanelState
     private var portraitHeight: CGFloat
     private var tracksVisibleHeight: Bool
+    private var floatingConfig: FloatingPanelConfig?
     private var onVisibleHeightChange: (CGFloat) -> Void
     private var onSelect: (PanelTab) -> Void
 
+    private let passThroughView = PanelPassThroughView()
+    private let floatingShadowView = UIView()
+    private let contentClipView = UIView()
     private let backgroundContainer = UIView()
     private let glassView = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     private let materialView = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterial))
@@ -90,6 +147,21 @@ final class CollapsibleSheetViewController<Header: View, Content: View>: UIViewC
     private let headerContainer = UIView()
     private let headerMaskLayer = CALayer()
     private lazy var headerHost = UIHostingController(rootView: makeHeaderView())
+    private let grabberView = FloatingGrabberView()
+    private let grabberCapsule = UIView()
+    private var floatingPanGesture: UIPanGestureRecognizer?
+    private var isDraggingFloating = false
+    private var isCancellingFloatingPan = false
+    private var panTouchStartLocation: CGPoint?
+    private var dragStartHeight: CGFloat = 0
+    private var currentFloatingHeight: CGFloat = PanelState.floatingMediumHeight
+    private var floatingVelocity: CGFloat = 0
+    private var floatingTargetHeight: CGFloat = PanelState.floatingMediumHeight
+    private var floatingDisplayLink: CADisplayLink?
+    private var lastFloatingTickTimestamp: CFTimeInterval = 0
+    private var lastFloatingMaxHeight: CGFloat = 0
+    private var didInitializeFloatingHeight = false
+
     private var headerNaturalHeight: CGFloat = 0
     private var lastMeasuredWidth: CGFloat = 0
     private var lastContentSizeCategory: UIContentSizeCategory?
@@ -107,13 +179,17 @@ final class CollapsibleSheetViewController<Header: View, Content: View>: UIViewC
     private var settledFrameCount = 0
     private var lastTickHeight: CGFloat = -1
     private var lastReportedVisibleHeight: CGFloat = -1
+    private var lastAppliedCornerRadius: CGFloat = -1
+    private var lastShadowBounds: CGRect = .zero
     private var isTornDown = false
+
+    private var isFloatingMode: Bool { floatingConfig != nil }
 
     private final class DisplayLinkProxy: NSObject {
         weak var owner: CollapsibleSheetViewController?
         init(owner: CollapsibleSheetViewController) { self.owner = owner }
-        @objc func tick() {
-            owner?.displayLinkTick()
+        @objc func tick(_ link: CADisplayLink) {
+            owner?.handleDisplayLinkTick(link)
         }
     }
 
@@ -123,6 +199,7 @@ final class CollapsibleSheetViewController<Header: View, Content: View>: UIViewC
         panelState: PanelState,
         portraitHeight: CGFloat,
         tracksVisibleHeight: Bool,
+        floatingConfig: FloatingPanelConfig?,
         onVisibleHeightChange: @escaping (CGFloat) -> Void,
         onSelect: @escaping (PanelTab) -> Void,
         header: @escaping () -> Header,
@@ -133,6 +210,7 @@ final class CollapsibleSheetViewController<Header: View, Content: View>: UIViewC
         self.panelState = panelState
         self.portraitHeight = portraitHeight
         self.tracksVisibleHeight = tracksVisibleHeight
+        self.floatingConfig = floatingConfig
         self.onVisibleHeightChange = onVisibleHeightChange
         self.onSelect = onSelect
         self.headerBuilder = header
@@ -147,19 +225,40 @@ final class CollapsibleSheetViewController<Header: View, Content: View>: UIViewC
 
     deinit {
         displayLink?.invalidate()
+        floatingDisplayLink?.invalidate()
         centerObservation?.invalidate()
         boundsObservation?.invalidate()
+    }
+
+    override func loadView() {
+        view = passThroughView
     }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .clear
 
-        // 1. Background layers (full sheet bounds, non-interactive).
+        // Shadow backdrop sitting directly behind `contentClipView` so outer shadow
+        // tracks the animated floating panel frame without clipping.
+        floatingShadowView.backgroundColor = .clear
+        floatingShadowView.isUserInteractionEnabled = false
+        floatingShadowView.isHidden = true
+        floatingShadowView.layer.cornerCurve = .continuous
+        view.addSubview(floatingShadowView)
+
+        // Container that clips background/header/tabs in floating mode while leaving
+        // outer drop shadow unclipped on `floatingShadowView`.
+        contentClipView.frame = view.bounds
+        contentClipView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        contentClipView.backgroundColor = .clear
+        contentClipView.layer.cornerCurve = .continuous
+        view.addSubview(contentClipView)
+
+        // 1. Background layers (full panel bounds, non-interactive).
         backgroundContainer.isUserInteractionEnabled = false
-        backgroundContainer.frame = view.bounds
+        backgroundContainer.frame = contentClipView.bounds
         backgroundContainer.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        view.addSubview(backgroundContainer)
+        contentClipView.addSubview(backgroundContainer)
 
         glassView.frame = backgroundContainer.bounds
         glassView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -198,9 +297,9 @@ final class CollapsibleSheetViewController<Header: View, Content: View>: UIViewC
         bar.scrollEdgeAppearance = appearance
 
         addChild(embeddedTabBarController)
-        embeddedTabBarController.view.frame = view.bounds
+        embeddedTabBarController.view.frame = contentClipView.bounds
         embeddedTabBarController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        view.addSubview(embeddedTabBarController.view)
+        contentClipView.addSubview(embeddedTabBarController.view)
         embeddedTabBarController.didMove(toParent: self)
 
         // 3. Header container laid out at full natural height and revealed via mask.
@@ -208,13 +307,39 @@ final class CollapsibleSheetViewController<Header: View, Content: View>: UIViewC
         headerContainer.clipsToBounds = true
         headerMaskLayer.backgroundColor = UIColor.black.cgColor
         headerContainer.layer.mask = headerMaskLayer
-        view.addSubview(headerContainer)
+        contentClipView.addSubview(headerContainer)
 
         addChild(headerHost)
         headerHost.view.backgroundColor = .clear
         headerContainer.addSubview(headerHost.view)
         headerHost.didMove(toParent: self)
 
+        // 4. Grabber matching the system sheet indicator (visible in floating mode only).
+        // Non-interactive so taps pass through to header controls and the collapsed tab bar;
+        // VoiceOver still exposes it as an adjustable element, and `floatingPanGesture` on
+        // `view` owns vertical resizing.
+        grabberView.isUserInteractionEnabled = false
+        grabberCapsule.backgroundColor = .tertiaryLabel
+        grabberCapsule.layer.cornerRadius = 2.5
+        grabberCapsule.layer.cornerCurve = .continuous
+        grabberCapsule.isUserInteractionEnabled = false
+        grabberView.addSubview(grabberCapsule)
+        contentClipView.addSubview(grabberView)
+
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handleFloatingPan(_:)))
+        pan.delegate = self
+        pan.cancelsTouchesInView = true
+        view.addGestureRecognizer(pan)
+        floatingPanGesture = pan
+
+        registerForTraitChanges(
+            [UITraitUserInterfaceStyle.self, UITraitHorizontalSizeClass.self]
+        ) { (self: CollapsibleSheetViewController, _) in
+            self.updateFloatingChromeStyle()
+            self.updateChildHostSizeClassOverrides()
+        }
+
+        configureModeAppearance()
         rebuildHosts()
         if let index = tabs.firstIndex(of: selectedTab) {
             embeddedTabBarController.selectedIndex = index
@@ -223,15 +348,33 @@ final class CollapsibleSheetViewController<Header: View, Content: View>: UIViewC
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        guard !isFloatingMode else {
+            syncFloatingFrameAndVisuals()
+            return
+        }
         attachPresentationObserversIfNeeded()
         scheduleTracking()
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        attachPresentationObserversIfNeeded()
         updateHeaderMeasurementIfNeeded(force: false)
+        if isFloatingMode {
+            if !didInitializeFloatingHeight, let cfg = floatingConfig {
+                didInitializeFloatingHeight = true
+                currentFloatingHeight = PanelState.floatingHeight(for: panelState, maxHeight: cfg.maxHeight)
+                floatingTargetHeight = currentFloatingHeight
+                cfg.heightTracker.height = currentFloatingHeight
+            }
+            layoutFloatingContentFrame()
+            layoutGrabber()
+            layoutHeaderAndTabMasks()
+            syncFloatingFrameAndVisuals()
+            return
+        }
+        layoutGrabber()
         layoutHeaderAndTabMasks()
+        attachPresentationObserversIfNeeded()
         guard view.window != nil else { return }
         applyPresentationHeight(currentVisibleHeight(), deferCallbacks: true)
         scheduleTracking()
@@ -243,31 +386,80 @@ final class CollapsibleSheetViewController<Header: View, Content: View>: UIViewC
         panelState: PanelState,
         portraitHeight: CGFloat,
         tracksVisibleHeight: Bool,
+        floatingConfig: FloatingPanelConfig?,
         onVisibleHeightChange: @escaping (CGFloat) -> Void,
         onSelect: @escaping (PanelTab) -> Void,
         header: @escaping () -> Header,
         content: @escaping (PanelTab) -> Content
     ) {
+        let modeChanged = (self.floatingConfig != nil) != (floatingConfig != nil)
         let tabsChanged = self.tabs != tabs
         let panelStateChanged = self.panelState != panelState
         let portraitChanged = self.portraitHeight != portraitHeight
+        let maxHeightChanged = abs((floatingConfig?.maxHeight ?? 0) - lastFloatingMaxHeight) > 0.5
 
         self.tabs = tabs
         self.selectedTab = selection
         self.panelState = panelState
         self.portraitHeight = portraitHeight
         self.tracksVisibleHeight = tracksVisibleHeight
+        self.floatingConfig = floatingConfig
         self.onVisibleHeightChange = onVisibleHeightChange
         self.onSelect = onSelect
         self.headerBuilder = header
         self.contentBuilder = content
 
-        let isIdle = displayLink == nil || displayLink?.isPaused == true
+        if modeChanged {
+            if isFloatingMode {
+                displayLink?.invalidate()
+                displayLink = nil
+                centerObservation?.invalidate()
+                centerObservation = nil
+                boundsObservation?.invalidate()
+                boundsObservation = nil
+                attachedPresentedView = nil
+                didInitializeFloatingHeight = false
+            } else {
+                cancelFloatingPan(notifyOwner: false, deferCallback: false)
+                stopFloatingSpring()
+                lastFloatingMaxHeight = 0
+                didInitializeFloatingHeight = false
+            }
+            configureModeAppearance()
+            lastAppliedCornerRadius = -1
+            lastShadowBounds = .zero
+        }
+
+        if isFloatingMode, let cfg = floatingConfig {
+            if isDraggingFloating && maxHeightChanged {
+                cancelFloatingPan(notifyOwner: true, deferCallback: true)
+            }
+            lastFloatingMaxHeight = cfg.maxHeight
+            grabberView.onAdjust = cfg.onAdjustPanelState
+            grabberView.accessibilityValue = Self.accessibilityValue(for: panelState)
+            if !didInitializeFloatingHeight {
+                didInitializeFloatingHeight = true
+                currentFloatingHeight = PanelState.floatingHeight(for: panelState, maxHeight: cfg.maxHeight)
+                floatingTargetHeight = currentFloatingHeight
+                cfg.heightTracker.height = currentFloatingHeight
+            }
+        }
+
+        let isAnimatingFloating = floatingDisplayLink != nil && floatingDisplayLink?.isPaused == false
+        let isIdle: Bool
+        if isFloatingMode {
+            isIdle = !isDraggingFloating && !isAnimatingFloating
+        } else {
+            isIdle = displayLink == nil || displayLink?.isPaused == true
+        }
+
         let headerHeightChanged: Bool
         if isIdle {
-            headerHost.rootView = makeHeaderView()
-            headerHeightChanged = updateHeaderMeasurementIfNeeded(force: true)
-            needsHeaderRefresh = false
+            if modeChanged || tabsChanged || needsHeaderRefresh {
+                headerHost.rootView = makeHeaderView()
+                needsHeaderRefresh = false
+            }
+            headerHeightChanged = updateHeaderMeasurementIfNeeded(force: false)
         } else {
             headerHeightChanged = false
             needsHeaderRefresh = true
@@ -285,8 +477,10 @@ final class CollapsibleSheetViewController<Header: View, Content: View>: UIViewC
                 }
             }
             if isIdle {
-                refreshTabHostRoots()
-                needsTabContentRefresh = false
+                if modeChanged || needsTabContentRefresh {
+                    refreshTabHostRoots()
+                    needsTabContentRefresh = false
+                }
             } else {
                 needsTabContentRefresh = true
             }
@@ -301,7 +495,22 @@ final class CollapsibleSheetViewController<Header: View, Content: View>: UIViewC
             pendingVisibleHeightReport = nil
         }
 
-        if headerHeightChanged || panelStateChanged || portraitChanged || tabsChanged {
+        if isFloatingMode, let cfg = floatingConfig {
+            if headerHeightChanged || tabsChanged || modeChanged {
+                layoutGrabber()
+                layoutHeaderAndTabMasks()
+            }
+            let target = PanelState.floatingHeight(for: panelState, maxHeight: cfg.maxHeight)
+            if panelStateChanged && !isDraggingFloating {
+                animateFloatingHeight(to: target, initialVelocity: floatingVelocity)
+            } else if maxHeightChanged && !isDraggingFloating && !isAnimatingFloating {
+                currentFloatingHeight = target
+                floatingTargetHeight = target
+                syncFloatingFrameAndVisuals()
+            } else if modeChanged || headerHeightChanged {
+                syncFloatingFrameAndVisuals()
+            }
+        } else if headerHeightChanged || panelStateChanged || portraitChanged || tabsChanged || modeChanged {
             layoutHeaderAndTabMasks()
             if view.window != nil {
                 applyPresentationHeight(currentVisibleHeight(), deferCallbacks: true)
@@ -315,6 +524,10 @@ final class CollapsibleSheetViewController<Header: View, Content: View>: UIViewC
 
     func tearDown() {
         isTornDown = true
+        cancelFloatingPan(notifyOwner: false, deferCallback: true)
+        stopFloatingSpring()
+        floatingPanGesture?.isEnabled = false
+        passThroughView.activeHitFrameProvider = nil
         displayLink?.invalidate()
         displayLink = nil
         centerObservation?.invalidate()
@@ -322,6 +535,330 @@ final class CollapsibleSheetViewController<Header: View, Content: View>: UIViewC
         boundsObservation?.invalidate()
         boundsObservation = nil
         attachedPresentedView = nil
+    }
+
+    private static func accessibilityValue(for state: PanelState) -> String {
+        switch state {
+        case .low: String(localized: "Collapsed")
+        case .medium: String(localized: "Half height")
+        case .high: String(localized: "Full height")
+        }
+    }
+
+    private func configureModeAppearance() {
+        if isFloatingMode {
+            view.clipsToBounds = false
+            passThroughView.activeHitFrameProvider = { [weak self] in
+                self?.contentClipView.frame ?? .zero
+            }
+            contentClipView.autoresizingMask = []
+            contentClipView.clipsToBounds = true
+            contentClipView.layer.borderWidth = 0.5
+            floatingShadowView.isHidden = false
+            // Force compact horizontal size class on the embedded tab bar controller so
+            // iPad renders the iPhone-style bottom floating Liquid Glass tab bar pill.
+            // Child tab hosts override back to the real size class so modal sheets
+            // presented from tabs keep native iPad presentation sizing.
+            embeddedTabBarController.traitOverrides.horizontalSizeClass = .compact
+            updateChildHostSizeClassOverrides()
+            grabberView.isHidden = false
+            grabberView.onAdjust = floatingConfig?.onAdjustPanelState
+            grabberView.accessibilityValue = Self.accessibilityValue(for: panelState)
+            floatingPanGesture?.isEnabled = !isTornDown
+            updateFloatingChromeStyle()
+        } else {
+            passThroughView.activeHitFrameProvider = nil
+            floatingShadowView.isHidden = true
+            floatingShadowView.layer.shadowOpacity = 0
+            floatingShadowView.layer.shadowPath = nil
+            contentClipView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            contentClipView.frame = view.bounds
+            contentClipView.clipsToBounds = false
+            contentClipView.layer.borderWidth = 0
+            contentClipView.layer.cornerRadius = 0
+            embeddedTabBarController.traitOverrides.horizontalSizeClass = .unspecified
+            updateChildHostSizeClassOverrides()
+            grabberView.isHidden = true
+            grabberView.onAdjust = nil
+            floatingPanGesture?.isEnabled = false
+        }
+    }
+
+    private func updateChildHostSizeClassOverrides() {
+        let target: UIUserInterfaceSizeClass = isFloatingMode ? traitCollection.horizontalSizeClass : .unspecified
+        for host in hosts {
+            host.traitOverrides.horizontalSizeClass = target
+        }
+    }
+
+    private func updateFloatingChromeStyle() {
+        guard isFloatingMode else {
+            floatingShadowView.layer.shadowOpacity = 0
+            contentClipView.layer.borderColor = nil
+            return
+        }
+        floatingShadowView.layer.shadowColor = UIColor.black.cgColor
+        floatingShadowView.layer.shadowRadius = 16
+        floatingShadowView.layer.shadowOffset = CGSize(width: 0, height: 6)
+        syncFloatingFrameAndVisuals()
+    }
+
+    private func layoutGrabber() {
+        guard isFloatingMode else { return }
+        let width = contentClipView.bounds.width
+        guard width > 0 else { return }
+        grabberView.frame = CGRect(x: 0, y: 0, width: width, height: 16)
+        grabberCapsule.frame = CGRect(x: (width - 36) / 2, y: 5, width: 36, height: 5)
+    }
+
+    private func layoutFloatingContentFrame() {
+        guard isFloatingMode, view.bounds.width > 0, view.bounds.height > 0 else { return }
+        let height = max(44, currentFloatingHeight)
+        let frame = CGRect(
+            x: 0,
+            y: view.bounds.height - height,
+            width: view.bounds.width,
+            height: height
+        )
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if contentClipView.frame != frame {
+            contentClipView.frame = frame
+            floatingShadowView.frame = frame
+            embeddedTabBarController.view.frame = contentClipView.bounds
+            embeddedTabBarController.view.layoutIfNeeded()
+        }
+        CATransaction.commit()
+    }
+
+    private func syncFloatingFrameAndVisuals() {
+        guard isFloatingMode else { return }
+        applyFloatingVisualHeight(currentFloatingHeight, deferCallbacks: true)
+    }
+
+    private func applyFloatingVisualHeight(_ height: CGFloat, deferCallbacks: Bool = false) {
+        currentFloatingHeight = height
+        floatingConfig?.heightTracker.height = height
+        layoutFloatingContentFrame()
+        layoutGrabber()
+        applyPresentationHeight(height, deferCallbacks: deferCallbacks)
+    }
+
+    // MARK: - Floating Spring Animator
+
+    private func animateFloatingHeight(to targetHeight: CGFloat, initialVelocity: CGFloat) {
+        guard !isTornDown, let cfg = floatingConfig else { return }
+        let safeTarget = PanelState.clampedFloatingHeight(targetHeight, maxHeight: cfg.maxHeight)
+        floatingTargetHeight = safeTarget
+
+        if UIAccessibility.isReduceMotionEnabled || abs(currentFloatingHeight - safeTarget) < 0.25 {
+            stopFloatingSpring()
+            applyFloatingVisualHeight(safeTarget, deferCallbacks: true)
+            flushPendingContentRefreshes()
+            return
+        }
+
+        floatingVelocity = min(4000, max(-4000, initialVelocity.isFinite ? initialVelocity : 0))
+        lastFloatingTickTimestamp = 0
+        if floatingDisplayLink == nil {
+            let link = CADisplayLink(target: DisplayLinkProxy(owner: self), selector: #selector(DisplayLinkProxy.tick(_:)))
+            link.add(to: .main, forMode: .common)
+            floatingDisplayLink = link
+        }
+        floatingDisplayLink?.isPaused = false
+    }
+
+    private func stopFloatingSpring() {
+        floatingDisplayLink?.isPaused = true
+        floatingVelocity = 0
+        lastFloatingTickTimestamp = 0
+    }
+
+    private func handleDisplayLinkTick(_ link: CADisplayLink) {
+        if link === floatingDisplayLink {
+            floatingDisplayLinkTick(timestamp: link.timestamp)
+        } else {
+            displayLinkTick()
+        }
+    }
+
+    private func floatingDisplayLinkTick(timestamp: CFTimeInterval) {
+        guard !isTornDown, isFloatingMode else {
+            stopFloatingSpring()
+            return
+        }
+        let dt: CGFloat
+        if lastFloatingTickTimestamp == 0 {
+            dt = 1.0 / 60.0
+        } else {
+            dt = CGFloat(timestamp - lastFloatingTickTimestamp)
+        }
+        lastFloatingTickTimestamp = timestamp
+
+        let step = PanelState.springStep(
+            position: currentFloatingHeight,
+            velocity: floatingVelocity,
+            target: floatingTargetHeight,
+            deltaTime: dt
+        )
+        floatingVelocity = step.velocity
+        applyFloatingVisualHeight(step.position, deferCallbacks: false)
+
+        if step.isSettled {
+            stopFloatingSpring()
+            flushPendingContentRefreshes()
+            if floatingTargetHeight <= PanelState.compactLowHeight + 1 {
+                setCompactStats(true, animated: false, deferred: false)
+            }
+        }
+    }
+
+    // MARK: - Floating Pan Gesture
+
+    private func cancelFloatingPan(notifyOwner: Bool, deferCallback: Bool) {
+        let hadDrag = isDraggingFloating
+        let fallback = currentFloatingHeight
+        let onStateChanged = floatingConfig?.onStateChanged
+        let maxHeight = floatingConfig?.maxHeight ?? lastFloatingMaxHeight
+        isDraggingFloating = false
+        panTouchStartLocation = nil
+
+        if let pan = floatingPanGesture,
+           hadDrag || pan.state == .began || pan.state == .changed {
+            isCancellingFloatingPan = true
+            pan.isEnabled = false
+            pan.isEnabled = !isTornDown && isFloatingMode
+            isCancellingFloatingPan = false
+        }
+
+        if notifyOwner, hadDrag {
+            let next = PanelState.closestFloatingState(to: fallback, maxHeight: maxHeight)
+            let target = PanelState.floatingHeight(for: next, maxHeight: maxHeight)
+            panelState = next
+            grabberView.accessibilityValue = Self.accessibilityValue(for: next)
+            animateFloatingHeight(to: target, initialVelocity: 0)
+            if let onStateChanged {
+                if deferCallback {
+                    Task { @MainActor in onStateChanged(next) }
+                } else {
+                    onStateChanged(next)
+                }
+            }
+        }
+    }
+
+    @objc private func handleFloatingPan(_ gesture: UIPanGestureRecognizer) {
+        guard !isCancellingFloatingPan, let cfg = floatingConfig, !isTornDown else { return }
+        // Measure translation and velocity in fixed window coordinates because
+        // `contentClipView`'s top edge moves upward/downward as the panel resizes.
+        let coordinateSpace: UIView = view.window ?? view
+        let translation = gesture.translation(in: coordinateSpace)
+        let safeTranslationY = translation.y.isFinite ? translation.y : 0
+
+        switch gesture.state {
+        case .began:
+            stopFloatingSpring()
+            isDraggingFloating = true
+            dragStartHeight = currentFloatingHeight
+        case .changed:
+            let live = PanelState.rubberBandedFloatingHeight(
+                dragStartHeight - safeTranslationY,
+                maxHeight: cfg.maxHeight
+            )
+            applyFloatingVisualHeight(live, deferCallbacks: false)
+        case .ended:
+            let velocityY = gesture.velocity(in: coordinateSpace).y
+            let safeVelocityY = velocityY.isFinite ? velocityY : 0
+            let predicted = currentFloatingHeight - safeVelocityY * 0.18
+            let next = PanelState.closestFloatingState(to: predicted, maxHeight: cfg.maxHeight)
+            let target = PanelState.floatingHeight(for: next, maxHeight: cfg.maxHeight)
+            isDraggingFloating = false
+            panTouchStartLocation = nil
+            panelState = next
+            grabberView.accessibilityValue = Self.accessibilityValue(for: next)
+            animateFloatingHeight(to: target, initialVelocity: -safeVelocityY)
+            Task { @MainActor in cfg.onStateChanged(next) }
+        case .cancelled, .failed:
+            let next = PanelState.closestFloatingState(to: currentFloatingHeight, maxHeight: cfg.maxHeight)
+            let target = PanelState.floatingHeight(for: next, maxHeight: cfg.maxHeight)
+            isDraggingFloating = false
+            panTouchStartLocation = nil
+            panelState = next
+            grabberView.accessibilityValue = Self.accessibilityValue(for: next)
+            animateFloatingHeight(to: target, initialVelocity: 0)
+            Task { @MainActor in cfg.onStateChanged(next) }
+        default:
+            break
+        }
+    }
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer === floatingPanGesture,
+              !isCancellingFloatingPan,
+              let pan = gestureRecognizer as? UIPanGestureRecognizer,
+              let cfg = floatingConfig,
+              !isTornDown else {
+            return false
+        }
+        let velocity = pan.velocity(in: view.window ?? view)
+        guard velocity.x.isFinite, velocity.y.isFinite,
+              abs(velocity.y) > abs(velocity.x) * 1.2 else {
+            panTouchStartLocation = nil
+            return false
+        }
+        let metrics = PanelTransitionMetrics.compute(
+            visibleHeight: currentFloatingHeight,
+            boundsHeight: contentClipView.bounds.height,
+            maxHeight: cfg.maxHeight,
+            headerNaturalHeight: headerNaturalHeight,
+            expandedCornerRadius: cfg.expandedCornerRadius,
+            isFloating: true
+        )
+        // When collapsed to the capsule, allow vertical drag-up anywhere on the capsule.
+        if metrics.reveal < 0.25 {
+            return true
+        }
+        // When expanded, test the initial touch-down point (before pan hysteresis)
+        // against the top grabber/header band so lists and stat cards keep scroll ownership.
+        let startLocation = panTouchStartLocation ?? pan.location(in: contentClipView)
+        let headerHitHeight = min(max(headerNaturalHeight, 44), max(44, currentFloatingHeight - 100))
+        let allows = startLocation.y >= 0 && startLocation.y <= headerHitHeight
+        if !allows {
+            panTouchStartLocation = nil
+        }
+        return allows
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard gestureRecognizer === floatingPanGesture else { return true }
+        let pointInClip = touch.location(in: contentClipView)
+        guard contentClipView.bounds.contains(pointInClip) else {
+            panTouchStartLocation = nil
+            return false
+        }
+        var current: UIView? = touch.view
+        let isExpanded = currentFloatingHeight > PanelState.compactLowHeight * 1.25
+        while let candidate = current {
+            if candidate is UITextField || candidate is UITextView || candidate is UISearchBar {
+                panTouchStartLocation = nil
+                return false
+            }
+            if isExpanded, candidate is UIControl, candidate.isDescendant(of: headerContainer) {
+                panTouchStartLocation = nil
+                return false
+            }
+            if candidate === contentClipView { break }
+            current = candidate.superview
+        }
+        panTouchStartLocation = pointInClip
+        return true
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        false
     }
 
     // MARK: - UITabBarControllerDelegate
@@ -374,6 +911,7 @@ final class CollapsibleSheetViewController<Header: View, Content: View>: UIViewC
         }
         hosts = newHosts
         tabMasks = newMasks
+        updateChildHostSizeClassOverrides()
         embeddedTabBarController.viewControllers = newHosts
         layoutHeaderAndTabMasks()
     }
@@ -398,7 +936,7 @@ final class CollapsibleSheetViewController<Header: View, Content: View>: UIViewC
     }
 
     private func layoutHeaderAndTabMasks() {
-        let width = view.bounds.width
+        let width = contentClipView.bounds.width
         guard width > 0 else { return }
         let headerFrame = CGRect(x: 0, y: 0, width: width, height: headerNaturalHeight)
         if headerContainer.frame != headerFrame {
@@ -408,7 +946,7 @@ final class CollapsibleSheetViewController<Header: View, Content: View>: UIViewC
             headerHost.view.frame = headerFrame
         }
 
-        let maskHeight = max(view.bounds.height, portraitHeight, 1000)
+        let maskHeight = max(contentClipView.bounds.height, portraitHeight, 1600)
         let tabMaskFrame = CGRect(x: 0, y: headerNaturalHeight, width: width, height: maskHeight)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -446,7 +984,7 @@ final class CollapsibleSheetViewController<Header: View, Content: View>: UIViewC
            radius > 0 {
             return radius
         }
-        return 55
+        return traitCollection.userInterfaceIdiom == .pad ? PanelState.floatingExpandedCornerRadius : 55
     }
 
     private func hasActivePresentationAnimations(in window: UIWindow) -> Bool {
@@ -497,7 +1035,7 @@ final class CollapsibleSheetViewController<Header: View, Content: View>: UIViewC
         guard !isTornDown, view.window != nil else { return }
         settledFrameCount = 0
         if displayLink == nil {
-            let link = CADisplayLink(target: DisplayLinkProxy(owner: self), selector: #selector(DisplayLinkProxy.tick))
+            let link = CADisplayLink(target: DisplayLinkProxy(owner: self), selector: #selector(DisplayLinkProxy.tick(_:)))
             link.add(to: .main, forMode: .common)
             displayLink = link
         }
@@ -569,61 +1107,98 @@ final class CollapsibleSheetViewController<Header: View, Content: View>: UIViewC
 
     private func applyPresentationHeight(_ visibleHeight: CGFloat, deferCallbacks: Bool = false) {
         let lowHeight = PanelState.compactLowHeight
-        let mediumHeight = PanelState.compactMediumHeight
-        let available = max(0, visibleHeight - lowHeight)
-        let reveal = min(available / lowHeight, 1)
-        let solid = min(max((visibleHeight - mediumHeight) / max(1, portraitHeight - mediumHeight), 0), 1)
+        let expandedRadius = floatingConfig?.expandedCornerRadius ?? preferredSheetCornerRadius
+        let maxHeight = floatingConfig?.maxHeight ?? portraitHeight
+        let metrics = PanelTransitionMetrics.compute(
+            visibleHeight: visibleHeight,
+            boundsHeight: isFloatingMode ? contentClipView.bounds.height : view.bounds.height,
+            maxHeight: maxHeight,
+            headerNaturalHeight: headerNaturalHeight,
+            expandedCornerRadius: expandedRadius,
+            isFloating: isFloatingMode
+        )
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
 
         // Background layers
-        let glassAlpha = 1 - reveal
-        glassView.alpha = glassAlpha
-        glassView.isHidden = glassAlpha <= 0.001
-        glassView.layer.cornerRadius = min(max(view.bounds.height, visibleHeight) / 2, preferredSheetCornerRadius)
+        glassView.alpha = metrics.glassAlpha
+        glassView.isHidden = metrics.glassAlpha <= 0.001
+        glassView.layer.cornerRadius = metrics.cornerRadius
 
-        materialView.alpha = reveal
-        materialView.isHidden = reveal <= 0.001
+        if isFloatingMode {
+            if abs(metrics.cornerRadius - lastAppliedCornerRadius) > 0.1 {
+                contentClipView.layer.cornerRadius = metrics.cornerRadius
+                floatingShadowView.layer.cornerRadius = metrics.cornerRadius
+                lastAppliedCornerRadius = metrics.cornerRadius
+                lastShadowBounds = .zero
+            }
+            let shadowBounds = floatingShadowView.bounds
+            if shadowBounds != lastShadowBounds, shadowBounds.width > 0, shadowBounds.height > 0 {
+                floatingShadowView.layer.shadowPath = UIBezierPath(
+                    roundedRect: shadowBounds,
+                    cornerRadius: metrics.cornerRadius
+                ).cgPath
+                lastShadowBounds = shadowBounds
+            }
+            // Fade outer border and shadow out completely at `.low` so the native
+            // Liquid Glass `UITabBar` pill floats cleanly without a grey halo wrapper.
+            let chromeReveal = metrics.reveal
+            contentClipView.layer.borderColor = UIColor.label
+                .resolvedColor(with: traitCollection)
+                .withAlphaComponent(0.08 * chromeReveal)
+                .cgColor
+            let baseShadowOpacity: Float = traitCollection.userInterfaceStyle == .dark ? 0.32 : 0.18
+            floatingShadowView.layer.shadowOpacity = baseShadowOpacity * Float(chromeReveal)
+            // Keep the grabber subtle over the expanded header and softly legible over the map at `.low`.
+            grabberCapsule.backgroundColor = chromeReveal < 0.3
+                ? UIColor.white.withAlphaComponent(0.75)
+                : UIColor.tertiaryLabel
+            grabberCapsule.layer.shadowColor = UIColor.black.cgColor
+            grabberCapsule.layer.shadowOpacity = chromeReveal < 0.3 ? 0.35 : 0
+            grabberCapsule.layer.shadowRadius = 2
+            grabberCapsule.layer.shadowOffset = CGSize(width: 0, height: 1)
+        }
 
-        let solidAlpha = solid * reveal
-        solidView.alpha = solidAlpha
-        solidView.isHidden = solidAlpha <= 0.001
+        materialView.alpha = metrics.materialAlpha
+        materialView.isHidden = metrics.materialAlpha <= 0.001
+
+        solidView.alpha = metrics.solidAlpha
+        solidView.isHidden = metrics.solidAlpha <= 0.001
 
         // Header fades out cleanly before the mask reaches the dice/profile buttons.
-        let headerAlpha = max(0, min(1, (reveal - 0.2) / 0.8))
-        let isInteractive = reveal >= 0.99
-        headerContainer.alpha = headerAlpha
-        headerContainer.isHidden = headerAlpha <= 0.001
-        headerContainer.isUserInteractionEnabled = isInteractive
-        headerContainer.accessibilityElementsHidden = !isInteractive
+        headerContainer.alpha = metrics.headerAlpha
+        headerContainer.isHidden = metrics.headerAlpha <= 0.001
+        headerContainer.isUserInteractionEnabled = metrics.isHeaderInteractive
+        headerContainer.accessibilityElementsHidden = !metrics.isHeaderInteractive
         headerMaskLayer.frame = CGRect(
             x: 0,
             y: 0,
-            width: view.bounds.width,
-            height: min(headerNaturalHeight, available)
+            width: max(0, isFloatingMode ? contentClipView.bounds.width : view.bounds.width),
+            height: metrics.headerMaskHeight
         )
 
         // Tab content hosts
         for host in hosts {
-            host.view.alpha = reveal
-            host.view.isUserInteractionEnabled = isInteractive
-            host.view.accessibilityElementsHidden = !isInteractive
+            host.view.alpha = metrics.reveal
+            host.view.isUserInteractionEnabled = metrics.isInteractive
+            host.view.accessibilityElementsHidden = !metrics.isInteractive
         }
 
         CATransaction.commit()
 
         // Avoid flipping OverviewTab's stat layout mid-collapse when heading to .low.
         let isCollapsingToLow = panelState == .low && visibleHeight > lowHeight + 1
-        if !isCollapsingToLow {
-            if let currentlyCompact = pendingCompactStats?.compact ?? layoutState.compactStatsOverride {
-                if currentlyCompact && visibleHeight >= expandStatsThreshold {
-                    setCompactStats(false, animated: true, deferred: deferCallbacks)
-                } else if !currentlyCompact && visibleHeight <= collapseStatsThreshold {
-                    setCompactStats(true, animated: true, deferred: deferCallbacks)
-                }
-            } else {
-                setCompactStats(visibleHeight < expandStatsThreshold, animated: false, deferred: deferCallbacks)
+        let currentCompact = pendingCompactStats?.compact ?? layoutState.compactStatsOverride
+        if let nextCompact = PanelStatsHysteresis.nextCompactState(
+            current: currentCompact,
+            visibleHeight: visibleHeight,
+            isCollapsingToLow: isCollapsingToLow
+        ) {
+            if currentCompact == nil {
+                setCompactStats(nextCompact, animated: false, deferred: deferCallbacks)
+            } else if nextCompact != currentCompact {
+                setCompactStats(nextCompact, animated: true, deferred: deferCallbacks)
             }
         }
 
@@ -655,7 +1230,9 @@ final class CollapsibleSheetViewController<Header: View, Content: View>: UIViewC
 
     private func setCompactStats(_ compact: Bool, animated: Bool, deferred: Bool) {
         if deferred {
-            guard pendingCompactStats?.compact != compact || (pendingCompactStats == nil && layoutState.compactStatsOverride != compact) else {
+            if let pending = pendingCompactStats {
+                guard pending.compact != compact || (pending.animated && !animated) else { return }
+            } else if layoutState.compactStatsOverride == compact {
                 return
             }
             pendingCompactStats = (compact, animated)
@@ -687,6 +1264,87 @@ final class CollapsibleSheetViewController<Header: View, Content: View>: UIViewC
                 layoutState.compactStatsOverride = compact
             }
         }
+    }
+}
+
+struct PanelTransitionMetrics: Equatable {
+    let reveal: CGFloat
+    let solid: CGFloat
+    let glassAlpha: CGFloat
+    let materialAlpha: CGFloat
+    let solidAlpha: CGFloat
+    let headerAlpha: CGFloat
+    let isInteractive: Bool
+    let isHeaderInteractive: Bool
+    let cornerRadius: CGFloat
+    let headerMaskHeight: CGFloat
+
+    static func compute(
+        visibleHeight: CGFloat,
+        boundsHeight: CGFloat,
+        maxHeight: CGFloat,
+        headerNaturalHeight: CGFloat,
+        expandedCornerRadius: CGFloat,
+        isFloating: Bool
+    ) -> PanelTransitionMetrics {
+        let lowHeight = PanelState.compactLowHeight
+        let mediumHeight = isFloating ? PanelState.floatingMediumHeight : PanelState.compactMediumHeight
+        let safeVisible = visibleHeight.isFinite ? max(0, visibleHeight) : lowHeight
+        let safeBounds = boundsHeight.isFinite ? max(0, boundsHeight) : safeVisible
+        let safeMax = maxHeight.isFinite ? max(mediumHeight + 1, maxHeight) : mediumHeight + 1
+        let safeHeader = headerNaturalHeight.isFinite ? max(0, headerNaturalHeight) : 0
+        let safeExpandedRadius = expandedCornerRadius.isFinite ? max(0, expandedCornerRadius) : PanelState.floatingExpandedCornerRadius
+
+        let available = max(0, safeVisible - lowHeight)
+        let reveal = min(available / lowHeight, 1)
+        let solid = min(max((safeVisible - mediumHeight) / max(1, safeMax - mediumHeight), 0), 1)
+        // In floating mode, omit the outer `UIGlassEffect` layer so the native
+        // Liquid Glass `UITabBar` pill does not sit inside a grey double-glass wrapper.
+        let glassAlpha: CGFloat = isFloating ? 0 : (1 - reveal)
+        let headerAlpha = max(0, min(1, (reveal - 0.2) / 0.8))
+        let isInteractive = reveal >= 0.99
+        let headerMaskHeight = min(safeHeader, available)
+        let isHeaderInteractive = headerAlpha >= 0.99 && (safeHeader == 0 || headerMaskHeight >= safeHeader - 1)
+
+        // Both iPhone sheet and iPad floating panel share the exact same continuous
+        // capsule-to-55pt corner radius curve.
+        let cornerRadius = min(max(safeBounds, safeVisible) / 2, safeExpandedRadius)
+
+        return PanelTransitionMetrics(
+            reveal: reveal,
+            solid: solid,
+            glassAlpha: glassAlpha,
+            materialAlpha: reveal,
+            solidAlpha: solid * reveal,
+            headerAlpha: headerAlpha,
+            isInteractive: isInteractive,
+            isHeaderInteractive: isHeaderInteractive,
+            cornerRadius: cornerRadius,
+            headerMaskHeight: headerMaskHeight
+        )
+    }
+}
+
+enum PanelStatsHysteresis {
+    static let expandThreshold: CGFloat = 410
+    static let collapseThreshold: CGFloat = 355
+
+    static func nextCompactState(
+        current: Bool?,
+        visibleHeight: CGFloat,
+        isCollapsingToLow: Bool
+    ) -> Bool? {
+        guard visibleHeight.isFinite, !isCollapsingToLow else { return nil }
+        guard let current else {
+            return visibleHeight < expandThreshold
+        }
+        if current && visibleHeight >= expandThreshold {
+            return false
+        }
+        if !current && visibleHeight <= collapseThreshold {
+            return true
+        }
+        return current
     }
 }
 

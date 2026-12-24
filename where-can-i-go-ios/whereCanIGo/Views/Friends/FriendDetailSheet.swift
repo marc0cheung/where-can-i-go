@@ -53,7 +53,7 @@ struct FriendDetailSheet: View {
             get: { summaryStats.map { SummaryBox(stats: $0, friendName: friend?.name ?? "") } },
             set: { if $0 == nil { summaryStats = nil } }
         )) { box in
-            TravelSummaryView(stats: box.stats, title: "Where \(box.friendName) has Been")
+            TravelSummaryView(stats: box.stats, title: "Where \(box.friendName) has Been", allowsSharing: false)
         }
         .alert("Nickname", isPresented: $editingNickname) {
             TextField("Nickname", text: $nicknameDraft)

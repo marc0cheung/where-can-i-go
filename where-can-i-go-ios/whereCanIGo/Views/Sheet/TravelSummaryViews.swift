@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 struct TravelSummaryView: View {
     let stats: TravelStats
     var title: LocalizedStringKey = "Where I've Been"
+    var allowsSharing = true
     @Environment(\.dismiss) private var dismiss
 
     @State private var cardTapCount = 0
@@ -28,20 +29,25 @@ struct TravelSummaryView: View {
             .fullScreenCover(isPresented: $showEasterEgg) {
                 OpenWorldEasterEggView()
             }
-            .sheet(isPresented: $showShareOptions) {
+            .sheet(isPresented: Binding(
+                get: { allowsSharing && showShareOptions },
+                set: { showShareOptions = $0 }
+            )) {
                 TravelCardShareSheet(stats: stats, title: title)
             }
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showShareOptions = true
-                    } label: {
-                        Label("Share", systemImage: "square.and.arrow.up")
+                if allowsSharing {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            showShareOptions = true
+                        } label: {
+                            Label("Share", systemImage: "square.and.arrow.up")
+                        }
                     }
+                    ToolbarSpacer(.fixed, placement: .topBarTrailing)
                 }
-                ToolbarSpacer(.fixed, placement: .topBarTrailing)
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(role: .close) { dismiss() }
                 }

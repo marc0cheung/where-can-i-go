@@ -6,6 +6,7 @@ struct ContentView: View {
     @Environment(UserProfileStore.self) private var profileStore
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @State private var selectedTab: PanelTab = .overview
     @State private var panelState: PanelState = .low
@@ -16,9 +17,9 @@ struct ContentView: View {
     @State private var isMapLoading = true
     @State private var wishlistCountry: Country?
     @State private var policyCountry: Country?
-    /// Live drag delta while the user is dragging the iPad panel handle.
-    /// Positive = drag down (panel shrinks). Reset to 0 on release.
-    @State private var dragOffset: CGFloat = 0
+    /// Tracks the floating panel's live UIKit-animated height so only
+    /// `FloatingCountryDetailCardHost` updates during drags and springs.
+    @State private var floatingHeightTracker = FloatingHeightTracker()
     /// Width of the trailing system strip inside the compact sheet (0 when absent).
     @State private var sideStripWidth: CGFloat = 0
     /// Height of the sheet header in side-strip mode, where it overlays the tab view.
@@ -26,18 +27,14 @@ struct ContentView: View {
     @State private var liveCompactPanelHeight: CGFloat? = nil
     @State private var countryCardHeight: CGFloat = 0
 
-    // Regular size class (iPad / wide window) floating-panel metrics.
-    private let regularPanelWidth: CGFloat = 390
-    private let regularPanelSideInset: CGFloat = 16
-    private let regularPanelBottomInset: CGFloat = 24
-    private let regularPanelCornerRadius: CGFloat = 30
-    private let regularPanelMinHeight: CGFloat = 220
-
     private var isRegularWidth: Bool { horizontalSizeClass == .regular }
 
     private func usesCollapsibleSheet(_ proxy: GeometryProxy) -> Bool {
-        UIDevice.current.userInterfaceIdiom == .phone && !isRegularWidth
-            && verticalSizeClass == .regular && !hasSideStrip(proxy)
+        PanelState.shouldUseCollapsibleSheet(
+            horizontalSizeClass: horizontalSizeClass,
+            verticalSizeClass: verticalSizeClass,
+            hasSideStrip: hasSideStrip(proxy)
+        )
     }
 
     /// Compact windows with a large trailing safe-area inset reserve a side
@@ -47,7 +44,11 @@ struct ContentView: View {
     /// Landscape iPhones are excluded: their horizontal insets are symmetric.
     private func hasSideStrip(_ proxy: GeometryProxy) -> Bool {
         let insets = proxy.safeAreaInsets
-        return !isRegularWidth && insets.trailing > 20 && insets.leading < 1
+        return PanelState.hasSideStrip(
+            horizontalSizeClass: horizontalSizeClass,
+            leadingSafeInset: insets.leading,
+            trailingSafeInset: insets.trailing
+        )
     }
 
     private var sheetSolidBackground: Color {
@@ -99,13 +100,7 @@ struct ContentView: View {
             .accessibilityElement()
             .accessibilityLabel("Resize panel")
             .accessibilityAdjustableAction { direction in
-                let states = PanelState.allCases
-                guard let index = states.firstIndex(of: panelState) else { return }
-                switch direction {
-                case .increment: panelState = states[min(index + 1, states.count - 1)]
-                case .decrement: panelState = states[max(index - 1, 0)]
-                @unknown default: break
-                }
+                panelState = PanelState.nextState(from: panelState, for: direction)
             }
     }
 
@@ -146,11 +141,17 @@ struct ContentView: View {
 
     private func sheetHeader(dicePreview: PanelState = .low) -> some View {
         SheetHeader(
-            onDiceRoll: { withAnimation(.smooth(duration: 0.25)) { panelState = dicePreview } },
+            onDiceRoll: {
+                if isRegularWidth {
+                    panelState = dicePreview
+                } else {
+                    withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { panelState = dicePreview }
+                }
+            },
             selectedDiceContinents: $selectedDiceContinents,
             selectedDiceAirlines: $selectedDiceAirlines,
             diceIncludesAllEntryRequirements: $diceIncludesAllEntryRequirements,
-            isFloatingPanel: isRegularWidth
+            isFloatingPanel: false
         )
     }
 
@@ -170,7 +171,12 @@ struct ContentView: View {
     }
 
     @ViewBuilder
-    private func panelBody(sideStrip: Bool, portraitHeight: CGFloat? = nil, sideStripTopInset: CGFloat = 0) -> some View {
+    private func panelBody(
+        sideStrip: Bool,
+        portraitHeight: CGFloat? = nil,
+        floatingConfig: FloatingPanelConfig? = nil,
+        sideStripTopInset: CGFloat = 0
+    ) -> some View {
         Group {
             if sideStrip {
                 // The TabView spans the full sheet height so the vertical tab bar
@@ -190,7 +196,8 @@ struct ContentView: View {
                     selection: selectedTab,
                     panelState: panelState,
                     portraitHeight: portraitHeight,
-                    tracksVisibleHeight: appState.selectedCountryCode != nil,
+                    tracksVisibleHeight: floatingConfig == nil && appState.selectedCountryCode != nil,
+                    floatingConfig: floatingConfig,
                     onVisibleHeightChange: { height in
                         guard appState.selectedCountryCode != nil else { return }
                         if let current = liveCompactPanelHeight, abs(current - height) < 0.5 { return }
@@ -198,8 +205,16 @@ struct ContentView: View {
                     }
                 ) { tab in
                     selectedTab = tab
-                    if panelState == .low {
-                        withAnimation(.smooth(duration: 0.25)) { panelState = .medium }
+                    let next = PanelState.nextStateOnTabSelect(
+                        current: panelState,
+                        isCollapsibleOrFloating: true
+                    )
+                    if next != panelState {
+                        if floatingConfig != nil {
+                            panelState = next
+                        } else {
+                            withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { panelState = next }
+                        }
                     }
                 } header: {
                     sheetHeader(dicePreview: .medium)
@@ -213,7 +228,7 @@ struct ContentView: View {
                         .environment(profileStore)
                         .environment(friendStore)
                 }
-                .ignoresSafeArea(.container, edges: .all)
+                .ignoresSafeArea(.container, edges: floatingConfig == nil ? .all : [])
             } else {
                 VStack(spacing: 0) {
                     sheetHeader()
@@ -265,12 +280,16 @@ struct ContentView: View {
                 bottomOcclusionHeight: mapBottomOcclusion,
                 onGeometryLoaded: { isMapLoading = false },
                 onCountryTapped: {
-                    if isCollapsible {
-                        if panelState == .high {
-                            withAnimation(.smooth(duration: 0.25)) { panelState = .medium }
+                    let next = PanelState.nextStateOnMapTap(
+                        current: panelState,
+                        isCollapsibleOrFloating: isCollapsible || isRegularWidth
+                    )
+                    if next != panelState {
+                        if isRegularWidth {
+                            panelState = next
+                        } else {
+                            withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { panelState = next }
                         }
-                    } else {
-                        withAnimation(.smooth(duration: 0.25)) { panelState = .low }
                     }
                 }
             )
@@ -286,18 +305,22 @@ struct ContentView: View {
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
                         .glassEffect(.regular, in: .capsule)
-                        .padding(.top, 16)
+                        .padding(.top, max(16, proxy.safeAreaInsets.top + 8))
                         .allowsHitTesting(false)
                     }
                 }
                 .overlay(alignment: .bottomLeading) {
                     if isRegularWidth {
-                        regularWidthOverlay(availableHeight: proxy.size.height)
+                        regularWidthOverlay(proxy: proxy)
                     }
                 }
                 .overlay(alignment: .bottom) {
                     if !isRegularWidth,
-                       !isCollapsible || panelState != .high,
+                       PanelState.showsCountryDetailCard(
+                           panelState: panelState,
+                           isRegularWidth: isRegularWidth,
+                           isCollapsible: isCollapsible
+                       ),
                        let code = appState.selectedCountryCode,
                        let country = appState.country(for: code) {
                         countryDetailCard(code: code, country: country)
@@ -317,7 +340,7 @@ struct ContentView: View {
                     }
                 }
                 .overlay(alignment: .bottomTrailing) {
-                    if isRegularWidth || panelState != .high {
+                    if PanelState.showsHomeButton(panelState: panelState, isRegularWidth: isRegularWidth) {
                         homeButton
                             .padding(.trailing, sideStrip ? sideStripWidth + 16 : 16)
                             .padding(
@@ -333,9 +356,18 @@ struct ContentView: View {
                             .transition(.opacity)
                     }
                 }
-                .animation(.smooth(duration: 0.25), value: appState.selectedCountryCode)
-                .animation(.smooth(duration: 0.25), value: panelState)
-                .animation(.smooth(duration: 0.25), value: countryCardHeight)
+                .animation(
+                    isRegularWidth || reduceMotion ? nil : .smooth(duration: 0.25),
+                    value: appState.selectedCountryCode
+                )
+                .animation(
+                    isRegularWidth || reduceMotion ? nil : .smooth(duration: 0.25),
+                    value: panelState
+                )
+                .animation(
+                    isRegularWidth || reduceMotion ? nil : .smooth(duration: 0.25),
+                    value: countryCardHeight
+                )
                 // Visibility is derived from layout, not UIKit's dismissal write-back
                 // when a fold transition replaces the sheet with the floating panel.
                 .sheet(isPresented: .constant(!isRegularWidth && didConfigurePanel)) {
@@ -355,16 +387,18 @@ struct ContentView: View {
                 }
                 .onAppear {
                     if !didConfigurePanel {
-                        if isCollapsible { panelState = .medium }
+                        panelState = PanelState.initialPanelState(isCollapsible: isCollapsible, isRegularWidth: isRegularWidth)
                         didConfigurePanel = true
                     }
                     appState.refreshVisaValidity()
                     showIncomingCard(friendStore.incomingCardURL)
                 }
         }
-        .onChange(of: appState.selectedCountryCode) { _, code in
+        .onChange(of: appState.selectedCountryCode) { oldCode, code in
             if code == nil {
                 liveCompactPanelHeight = nil
+                countryCardHeight = 0
+            } else if oldCode != code {
                 countryCardHeight = 0
             }
         }
@@ -372,7 +406,9 @@ struct ContentView: View {
             showIncomingCard(url)
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { appState.refreshVisaValidity() }
+            if phase == .active {
+                appState.refreshVisaValidity()
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
             appState.refreshVisaValidity()
@@ -416,7 +452,10 @@ struct ContentView: View {
         topSafeInset: CGFloat,
         bottomSafeInset: CGFloat
     ) -> CGFloat {
-        if isRegularWidth { return regularPanelBottomInset }
+        if isRegularWidth {
+            let safeBottom = bottomSafeInset.isFinite ? max(0, bottomSafeInset) : 0
+            return max(PanelState.regularPanelBottomInset, safeBottom + 8)
+        }
         let showsCountryCard = appState.selectedCountryCode.flatMap { appState.country(for: $0) } != nil
         let base = compactSheetTopOffset(
             sideStrip: sideStrip,
@@ -478,89 +517,103 @@ struct ContentView: View {
     }
 
     /// Bottom-leading floating column used on iPad / regular-width windows.
-    /// The country detail card (when present) stacks directly above the panel
-    /// so both share the same 390pt visual width.
+    /// The UIKit container stays at a fixed frame height and owns interactive
+    /// dragging + spring animation internally (with `PanelPassThroughView`
+    /// forwarding upper touches to the map), avoiding SwiftUI composite `bounds`
+    /// animations and keeping drags/expansions at a locked 120fps.
     @ViewBuilder
-    private func regularWidthOverlay(availableHeight: CGFloat) -> some View {
-        let targetHeight = panelState.iPadHeight(availableHeight: availableHeight)
-        let maxHeight = max(regularPanelMinHeight, availableHeight - regularPanelBottomInset - 8)
-        let currentHeight = min(maxHeight, max(regularPanelMinHeight, targetHeight - dragOffset))
+    private func regularWidthOverlay(proxy: GeometryProxy) -> some View {
+        let insets = proxy.safeAreaInsets
+        let maxHeight = PanelState.floatingMaxHeight(
+            safeAreaHeight: proxy.size.height,
+            topSafeInset: insets.top,
+            bottomSafeInset: insets.bottom
+        )
+        let panelWidth = PanelState.floatingPanelWidth(
+            safeAreaWidth: proxy.size.width,
+            leadingSafeInset: insets.leading,
+            trailingSafeInset: insets.trailing
+        )
+        let safeBottom = insets.bottom.isFinite ? max(0, insets.bottom) : 0
+        let safeLeading = insets.leading.isFinite ? max(0, insets.leading) : 0
+        let bottomPadding = max(PanelState.regularPanelBottomInset, safeBottom + 8)
+        let extraLeading = max(0, (safeLeading + 8) - PanelState.regularPanelSideInset)
+        let containerHeight = max(
+            PanelState.compactLowHeight,
+            min(maxHeight + 48, PanelState.floatingMaxExpandedHeight + 48)
+        )
 
-        VStack(spacing: 12) {
-            if let code = appState.selectedCountryCode,
+        ZStack(alignment: .bottom) {
+            panelBody(
+                sideStrip: false,
+                portraitHeight: min(maxHeight, PanelState.floatingMaxExpandedHeight),
+                floatingConfig: FloatingPanelConfig(
+                    maxHeight: maxHeight,
+                    expandedCornerRadius: PanelState.floatingExpandedCornerRadius,
+                    heightTracker: floatingHeightTracker,
+                    onStateChanged: { next in
+                        panelState = next
+                    },
+                    onAdjustPanelState: { direction in
+                        panelState = PanelState.nextState(from: panelState, for: direction)
+                    }
+                )
+            )
+            .frame(width: panelWidth, height: containerHeight)
+            .transaction { $0.animation = nil }
+            .padding(.horizontal, PanelState.regularPanelSideInset)
+
+            if PanelState.showsCountryDetailCard(
+                panelState: panelState,
+                isRegularWidth: true,
+                isCollapsible: false
+            ),
+               let code = appState.selectedCountryCode,
                let country = appState.country(for: code) {
-                countryDetailCard(code: code, country: country)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                FloatingCountryDetailCardHost(
+                    tracker: floatingHeightTracker,
+                    panelState: panelState,
+                    maxHeight: maxHeight,
+                    cardHeight: $countryCardHeight
+                ) {
+                    countryDetailCard(code: code, country: country)
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-
-            iPadFloatingPanel(currentHeight: currentHeight, availableHeight: availableHeight)
-                .padding(.horizontal, regularPanelSideInset)
         }
         // Total column width matches the card's built-in 16pt horizontal
-        // padding, so the card and the panel align at the same 390pt width.
-        .frame(width: regularPanelWidth + regularPanelSideInset * 2)
-        .padding(.bottom, regularPanelBottomInset)
+        // padding, so the card and the panel align at the same visual width.
+        .frame(width: panelWidth + PanelState.regularPanelSideInset * 2, alignment: .bottom)
+        .padding(.leading, extraLeading)
+        .padding(.bottom, bottomPadding)
     }
+}
 
-    /// The rounded panel itself: drag handle at top, then the shared
-    /// `panelContent`. Forced to compact horizontal size class so the inner
-    /// TabView uses the iPhone-style bottom tab bar on iPad too.
-    @ViewBuilder
-    private func iPadFloatingPanel(currentHeight: CGFloat, availableHeight: CGFloat) -> some View {
-        VStack(spacing: 0) {
-            iPadDragHandle(availableHeight: availableHeight)
-            panelBody(sideStrip: false)
-        }
-        .frame(width: regularPanelWidth, height: currentHeight)
-        .background {
-            Rectangle().fill(.thinMaterial)
-                .overlay {
-                    sheetSolidBackground.opacity(panelState == .high ? 1 : 0)
-                }
-        }
-        .environment(\.horizontalSizeClass, .compact)
-        .clipShape(RoundedRectangle(cornerRadius: regularPanelCornerRadius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: regularPanelCornerRadius, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+/// Isolated observer reading `FloatingHeightTracker.height` so only the
+/// floating `CountryDetailCard` repositions during drags/springs without
+/// re-evaluating `ContentView.body` or `CountryMapView`.
+private struct FloatingCountryDetailCardHost<Card: View>: View {
+    let tracker: FloatingHeightTracker
+    let panelState: PanelState
+    let maxHeight: CGFloat
+    @Binding var cardHeight: CGFloat
+    @ViewBuilder let card: () -> Card
+
+    var body: some View {
+        let liveHeight = tracker.height
+        let opacity = PanelState.floatingDetailCardOpacity(
+            panelState: panelState,
+            livePanelHeight: liveHeight,
+            maxPanelHeight: maxHeight,
+            cardHeight: cardHeight
         )
-        .shadow(color: .black.opacity(0.18), radius: 16, x: 0, y: 6)
-    }
-
-    @ViewBuilder
-    private func iPadDragHandle(availableHeight: CGFloat) -> some View {
-        Capsule()
-            .fill(Color(.systemGray3))
-            .frame(width: 36, height: 5)
-            .padding(.top, 8)
-            .padding(.bottom, 6)
-            .frame(maxWidth: .infinity)
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 2)
-                    .onChanged { value in
-                        dragOffset = value.translation.height
-                    }
-                    .onEnded { value in
-                        let base = panelState.iPadHeight(availableHeight: availableHeight)
-                        // Use predicted end for velocity-aware snapping.
-                        let predictedHeight = base - value.predictedEndTranslation.height
-                        let newState = closestState(to: predictedHeight, availableHeight: availableHeight)
-                        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
-                            panelState = newState
-                            dragOffset = 0
-                        }
-                    }
-            )
-            .accessibilityAddTraits(.isButton)
-            .accessibilityLabel("Resize panel")
-    }
-
-    /// Pick the `PanelState` whose target height is closest to `height`.
-    private func closestState(to height: CGFloat, availableHeight: CGFloat) -> PanelState {
-        PanelState.allCases.min { lhs, rhs in
-            abs(lhs.iPadHeight(availableHeight: availableHeight) - height) <
-            abs(rhs.iPadHeight(availableHeight: availableHeight) - height)
-        } ?? .low
+        card()
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                cardHeight = $0
+            }
+            .opacity(opacity)
+            .allowsHitTesting(opacity >= 0.99)
+            .accessibilityHidden(opacity < 0.99)
+            .padding(.bottom, max(PanelState.compactLowHeight, liveHeight) + PanelState.detailCardSpacing)
     }
 }
