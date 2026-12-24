@@ -84,6 +84,61 @@ enum PanelState: Hashable, CaseIterable {
     static let regularPanelTopInset: CGFloat = 16
     static let regularPanelMinTopPadding: CGFloat = 44
     static let detailCardSpacing: CGFloat = 12
+    /// Unfolded iPhone Duo collapsed-pill offsets (never applied to iPad or standard iPhone).
+    static let duoCollapsedTabBarYOffset: CGFloat = 14
+    static let duoCollapsedTabBarXOffset: CGFloat = -10
+    static let duoHomeButtonBottomOffset: CGFloat = 8
+
+    static func isUnfoldedDuo(
+        idiom: UIUserInterfaceIdiom,
+        horizontalSizeClass: UserInterfaceSizeClass?,
+        fullSize: CGSize
+    ) -> Bool {
+        guard idiom == .phone, horizontalSizeClass == .regular else { return false }
+        let shortSide = min(fullSize.width, fullSize.height)
+        return shortSide.isFinite && shortSide >= 500
+    }
+
+    static func floatingPanelBottomInset(
+        bottomSafeInset: CGFloat,
+        isUnfoldedDuo: Bool = false
+    ) -> CGFloat {
+        let safeBottom = bottomSafeInset.isFinite ? max(0, bottomSafeInset) : 0
+        if isUnfoldedDuo {
+            return max(regularPanelBottomInset, safeBottom - 6)
+        }
+        return max(regularPanelBottomInset, safeBottom + 8)
+    }
+
+    static func floatingPanelLeadingInset(
+        leadingSafeInset: CGFloat,
+        isUnfoldedDuo: Bool = false
+    ) -> CGFloat {
+        let safeLeading = leadingSafeInset.isFinite ? max(0, leadingSafeInset) : 0
+        if isUnfoldedDuo {
+            return safeLeading > 24 ? safeLeading + 8 : 12
+        }
+        return max(regularPanelSideInset, safeLeading + 8)
+    }
+
+    static func duoHomeButtonTrailingPadding(
+        leadingSafeInset: CGFloat,
+        trailingSafeInset: CGFloat
+    ) -> CGFloat {
+        let safeLeading = leadingSafeInset.isFinite ? max(0, leadingSafeInset) : 0
+        let safeTrailing = trailingSafeInset.isFinite ? max(0, trailingSafeInset) : 0
+        // Use the smaller horizontal inset so an asymmetric top-right status
+        // bar (e.g. unfolded Duo landscape) doesn't push the bottom-right
+        // home button inward.
+        let cornerInset = min(safeLeading, safeTrailing)
+        return max(regularPanelSideInset, cornerInset)
+    }
+
+    static func duoHomeButtonBottomPadding(
+        bottomSafeInset: CGFloat
+    ) -> CGFloat {
+        floatingPanelBottomInset(bottomSafeInset: bottomSafeInset, isUnfoldedDuo: true) + duoHomeButtonBottomOffset
+    }
 
     static func shouldUseCollapsibleSheet(
         horizontalSizeClass: UserInterfaceSizeClass?,
@@ -153,7 +208,8 @@ enum PanelState: Hashable, CaseIterable {
     static func floatingMaxHeight(
         safeAreaHeight: CGFloat,
         topSafeInset: CGFloat,
-        bottomSafeInset: CGFloat
+        bottomSafeInset: CGFloat,
+        isUnfoldedDuo: Bool = false
     ) -> CGFloat {
         let maxSaneDimension: CGFloat = 100_000
         guard safeAreaHeight.isFinite, safeAreaHeight <= maxSaneDimension else { return floatingMediumHeight }
@@ -161,7 +217,7 @@ enum PanelState: Hashable, CaseIterable {
         let safeBottom = bottomSafeInset.isFinite ? min(maxSaneDimension, max(0, bottomSafeInset)) : 0
         let fullHeight = max(0, safeAreaHeight) + safeTop + safeBottom
         let topPadding = max(regularPanelMinTopPadding, safeTop + regularPanelTopInset)
-        let bottomPadding = max(regularPanelBottomInset, safeBottom + 8)
+        let bottomPadding = floatingPanelBottomInset(bottomSafeInset: safeBottom, isUnfoldedDuo: isUnfoldedDuo)
         let result = fullHeight - topPadding - bottomPadding
         guard fullHeight.isFinite, result.isFinite else { return floatingMediumHeight }
         return max(compactLowHeight, result)
@@ -170,13 +226,14 @@ enum PanelState: Hashable, CaseIterable {
     static func floatingPanelWidth(
         safeAreaWidth: CGFloat,
         leadingSafeInset: CGFloat,
-        trailingSafeInset: CGFloat
+        trailingSafeInset: CGFloat,
+        isUnfoldedDuo: Bool = false
     ) -> CGFloat {
         guard safeAreaWidth.isFinite, safeAreaWidth > 0 else { return 0 }
         let safeLeading = leadingSafeInset.isFinite ? max(0, leadingSafeInset) : 0
         let safeTrailing = trailingSafeInset.isFinite ? max(0, trailingSafeInset) : 0
         let fullWidth = safeAreaWidth + safeLeading + safeTrailing
-        let leadingPadding = max(regularPanelSideInset, safeLeading + 8)
+        let leadingPadding = floatingPanelLeadingInset(leadingSafeInset: safeLeading, isUnfoldedDuo: isUnfoldedDuo)
         let trailingMargin = max(regularPanelSideInset, safeTrailing + 8)
         return min(regularPanelWidth, max(0, fullWidth - leadingPadding - trailingMargin))
     }

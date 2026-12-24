@@ -317,6 +317,23 @@ final class PanelBehaviorTests: XCTestCase {
         XCTAssertFalse(collapsed.isInteractive)
         XCTAssertEqual(collapsed.cornerRadius, 46, accuracy: 0.001) // capsule at 92pt height
         XCTAssertEqual(collapsed.headerMaskHeight, 0, accuracy: 0.001)
+        // Default (iPad) keeps zero collapsed offsets matching ab3904b.
+        XCTAssertEqual(collapsed.floatingTabBarYOffset, 0, accuracy: 0.001)
+        XCTAssertEqual(collapsed.floatingTabBarXOffset, 0, accuracy: 0.001)
+        XCTAssertEqual(collapsed.floatingGrabberTopInset, 5, accuracy: 0.001)
+
+        let duoCollapsed = PanelTransitionMetrics.compute(
+            visibleHeight: 92,
+            boundsHeight: 92,
+            maxHeight: 760,
+            headerNaturalHeight: 84,
+            expandedCornerRadius: PanelState.floatingExpandedCornerRadius,
+            isFloating: true,
+            appliesDuoCollapsedOffsets: true
+        )
+        XCTAssertEqual(duoCollapsed.floatingTabBarYOffset, 14, accuracy: 0.001)
+        XCTAssertEqual(duoCollapsed.floatingTabBarXOffset, -10, accuracy: 0.001)
+        XCTAssertEqual(duoCollapsed.floatingGrabberTopInset, 13, accuracy: 0.001)
 
         let preview = PanelTransitionMetrics.compute(
             visibleHeight: 300,
@@ -324,7 +341,8 @@ final class PanelBehaviorTests: XCTestCase {
             maxHeight: 760,
             headerNaturalHeight: 84,
             expandedCornerRadius: PanelState.floatingExpandedCornerRadius,
-            isFloating: true
+            isFloating: true,
+            appliesDuoCollapsedOffsets: true
         )
         XCTAssertEqual(preview.reveal, 1, accuracy: 0.001)
         XCTAssertEqual(preview.glassAlpha, 0, accuracy: 0.001)
@@ -334,6 +352,9 @@ final class PanelBehaviorTests: XCTestCase {
         XCTAssertTrue(preview.isInteractive)
         XCTAssertEqual(preview.cornerRadius, 55, accuracy: 0.001) // matches iPhone 55pt corner radius
         XCTAssertEqual(preview.headerMaskHeight, 84, accuracy: 0.001)
+        XCTAssertEqual(preview.floatingTabBarYOffset, 0, accuracy: 0.001)
+        XCTAssertEqual(preview.floatingTabBarXOffset, 0, accuracy: 0.001)
+        XCTAssertEqual(preview.floatingGrabberTopInset, 5, accuracy: 0.001)
 
         let expanded = PanelTransitionMetrics.compute(
             visibleHeight: 760,
@@ -341,12 +362,16 @@ final class PanelBehaviorTests: XCTestCase {
             maxHeight: 760,
             headerNaturalHeight: 84,
             expandedCornerRadius: PanelState.floatingExpandedCornerRadius,
-            isFloating: true
+            isFloating: true,
+            appliesDuoCollapsedOffsets: true
         )
         XCTAssertEqual(expanded.reveal, 1, accuracy: 0.001)
         XCTAssertEqual(expanded.solidAlpha, 1, accuracy: 0.001)
         XCTAssertEqual(expanded.cornerRadius, 55, accuracy: 0.001)
         XCTAssertTrue(expanded.isInteractive)
+        XCTAssertEqual(expanded.floatingTabBarYOffset, 0, accuracy: 0.001)
+        XCTAssertEqual(expanded.floatingTabBarXOffset, 0, accuracy: 0.001)
+        XCTAssertEqual(expanded.floatingGrabberTopInset, 5, accuracy: 0.001)
 
         // Mid-transition never enables hit-testing early (prevents invisible tap-through).
         let mid = PanelTransitionMetrics.compute(
@@ -388,6 +413,9 @@ final class PanelBehaviorTests: XCTestCase {
         )
         XCTAssertEqual(phoneCollapsed.cornerRadius, 46, accuracy: 0.001)
         XCTAssertFalse(phoneCollapsed.isInteractive)
+        XCTAssertEqual(phoneCollapsed.floatingTabBarYOffset, 0, accuracy: 0.001)
+        XCTAssertEqual(phoneCollapsed.floatingTabBarXOffset, 0, accuracy: 0.001)
+        XCTAssertEqual(phoneCollapsed.floatingGrabberTopInset, 5, accuracy: 0.001)
 
         let phoneExpanded = PanelTransitionMetrics.compute(
             visibleHeight: 750,
@@ -395,10 +423,14 @@ final class PanelBehaviorTests: XCTestCase {
             maxHeight: 800,
             headerNaturalHeight: 84,
             expandedCornerRadius: 55,
-            isFloating: false
+            isFloating: false,
+            appliesDuoCollapsedOffsets: true
         )
         XCTAssertEqual(phoneExpanded.cornerRadius, 55, accuracy: 0.001)
         XCTAssertTrue(phoneExpanded.isInteractive)
+        XCTAssertEqual(phoneExpanded.floatingTabBarYOffset, 0, accuracy: 0.001)
+        XCTAssertEqual(phoneExpanded.floatingTabBarXOffset, 0, accuracy: 0.001)
+        XCTAssertEqual(phoneExpanded.floatingGrabberTopInset, 5, accuracy: 0.001)
 
         let bad = PanelTransitionMetrics.compute(
             visibleHeight: .nan,
@@ -549,5 +581,130 @@ final class PanelBehaviorTests: XCTestCase {
             ),
             0
         )
+    }
+
+    // MARK: - iPhone Duo isolation (unfolded Duo, folded Duo orientation, zero impact on iPhone/iPad)
+
+    func testIsUnfoldedDuoIsolatesFoldableInnerDisplay() {
+        // Unfolded Duo portrait & landscape.
+        XCTAssertTrue(
+            PanelState.isUnfoldedDuo(idiom: .phone, horizontalSizeClass: .regular, fullSize: CGSize(width: 669, height: 951))
+        )
+        XCTAssertTrue(
+            PanelState.isUnfoldedDuo(idiom: .phone, horizontalSizeClass: .regular, fullSize: CGSize(width: 951, height: 669))
+        )
+        // iPad never matches isUnfoldedDuo.
+        XCTAssertFalse(
+            PanelState.isUnfoldedDuo(idiom: .pad, horizontalSizeClass: .regular, fullSize: CGSize(width: 1180, height: 820))
+        )
+        XCTAssertFalse(
+            PanelState.isUnfoldedDuo(idiom: .pad, horizontalSizeClass: .compact, fullSize: CGSize(width: 390, height: 820))
+        )
+        // Standard iPhone Pro Max landscape (short side 430 < 500).
+        XCTAssertFalse(
+            PanelState.isUnfoldedDuo(idiom: .phone, horizontalSizeClass: .regular, fullSize: CGSize(width: 932, height: 430))
+        )
+        // Folded Duo outer screen (compact).
+        XCTAssertFalse(
+            PanelState.isUnfoldedDuo(idiom: .phone, horizontalSizeClass: .compact, fullSize: CGSize(width: 466, height: 678))
+        )
+    }
+
+    func testFloatingPanelInsetsIsolateUnfoldedDuoFromiPad() {
+        // iPad preserves exact ab3904b values.
+        XCTAssertEqual(PanelState.floatingPanelBottomInset(bottomSafeInset: 20, isUnfoldedDuo: false), 28)
+        XCTAssertEqual(PanelState.floatingPanelBottomInset(bottomSafeInset: 0, isUnfoldedDuo: false), 24)
+        XCTAssertEqual(PanelState.floatingPanelLeadingInset(leadingSafeInset: 0, isUnfoldedDuo: false), 16)
+        XCTAssertEqual(PanelState.floatingPanelLeadingInset(leadingSafeInset: 16, isUnfoldedDuo: false), 24)
+
+        // Unfolded Duo moves panel further left and down.
+        XCTAssertEqual(PanelState.floatingPanelBottomInset(bottomSafeInset: 42, isUnfoldedDuo: true), 36)
+        XCTAssertEqual(PanelState.floatingPanelBottomInset(bottomSafeInset: 20, isUnfoldedDuo: true), 24)
+        XCTAssertEqual(PanelState.floatingPanelLeadingInset(leadingSafeInset: 16, isUnfoldedDuo: true), 12)
+        XCTAssertEqual(PanelState.floatingPanelLeadingInset(leadingSafeInset: 0, isUnfoldedDuo: true), 12)
+        // Asymmetric status bar rotated to leading side stays cleared.
+        XCTAssertEqual(PanelState.floatingPanelLeadingInset(leadingSafeInset: 100, isUnfoldedDuo: true), 108)
+    }
+
+    func testDuoHomeButtonPaddingAcrossOrientations() {
+        // Unfolded Duo Portrait (symmetric 16pt).
+        XCTAssertEqual(
+            PanelState.duoHomeButtonTrailingPadding(leadingSafeInset: 16, trailingSafeInset: 16),
+            16
+        )
+        // Unfolded Duo Landscape (asymmetric top-right status bar inset).
+        XCTAssertEqual(
+            PanelState.duoHomeButtonTrailingPadding(leadingSafeInset: 16, trailingSafeInset: 100),
+            16
+        )
+        XCTAssertEqual(
+            PanelState.duoHomeButtonTrailingPadding(leadingSafeInset: 100, trailingSafeInset: 16),
+            16
+        )
+        // Bottom padding vertically aligns with the shifted collapsed tab bar pill.
+        XCTAssertEqual(PanelState.duoHomeButtonBottomPadding(bottomSafeInset: 42), 44)
+        XCTAssertEqual(PanelState.duoHomeButtonBottomPadding(bottomSafeInset: 20), 32)
+        // Non-finite inputs fail safe.
+        XCTAssertEqual(
+            PanelState.duoHomeButtonTrailingPadding(leadingSafeInset: .nan, trailingSafeInset: .infinity),
+            16
+        )
+        XCTAssertEqual(PanelState.duoHomeButtonBottomPadding(bottomSafeInset: .nan), 32)
+    }
+
+    func testOrientationPolicyMasks() {
+        XCTAssertEqual(OrientationPolicy.supportedOrientations(for: .phone, isHingeClosed: true), .portrait)
+        XCTAssertEqual(OrientationPolicy.supportedOrientations(for: .phone, isHingeClosed: false), .all)
+        XCTAssertEqual(OrientationPolicy.supportedOrientations(for: .pad, isHingeClosed: nil), .all)
+        XCTAssertEqual(OrientationPolicy.supportedOrientations(for: .phone, isHingeClosed: nil), .allButUpsideDown)
+    }
+
+    func testSideStripPillGeometryResolvesCapsuleOverFullHeightTabBar() {
+        let tabBarFrame = CGRect(x: 386, y: 390, width: 80, height: 288)
+        // Icons sit inside the 48x200 vertical capsule shifted slightly left of tabBarFrame.midX (426).
+        let iconRects = [
+            CGRect(x: 410, y: 472, width: 24, height: 24),
+            CGRect(x: 410, y: 520, width: 24, height: 24),
+            CGRect(x: 410, y: 568, width: 24, height: 24),
+            CGRect(x: 410, y: 616, width: 24, height: 24)
+        ]
+        let outerCapsule = CGRect(x: 398, y: 456, width: 48, height: 200)
+        let selectedLens = CGRect(x: 400, y: 460, width: 44, height: 52)
+        let candidates: [SideStripPillGeometry.Candidate] = [
+            .init(rect: outerCapsule, isVisualEffect: true, cornerRadius: 24),
+            .init(rect: selectedLens, isVisualEffect: true, cornerRadius: 22)
+        ]
+
+        // Case 1: Picks outer 48x200 glass capsule (NOT tabBarFrame 80x288, NOT selectedLens).
+        let resolved = SideStripPillGeometry.resolvePillRect(
+            iconRects: iconRects,
+            candidates: candidates,
+            tabBarFrame: tabBarFrame
+        )
+        XCTAssertEqual(resolved, outerCapsule)
+
+        // Case 2: No capsule view available -> falls back to iconUnion.midX and iconUnion.minY - 16.
+        let iconFallback = SideStripPillGeometry.resolvePillRect(
+            iconRects: iconRects,
+            candidates: [],
+            tabBarFrame: tabBarFrame
+        )
+        XCTAssertEqual(iconFallback, CGRect(x: 398, y: 456, width: 48, height: 200))
+
+        // Case 3: No UIImageView icons -> picks the vertical UIVisualEffectView capsule directly.
+        let capsuleOnly = SideStripPillGeometry.resolvePillRect(
+            iconRects: [],
+            candidates: candidates,
+            tabBarFrame: tabBarFrame
+        )
+        XCTAssertEqual(capsuleOnly, outerCapsule)
+
+        // Case 4: Only a tall container tabBarFrame with no capsule/icons -> returns nil (never 288pt).
+        let none = SideStripPillGeometry.resolvePillRect(
+            iconRects: [],
+            candidates: [],
+            tabBarFrame: tabBarFrame
+        )
+        XCTAssertNil(none)
     }
 }

@@ -25,6 +25,7 @@ struct FloatingPanelConfig {
     let maxHeight: CGFloat
     let expandedCornerRadius: CGFloat
     let heightTracker: FloatingHeightTracker
+    var appliesDuoCollapsedOffsets: Bool = false
     let onStateChanged: (PanelState) -> Void
     let onAdjustPanelState: (AccessibilityAdjustmentDirection) -> Void
 }
@@ -549,7 +550,14 @@ final class CollapsibleSheetViewController<Header: View, Content: View>: UIViewC
         if isFloatingMode {
             view.clipsToBounds = false
             passThroughView.activeHitFrameProvider = { [weak self] in
-                self?.contentClipView.frame ?? .zero
+                guard let self else { return .zero }
+                var frame = self.contentClipView.frame
+                let tabOffsetX = self.embeddedTabBarController.view.frame.origin.x
+                if tabOffsetX < 0 {
+                    frame.origin.x += tabOffsetX
+                    frame.size.width -= tabOffsetX
+                }
+                return frame
             }
             contentClipView.autoresizingMask = []
             contentClipView.clipsToBounds = true
@@ -577,6 +585,7 @@ final class CollapsibleSheetViewController<Header: View, Content: View>: UIViewC
             contentClipView.layer.borderWidth = 0
             contentClipView.layer.cornerRadius = 0
             embeddedTabBarController.traitOverrides.horizontalSizeClass = .unspecified
+            embeddedTabBarController.view.frame = contentClipView.bounds
             updateChildHostSizeClassOverrides()
             grabberView.isHidden = true
             grabberView.onAdjust = nil
@@ -625,7 +634,15 @@ final class CollapsibleSheetViewController<Header: View, Content: View>: UIViewC
         if contentClipView.frame != frame {
             contentClipView.frame = frame
             floatingShadowView.frame = frame
-            embeddedTabBarController.view.frame = contentClipView.bounds
+            let tabFrame = CGRect(
+                x: embeddedTabBarController.view.frame.origin.x,
+                y: embeddedTabBarController.view.frame.origin.y,
+                width: contentClipView.bounds.width,
+                height: contentClipView.bounds.height
+            )
+            if embeddedTabBarController.view.frame != tabFrame {
+                embeddedTabBarController.view.frame = tabFrame
+            }
             embeddedTabBarController.view.layoutIfNeeded()
         }
         CATransaction.commit()
@@ -1109,13 +1126,15 @@ final class CollapsibleSheetViewController<Header: View, Content: View>: UIViewC
         let lowHeight = PanelState.compactLowHeight
         let expandedRadius = floatingConfig?.expandedCornerRadius ?? preferredSheetCornerRadius
         let maxHeight = floatingConfig?.maxHeight ?? portraitHeight
+        let appliesDuoOffsets = floatingConfig?.appliesDuoCollapsedOffsets ?? false
         let metrics = PanelTransitionMetrics.compute(
             visibleHeight: visibleHeight,
             boundsHeight: isFloatingMode ? contentClipView.bounds.height : view.bounds.height,
             maxHeight: maxHeight,
             headerNaturalHeight: headerNaturalHeight,
             expandedCornerRadius: expandedRadius,
-            isFloating: isFloatingMode
+            isFloating: isFloatingMode,
+            appliesDuoCollapsedOffsets: appliesDuoOffsets
         )
 
         CATransaction.begin()
@@ -1127,6 +1146,46 @@ final class CollapsibleSheetViewController<Header: View, Content: View>: UIViewC
         glassView.layer.cornerRadius = metrics.cornerRadius
 
         if isFloatingMode {
+            if appliesDuoOffsets {
+                let shouldClip = metrics.reveal > 0.001
+                if contentClipView.clipsToBounds != shouldClip {
+                    contentClipView.clipsToBounds = shouldClip
+                }
+                let tabFrame = CGRect(
+                    x: metrics.floatingTabBarXOffset,
+                    y: metrics.floatingTabBarYOffset,
+                    width: contentClipView.bounds.width,
+                    height: contentClipView.bounds.height
+                )
+                if embeddedTabBarController.view.frame != tabFrame {
+                    embeddedTabBarController.view.frame = tabFrame
+                }
+                let width = contentClipView.bounds.width
+                if width > 0 {
+                    let grabberFrame = CGRect(x: 0, y: 0, width: width, height: 16 + (metrics.floatingGrabberTopInset - 5))
+                    if grabberView.frame != grabberFrame {
+                        grabberView.frame = grabberFrame
+                    }
+                    let capsuleFrame = CGRect(
+                        x: (width - 36) / 2 + metrics.floatingTabBarXOffset,
+                        y: metrics.floatingGrabberTopInset,
+                        width: 36,
+                        height: 5
+                    )
+                    if grabberCapsule.frame != capsuleFrame {
+                        grabberCapsule.frame = capsuleFrame
+                    }
+                }
+            } else {
+                // Keep iPad strictly identical to commit ab3904b.
+                if !contentClipView.clipsToBounds {
+                    contentClipView.clipsToBounds = true
+                }
+                let tabFrame = contentClipView.bounds
+                if embeddedTabBarController.view.frame != tabFrame {
+                    embeddedTabBarController.view.frame = tabFrame
+                }
+            }
             if abs(metrics.cornerRadius - lastAppliedCornerRadius) > 0.1 {
                 contentClipView.layer.cornerRadius = metrics.cornerRadius
                 floatingShadowView.layer.cornerRadius = metrics.cornerRadius
@@ -1278,6 +1337,9 @@ struct PanelTransitionMetrics: Equatable {
     let isHeaderInteractive: Bool
     let cornerRadius: CGFloat
     let headerMaskHeight: CGFloat
+    let floatingTabBarYOffset: CGFloat
+    let floatingTabBarXOffset: CGFloat
+    let floatingGrabberTopInset: CGFloat
 
     static func compute(
         visibleHeight: CGFloat,
@@ -1285,7 +1347,8 @@ struct PanelTransitionMetrics: Equatable {
         maxHeight: CGFloat,
         headerNaturalHeight: CGFloat,
         expandedCornerRadius: CGFloat,
-        isFloating: Bool
+        isFloating: Bool,
+        appliesDuoCollapsedOffsets: Bool = false
     ) -> PanelTransitionMetrics {
         let lowHeight = PanelState.compactLowHeight
         let mediumHeight = isFloating ? PanelState.floatingMediumHeight : PanelState.compactMediumHeight
@@ -1305,6 +1368,10 @@ struct PanelTransitionMetrics: Equatable {
         let isInteractive = reveal >= 0.99
         let headerMaskHeight = min(safeHeader, available)
         let isHeaderInteractive = headerAlpha >= 0.99 && (safeHeader == 0 || headerMaskHeight >= safeHeader - 1)
+        let applyDuoOffsets = isFloating && appliesDuoCollapsedOffsets
+        let floatingTabBarYOffset: CGFloat = applyDuoOffsets ? (1 - reveal) * PanelState.duoCollapsedTabBarYOffset : 0
+        let floatingTabBarXOffset: CGFloat = applyDuoOffsets ? (1 - reveal) * PanelState.duoCollapsedTabBarXOffset : 0
+        let floatingGrabberTopInset: CGFloat = applyDuoOffsets ? 5 + (1 - reveal) * 8 : 5
 
         // Both iPhone sheet and iPad floating panel share the exact same continuous
         // capsule-to-55pt corner radius curve.
@@ -1320,7 +1387,10 @@ struct PanelTransitionMetrics: Equatable {
             isInteractive: isInteractive,
             isHeaderInteractive: isHeaderInteractive,
             cornerRadius: cornerRadius,
-            headerMaskHeight: headerMaskHeight
+            headerMaskHeight: headerMaskHeight,
+            floatingTabBarYOffset: floatingTabBarYOffset,
+            floatingTabBarXOffset: floatingTabBarXOffset,
+            floatingGrabberTopInset: floatingGrabberTopInset
         )
     }
 }

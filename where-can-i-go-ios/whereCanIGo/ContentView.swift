@@ -69,12 +69,23 @@ struct ContentView: View {
 
     /// Side-strip layout: the sheet itself is clear, and its body draws its
     /// background only inside the safe area, left of the strip.
+    /// `CountryDetailCard` and `homeButton` are mounted inside the sheet's
+    /// `containerView` above `presentedView` so the invisible top 88pt reserve
+    /// never swallows taps and the home button aligns directly over the
+    /// vertical tab bar.
     private var sideStripPanel: some View {
         GeometryReader { proxy in
             // Shorten the card, not the native TabView: the rail needs the
             // full presentation height even when the map shows above the card.
             let reserve = PanelState.sideStripLowHeight - PanelState.sideStripPreviewHeight
             let inset = max(0, reserve - max(0, proxy.size.height - PanelState.sideStripLowHeight))
+            let showsCard = PanelState.showsCountryDetailCard(
+                panelState: panelState,
+                isRegularWidth: false,
+                isCollapsible: false
+            ) && appState.selectedCountryCode.flatMap { appState.country(for: $0) } != nil
+            let showsHome = PanelState.showsHomeButton(panelState: panelState, isRegularWidth: false)
+
             panelBody(sideStrip: true, sideStripTopInset: inset)
                 .background {
                     let card = RoundedRectangle(cornerRadius: sheetCornerRadius, style: .continuous)
@@ -82,6 +93,25 @@ struct ContentView: View {
                         .overlay { card.fill(sheetSolidBackground).opacity(panelState == .high ? 1 : 0) }
                         .padding(.top, inset)
                         .ignoresSafeArea(.container, edges: .bottom)
+                }
+                .background {
+                    SideStripContainerOverlay(
+                        showsCard: showsCard,
+                        showsHome: showsHome,
+                        sideStripTopInset: inset,
+                        sideStripWidth: sideStripWidth
+                    ) {
+                        Group {
+                            if let code = appState.selectedCountryCode,
+                               let country = appState.country(for: code) {
+                                countryDetailCard(code: code, country: country)
+                                    .environment(appState)
+                            }
+                        }
+                    } home: {
+                        homeButton
+                            .environment(appState)
+                    }
                 }
                 .overlay(alignment: .top) { sideStripDragIndicator.padding(.top, inset) }
         }
@@ -273,6 +303,15 @@ struct ContentView: View {
             let sideStrip = hasSideStrip(proxy)
             let isCollapsible = usesCollapsibleSheet(proxy)
             let legacyLayout: PanelState.SheetLayout = sideStrip ? .sideStrip : .standard
+            let fullSize = CGSize(
+                width: proxy.size.width + proxy.safeAreaInsets.leading + proxy.safeAreaInsets.trailing,
+                height: proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom
+            )
+            let isUnfoldedDuo = PanelState.isUnfoldedDuo(
+                idiom: UIDevice.current.userInterfaceIdiom,
+                horizontalSizeClass: horizontalSizeClass,
+                fullSize: fullSize
+            )
 
             let mapBottomOcclusion = mapBottomOcclusionHeight(sideStrip: sideStrip, isCollapsible: isCollapsible)
 
@@ -293,6 +332,30 @@ struct ContentView: View {
                     }
                 }
             )
+                .overlay(alignment: .bottomLeading) {
+                    if isUnfoldedDuo {
+                        regularWidthOverlay(proxy: proxy, isUnfoldedDuo: true)
+                    }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if isUnfoldedDuo && PanelState.showsHomeButton(panelState: panelState, isRegularWidth: true) {
+                        homeButton
+                            .padding(
+                                .trailing,
+                                PanelState.duoHomeButtonTrailingPadding(
+                                    leadingSafeInset: proxy.safeAreaInsets.leading,
+                                    trailingSafeInset: proxy.safeAreaInsets.trailing
+                                )
+                            )
+                            .padding(
+                                .bottom,
+                                PanelState.duoHomeButtonBottomPadding(
+                                    bottomSafeInset: proxy.safeAreaInsets.bottom
+                                )
+                            )
+                            .transition(.opacity)
+                    }
+                }
                 .ignoresSafeArea()
                 .overlay(alignment: .top) {
                     if isMapLoading {
@@ -310,12 +373,13 @@ struct ContentView: View {
                     }
                 }
                 .overlay(alignment: .bottomLeading) {
-                    if isRegularWidth {
-                        regularWidthOverlay(proxy: proxy)
+                    if isRegularWidth && !isUnfoldedDuo {
+                        regularWidthOverlay(proxy: proxy, isUnfoldedDuo: false)
                     }
                 }
                 .overlay(alignment: .bottom) {
                     if !isRegularWidth,
+                       !sideStrip,
                        PanelState.showsCountryDetailCard(
                            panelState: panelState,
                            isRegularWidth: isRegularWidth,
@@ -330,7 +394,7 @@ struct ContentView: View {
                             .padding(
                                 .bottom,
                                 compactSheetTopOffset(
-                                    sideStrip: sideStrip,
+                                    sideStrip: false,
                                     isCollapsible: isCollapsible,
                                     viewportHeight: proxy.size.height,
                                     topSafeInset: proxy.safeAreaInsets.top
@@ -340,13 +404,12 @@ struct ContentView: View {
                     }
                 }
                 .overlay(alignment: .bottomTrailing) {
-                    if PanelState.showsHomeButton(panelState: panelState, isRegularWidth: isRegularWidth) {
+                    if !isUnfoldedDuo && !sideStrip && PanelState.showsHomeButton(panelState: panelState, isRegularWidth: isRegularWidth) {
                         homeButton
-                            .padding(.trailing, sideStrip ? sideStripWidth + 16 : 16)
+                            .padding(.trailing, 16)
                             .padding(
                                 .bottom,
-                                homeButtonBottomPadding(
-                                    sideStrip: sideStrip,
+                                legacyHomeButtonBottomPadding(
                                     isCollapsible: isCollapsible,
                                     viewportHeight: proxy.size.height,
                                     topSafeInset: proxy.safeAreaInsets.top,
@@ -443,8 +506,8 @@ struct ContentView: View {
             : (sideStrip ? PanelState.sideStripPreviewHeight + 20 : 294)
     }
 
-    private func homeButtonBottomPadding(
-        sideStrip: Bool,
+    /// Exact commit `ab3904b` home-button bottom padding for standard iPhone and iPad.
+    private func legacyHomeButtonBottomPadding(
         isCollapsible: Bool,
         viewportHeight: CGFloat,
         topSafeInset: CGFloat,
@@ -456,13 +519,12 @@ struct ContentView: View {
         }
         let showsCountryCard = appState.selectedCountryCode.flatMap { appState.country(for: $0) } != nil
         let base = compactSheetTopOffset(
-            sideStrip: sideStrip,
+            sideStrip: false,
             isCollapsible: isCollapsible,
             viewportHeight: viewportHeight,
             topSafeInset: topSafeInset
         )
         let raw = (showsCountryCard && countryCardHeight > 0) ? base + countryCardHeight + 12 : base
-        // The overlay spans the full screen, so `viewportHeight + bottomSafeInset` reaches the top safe edge.
         let maxPadding = max(0, viewportHeight + bottomSafeInset - 56)
         return min(max(0, raw), maxPadding)
     }
@@ -520,22 +582,30 @@ struct ContentView: View {
     /// forwarding upper touches to the map), avoiding SwiftUI composite `bounds`
     /// animations and keeping drags/expansions at a locked 120fps.
     @ViewBuilder
-    private func regularWidthOverlay(proxy: GeometryProxy) -> some View {
+    private func regularWidthOverlay(proxy: GeometryProxy, isUnfoldedDuo: Bool) -> some View {
         let insets = proxy.safeAreaInsets
         let maxHeight = PanelState.floatingMaxHeight(
             safeAreaHeight: proxy.size.height,
             topSafeInset: insets.top,
-            bottomSafeInset: insets.bottom
+            bottomSafeInset: insets.bottom,
+            isUnfoldedDuo: isUnfoldedDuo
         )
         let panelWidth = PanelState.floatingPanelWidth(
             safeAreaWidth: proxy.size.width,
             leadingSafeInset: insets.leading,
-            trailingSafeInset: insets.trailing
+            trailingSafeInset: insets.trailing,
+            isUnfoldedDuo: isUnfoldedDuo
         )
-        let safeBottom = insets.bottom.isFinite ? max(0, insets.bottom) : 0
-        let safeLeading = insets.leading.isFinite ? max(0, insets.leading) : 0
-        let bottomPadding = max(PanelState.regularPanelBottomInset, safeBottom + 8)
-        let extraLeading = max(0, (safeLeading + 8) - PanelState.regularPanelSideInset)
+        let bottomPadding = PanelState.floatingPanelBottomInset(
+            bottomSafeInset: insets.bottom,
+            isUnfoldedDuo: isUnfoldedDuo
+        )
+        let leadingInset = PanelState.floatingPanelLeadingInset(
+            leadingSafeInset: insets.leading,
+            isUnfoldedDuo: isUnfoldedDuo
+        )
+        let sidePad = isUnfoldedDuo ? min(leadingInset, PanelState.regularPanelSideInset) : PanelState.regularPanelSideInset
+        let extraLeading = max(0, leadingInset - sidePad)
         let containerHeight = max(
             PanelState.compactLowHeight,
             min(maxHeight + 48, PanelState.floatingMaxExpandedHeight + 48)
@@ -549,6 +619,7 @@ struct ContentView: View {
                     maxHeight: maxHeight,
                     expandedCornerRadius: PanelState.floatingExpandedCornerRadius,
                     heightTracker: floatingHeightTracker,
+                    appliesDuoCollapsedOffsets: isUnfoldedDuo,
                     onStateChanged: { next in
                         panelState = next
                     },
@@ -559,7 +630,7 @@ struct ContentView: View {
             )
             .frame(width: panelWidth, height: containerHeight)
             .transaction { $0.animation = nil }
-            .padding(.horizontal, PanelState.regularPanelSideInset)
+            .padding(.horizontal, sidePad)
 
             if PanelState.showsCountryDetailCard(
                 panelState: panelState,
@@ -581,7 +652,7 @@ struct ContentView: View {
         }
         // Total column width matches the card's built-in 16pt horizontal
         // padding, so the card and the panel align at the same visual width.
-        .frame(width: panelWidth + PanelState.regularPanelSideInset * 2, alignment: .bottom)
+        .frame(width: panelWidth + sidePad * 2, alignment: .bottom)
         .padding(.leading, extraLeading)
         .padding(.bottom, bottomPadding)
     }
