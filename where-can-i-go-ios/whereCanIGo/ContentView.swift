@@ -326,7 +326,8 @@ struct ContentView: View {
                                     sideStrip: sideStrip,
                                     isCollapsible: isCollapsible,
                                     viewportHeight: proxy.size.height,
-                                    topSafeInset: proxy.safeAreaInsets.top
+                                    topSafeInset: proxy.safeAreaInsets.top,
+                                    bottomSafeInset: proxy.safeAreaInsets.bottom
                                 )
                             )
                             .transition(.opacity)
@@ -408,18 +409,32 @@ struct ContentView: View {
             : (sideStrip ? PanelState.sideStripPreviewHeight + 20 : 294)
     }
 
-    private func homeButtonBottomPadding(sideStrip: Bool, isCollapsible: Bool, viewportHeight: CGFloat, topSafeInset: CGFloat) -> CGFloat {
+    private func homeButtonBottomPadding(
+        sideStrip: Bool,
+        isCollapsible: Bool,
+        viewportHeight: CGFloat,
+        topSafeInset: CGFloat,
+        bottomSafeInset: CGFloat
+    ) -> CGFloat {
         if isRegularWidth { return regularPanelBottomInset }
+        let showsCountryCard = appState.selectedCountryCode.flatMap { appState.country(for: $0) } != nil
         let base = compactSheetTopOffset(
             sideStrip: sideStrip,
             isCollapsible: isCollapsible,
             viewportHeight: viewportHeight,
             topSafeInset: topSafeInset
         )
-        if appState.selectedCountryCode != nil && countryCardHeight > 0 {
-            return base + countryCardHeight + 12
-        }
-        return base
+        let raw = (showsCountryCard && countryCardHeight > 0) ? base + countryCardHeight + 12 : base
+        // The overlay spans the full screen, so `viewportHeight + bottomSafeInset` reaches the top safe edge.
+        let maxPadding = max(0, viewportHeight + bottomSafeInset - 56)
+        return min(max(0, raw), maxPadding)
+    }
+
+    private var canGoToPassportCountry: Bool {
+        let passportCode = appState.data.passportCode
+        return appState.diceSpinTarget == nil
+            && !appState.isLoading
+            && appState.country(for: passportCode) != nil
     }
 
     private var homeButton: some View {
@@ -432,17 +447,15 @@ struct ContentView: View {
         }
         .buttonStyle(.plain)
         .glassEffect(.regular.interactive(), in: .circle)
-        .disabled(appState.diceSpinTarget != nil)
+        .disabled(!canGoToPassportCountry)
         .accessibilityLabel(Text("Go to passport country"))
         .help(Text("Go to passport country"))
     }
 
     private func goToPassportCountry() {
-        guard appState.diceSpinTarget == nil else { return }
-        let passportCode = appState.data.passportCode
-        guard !passportCode.isEmpty else { return }
+        guard canGoToPassportCountry else { return }
         appState.selectedCountryCode = nil
-        appState.diceSpinTarget = passportCode
+        appState.diceSpinTarget = appState.data.passportCode
         if panelState == .high {
             withAnimation(.smooth(duration: 0.25)) { panelState = .medium }
         }

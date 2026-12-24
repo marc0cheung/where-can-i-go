@@ -111,7 +111,9 @@ enum HexColor {
 
     static func color(from string: String) -> Color? {
         let hex = string.hasPrefix("#") ? String(string.dropFirst()) : string
-        guard hex.count == 6, let value = UInt32(hex, radix: 16) else { return nil }
+        guard hex.count == 6,
+              hex.allSatisfy(\.isHexDigit),
+              let value = UInt32(hex, radix: 16) else { return nil }
         return Color(
             red: Double((value >> 16) & 0xFF) / 255,
             green: Double((value >> 8) & 0xFF) / 255,
@@ -134,6 +136,7 @@ private struct TravelStoryCanvas<Card: View>: View {
             card
         }
         .frame(width: Self.size.width, height: Self.size.height)
+        .dynamicTypeSize(.large)
     }
 }
 
@@ -165,19 +168,26 @@ struct TravelCardShareSheet: View {
     @State private var storyImage: TravelCardShareImage?
     /// Options the current `storyImage` was rendered with; differs from `renderKey` while stale.
     @State private var renderedKey: RenderKey?
+    @State private var renderFailed = false
+    @State private var renderAttempt = 0
     @State private var showCopiedAlert = false
+    @State private var showStickerErrorAlert = false
+    @State private var isCopyingSticker = false
+    @State private var stickerCopyTask: Task<Void, Never>?
+    @State private var stickerCopyGeneration = 0
 
     private struct RenderKey: Hashable {
         let content: TravelCardContent
         let backdrop: TravelCardBackdrop
         let customColorHex: String
+        let attempt: Int
     }
 
     private static let previewHeight: CGFloat = 400
     private static let contentAnimationDuration = 0.4
 
     private var renderKey: RenderKey {
-        RenderKey(content: content, backdrop: backdrop, customColorHex: customColorHex)
+        RenderKey(content: content, backdrop: backdrop, customColorHex: customColorHex, attempt: renderAttempt)
     }
 
     private var customColor: Color {
@@ -229,8 +239,11 @@ struct TravelCardShareSheet: View {
                     Button(action: copySticker) {
                         Label("Copy as Sticker", systemImage: "square.on.square")
                     }
+                    .disabled(isCopyingSticker)
                 } footer: {
-                    Text("Copies just the card with a transparent background. Paste it into an Instagram Story to place it on any colour or photo.")
+                    Text(
+                        "Copies just the card with a transparent background. Paste it into an Instagram Story to place it on any colour or photo."
+                    )
                 }
             }
             .navigationTitle("Share Card")
@@ -240,7 +253,12 @@ struct TravelCardShareSheet: View {
                     Button(role: .cancel) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    if let storyImage {
+                    if renderFailed {
+                        Button("Retry") {
+                            renderFailed = false
+                            renderAttempt += 1
+                        }
+                    } else if let storyImage {
                         // Keep the button in place while re-rendering (swapping it for a spinner
                         // would re-layout the toolbar mid-animation); just disable it until fresh.
                         ShareLink(
@@ -261,9 +279,21 @@ struct TravelCardShareSheet: View {
             } message: {
                 Text("In Instagram, start a Story, then tap and hold on the screen and choose Paste.")
             }
+            .alert("Couldn't Copy Sticker", isPresented: $showStickerErrorAlert) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("The travel card image couldn't be rendered. Please try again.")
+            }
+            .onChange(of: content) { _, _ in
+                cancelStickerCopy()
+            }
+            .onDisappear {
+                cancelStickerCopy()
+            }
             // Re-render only when the chosen options change — never inside `body`.
             .task(id: renderKey) {
                 let key = renderKey
+                renderFailed = false
                 // Wait until the preview animation has fully finished (and rapid toggles / colour
                 // drags have settled) so the heavy render never competes with animation frames.
                 if renderedKey != nil {
@@ -271,8 +301,12 @@ struct TravelCardShareSheet: View {
                     guard !Task.isCancelled else { return }
                 }
                 await WorldShapeStore.shared.ensureLoaded()
-                guard !Task.isCancelled, let image = await renderStoryImage(shapes: WorldShapeStore.shared.shapes),
-                      !Task.isCancelled else { return }
+                guard !Task.isCancelled else { return }
+                guard let image = await renderStoryImage(shapes: WorldShapeStore.shared.shapes) else {
+                    if !Task.isCancelled { renderFailed = true }
+                    return
+                }
+                guard !Task.isCancelled else { return }
                 storyImage = image
                 renderedKey = key
             }
@@ -366,15 +400,44 @@ struct TravelCardShareSheet: View {
     /// Card only, on a **transparent** canvas — for pasting as an Instagram sticker.
     private func renderStickerPNG() async -> Data? {
         await WorldShapeStore.shared.ensureLoaded()
-        let renderer = ImageRenderer(content: card(shapes: WorldShapeStore.shared.shapes).padding(24))
+        guard !Task.isCancelled else { return nil }
+        let renderer = ImageRenderer(
+            content: card(shapes: WorldShapeStore.shared.shapes)
+                .padding(24)
+                .dynamicTypeSize(.large)
+        )
         renderer.isOpaque = false
         renderer.scale = 3
-        return renderer.uiImage?.pngData()
+        guard let uiImage = renderer.uiImage else { return nil }
+        return await Task.detached(priority: .userInitiated) { uiImage.pngData() }.value
+    }
+
+    private func cancelStickerCopy() {
+        stickerCopyGeneration += 1
+        stickerCopyTask?.cancel()
+        stickerCopyTask = nil
+        isCopyingSticker = false
     }
 
     private func copySticker() {
-        Task {
-            guard let png = await renderStickerPNG() else { return }
+        guard !isCopyingSticker else { return }
+        stickerCopyGeneration += 1
+        let generation = stickerCopyGeneration
+        isCopyingSticker = true
+        stickerCopyTask = Task {
+            defer {
+                if stickerCopyGeneration == generation {
+                    isCopyingSticker = false
+                    stickerCopyTask = nil
+                }
+            }
+            guard let png = await renderStickerPNG() else {
+                if !Task.isCancelled, stickerCopyGeneration == generation {
+                    showStickerErrorAlert = true
+                }
+                return
+            }
+            guard !Task.isCancelled, stickerCopyGeneration == generation else { return }
             UIPasteboard.general.setData(png, forPasteboardType: UTType.png.identifier)
             showCopiedAlert = true
         }
@@ -409,6 +472,7 @@ struct TravelPassportCard: View {
                     .textCase(.uppercase)
                     .font(.caption.weight(.bold))
                     .foregroundStyle(.white.opacity(0.7))
+                    .lineLimit(2)
                 HStack(alignment: .top, spacing: 16) {
                     countBlock(stats.countryCount, stats.countryCount == 1 ? "country" : "countries")
                     countBlock(stats.tripCount, stats.tripCount == 1 ? "trip" : "trips")
