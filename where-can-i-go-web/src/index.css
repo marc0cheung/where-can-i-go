@@ -4,6 +4,8 @@
 
 :root {
   color-scheme: light;
+  --wcig-sat: env(safe-area-inset-top, 0px);
+  --wcig-sab: env(safe-area-inset-bottom, 0px);
   --wcig-visa-free: #296b6b;
   --wcig-voa: #478c8c;
   --wcig-eta: #619ead;
@@ -41,16 +43,25 @@
   --wcig-tab-active-bg: rgba(255, 255, 255, 0.13);
 }
 
-html,
-body,
-#root {
-  position: fixed;
-  inset: 0;
+html {
   width: 100%;
   height: 100%;
+  min-height: 100vh;
+  min-height: -webkit-fill-available;
   margin: 0;
   padding: 0;
   overflow: hidden;
+  background-color: #000000;
+}
+
+body {
+  width: 100%;
+  height: 100vh;
+  min-height: 100lvh;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
   background-color: #000000;
   color: var(--wcig-text);
   font-family:
@@ -59,6 +70,16 @@ body,
     sans-serif;
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
+}
+
+#root {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  min-height: 100lvh;
+  overflow: hidden;
+  background-color: #000000;
 }
 
 /* Subtle deep-space starfield matching assets/MainApp.png */
@@ -189,5 +210,64 @@ body,
 }
 
 .animate-fade-in-up {
-  animation: fadeInUp 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: fadeInUp 0.28s cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+@keyframes backdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.animate-backdrop-in {
+  animation: backdropIn 0.24s ease-out;
+}
+
+@keyframes sheetIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 28px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.animate-sheet-in {
+  animation: sheetIn 0.36s cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+@keyframes tabFadeIn {
+  from {
+    opacity: 0.4;
+    transform: translate3d(0, 4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.animate-tab-in {
+  animation: tabFadeIn 0.2s cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+/* Safari / iPadOS native date input normalization to prevent grid overflow */
+input[type="date"] {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+input[type="date"]::-webkit-date-and-time-value {
+  text-align: left;
+  min-height: 1.25rem;
 }

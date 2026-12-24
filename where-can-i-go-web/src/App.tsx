@@ -1,7 +1,8 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Globe2 } from 'lucide-react';
 import { useAppStore } from './store/useAppStore';
 import { useI18n } from './i18n/useI18n';
+import { useAnimatedPresence } from './hooks/useAnimatedPresence';
 import { MapGlobe } from './components/MapGlobe';
 import { AdaptivePanel } from './components/AdaptivePanel';
 import { OverviewTab } from './components/OverviewTab';
@@ -32,6 +33,12 @@ export function App() {
 
   const bootstrap = useAppStore((s) => s.bootstrap);
   const setResolvedDark = useAppStore((s) => s.setResolvedDark);
+
+  const [lastToast, setLastToast] = useState<string | null>(toastMessage);
+  useEffect(() => {
+    if (toastMessage) setLastToast(toastMessage);
+  }, [toastMessage]);
+  const toastPresence = useAnimatedPresence(Boolean(toastMessage), 240);
 
   useEffect(() => {
     void bootstrap();
@@ -88,23 +95,32 @@ export function App() {
       <CountryDetailCard />
 
       <AdaptivePanel>
-        {activeTab === 'overview' && <OverviewTab />}
-        {activeTab === 'visas' && <MyVisasTab />}
-        {activeTab === 'travels' && <TravelsTab />}
+        <div key={activeTab} className="animate-tab-in">
+          {activeTab === 'overview' && <OverviewTab />}
+          {activeTab === 'visas' && <MyVisasTab />}
+          {activeTab === 'travels' && <TravelsTab />}
+        </div>
       </AdaptivePanel>
 
-      {(needsPassportSelection || showPassportPicker) && (
-        <PassportPickerModal onboarding={needsPassportSelection} />
-      )}
-      {showDiceFilters && <DiceFilterModal />}
-      {(visaModalCountryCode !== null || editingVisaId !== null) && <AddVisaModal />}
-      {showTravelPassport && <TravelPassportModal />}
-      {showSettings && <SettingsModal />}
+      <PassportPickerModal
+        open={needsPassportSelection || showPassportPicker}
+        onboarding={needsPassportSelection}
+      />
+      <DiceFilterModal open={showDiceFilters} />
+      <AddVisaModal open={visaModalCountryCode !== null || editingVisaId !== null} />
+      <TravelPassportModal open={showTravelPassport} />
+      <SettingsModal open={showSettings} />
 
-      {toastMessage && (
+      {toastPresence.mounted && lastToast && (
         <div className="safe-top pointer-events-none fixed top-5 left-1/2 z-[60] -translate-x-1/2">
-          <div className="animate-fade-in-up rounded-full bg-slate-900/90 px-4 py-2 text-xs font-semibold text-white shadow-xl backdrop-blur-md dark:bg-white/92 dark:text-slate-900">
-            {toastMessage}
+          <div
+            className={`rounded-full bg-slate-900/90 px-4 py-2 text-xs font-semibold text-white shadow-xl backdrop-blur-md transition-[opacity,transform] duration-[240ms] ease-[cubic-bezier(0.32,0.72,0,1)] dark:bg-white/92 dark:text-slate-900 ${
+              toastPresence.visible
+                ? 'translate-y-0 scale-100 opacity-100'
+                : '-translate-y-2 scale-95 opacity-0'
+            }`}
+          >
+            {lastToast}
           </div>
         </div>
       )}

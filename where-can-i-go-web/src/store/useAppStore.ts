@@ -72,7 +72,7 @@ interface AppStoreState {
 
   activeTab: AppTab;
   sheetDetent: SheetDetent;
-  desktopCollapsed: boolean;
+  desktopDetent: SheetDetent;
   selectedCountryCode: string | null;
   flyToTarget: FlyToTarget | null;
   overviewCategoryFilter: OverviewCategoryFilter;
@@ -98,7 +98,8 @@ interface AppStoreState {
   setResolvedDark: (isDark: boolean) => void;
   setActiveTab: (tab: AppTab) => void;
   setSheetDetent: (detent: SheetDetent) => void;
-  setDesktopCollapsed: (collapsed: boolean) => void;
+  setDesktopDetent: (detent: SheetDetent) => void;
+  cycleDesktopDetent: () => void;
   selectCountry: (code: string | null, options?: { fly?: boolean; durationMs?: number }) => void;
   setOverviewCategoryFilter: (cat: OverviewCategoryFilter) => void;
   setPassport: (code: string, fromOnboarding?: boolean) => Promise<void>;
@@ -197,7 +198,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   activeTab: 'overview',
   sheetDetent: 'medium',
-  desktopCollapsed: false,
+  desktopDetent: 'high',
   selectedCountryCode: null,
   flyToTarget: null,
   overviewCategoryFilter: null,
@@ -269,7 +270,14 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   setSheetDetent: (detent) => set({ sheetDetent: detent }),
 
-  setDesktopCollapsed: (collapsed) => set({ desktopCollapsed: collapsed }),
+  setDesktopDetent: (detent) => set({ desktopDetent: detent }),
+
+  cycleDesktopDetent: () => {
+    const current = get().desktopDetent;
+    const next: SheetDetent =
+      current === 'high' ? 'medium' : current === 'medium' ? 'low' : 'high';
+    set({ desktopDetent: next });
+  },
 
   selectCountry: (code, options) => {
     const normalized = code ? code.toUpperCase() : null;
@@ -343,6 +351,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       flyToTarget: {
         code,
         durationMs: 1850,
+        zoomOffset: -2,
         nonce: ++flyNonce,
       },
     });

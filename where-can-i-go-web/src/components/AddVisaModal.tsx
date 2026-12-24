@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ShieldCheck, X } from 'lucide-react';
 import { SCHENGEN_COUNTRY_CODES, todayLocalYmd } from '../domain/types';
 import { useAppStore } from '../store/useAppStore';
 import { useI18n } from '../i18n/useI18n';
+import { useAnimatedPresence } from '../hooks/useAnimatedPresence';
 
 function defaultExpiryOneYear(): string {
   const d = new Date();
@@ -10,7 +11,11 @@ function defaultExpiryOneYear(): string {
   return todayLocalYmd(d);
 }
 
-export function AddVisaModal() {
+interface AddVisaModalProps {
+  open: boolean;
+}
+
+export function AddVisaModal({ open }: AddVisaModalProps) {
   const { t, countryName } = useI18n();
   const countries = useAppStore((s) => s.countries);
   const personalVisas = useAppStore((s) => s.data.personalVisas);
@@ -37,6 +42,29 @@ export function AddVisaModal() {
   const [schengen, setSchengen] = useState(
     editingVisa?.coverage === 'schengen_area',
   );
+
+  const { mounted, visible } = useAnimatedPresence(open, 280);
+
+  // Reset form fields whenever the modal opens for a new add/edit target
+  useEffect(() => {
+    if (!open) return;
+    setCountryCode(editingVisa?.countryCode ?? (visaModalCountryCode || 'JPN'));
+    setCountryQuery('');
+    setVisaType(editingVisa?.visaType ?? '');
+    setDuration(editingVisa?.duration ?? '');
+    setExpiryDate(editingVisa?.expiryDate ?? defaultExpiryOneYear());
+    setNotes(editingVisa?.notes ?? '');
+    setSchengen(editingVisa?.coverage === 'schengen_area');
+  }, [open, editingVisa, visaModalCountryCode]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeVisaModal();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, closeVisaModal]);
 
   const isSchengenCountry = SCHENGEN_COUNTRY_CODES.has(countryCode.toUpperCase());
 
@@ -70,14 +98,20 @@ export function AddVisaModal() {
     });
   };
 
+  if (!mounted) return null;
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+      className={`fixed inset-0 z-50 flex items-end justify-center bg-black/55 p-0 backdrop-blur-sm transition-opacity duration-[260ms] ease-out sm:items-center sm:p-4 ${
+        visible ? 'opacity-100' : 'pointer-events-none opacity-0'
+      }`}
       onClick={closeVisaModal}
     >
       <form
         onSubmit={handleSubmit}
-        className="glass-panel animate-fade-in-up max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-t-3xl p-5 shadow-2xl sm:rounded-3xl"
+        className={`ios-sheet-surface max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-t-[28px] border border-[var(--wcig-border)] p-5 shadow-2xl transition-[opacity,transform] duration-[320ms] ease-[cubic-bezier(0.32,0.72,0,1)] will-change-transform sm:rounded-[28px] ${
+          visible ? 'translate-y-0 scale-100 opacity-100' : 'translate-y-7 scale-[0.97] opacity-0'
+        }`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between">
@@ -174,7 +208,7 @@ export function AddVisaModal() {
 
           {/* Expiry & duration */}
           <div className="grid grid-cols-2 gap-3">
-            <div>
+            <div className="min-w-0">
               <label className="text-xs font-semibold text-[var(--wcig-text-secondary)]">
                 {t.visaExpiry} *
               </label>
@@ -183,10 +217,10 @@ export function AddVisaModal() {
                 required
                 value={expiryDate}
                 onChange={(e) => setExpiryDate(e.target.value)}
-                className="mt-1.5 w-full rounded-xl bg-[var(--wcig-card)] px-3 py-2.5 text-sm text-[var(--wcig-text)] focus:ring-2 focus:ring-[var(--wcig-ios-blue)]/40 focus:outline-none"
+                className="mt-1.5 box-border h-11 w-full min-w-0 max-w-full overflow-hidden rounded-xl bg-[var(--wcig-card)] px-3 text-sm text-[var(--wcig-text)] focus:ring-2 focus:ring-[var(--wcig-ios-blue)]/40 focus:outline-none"
               />
             </div>
-            <div>
+            <div className="min-w-0">
               <label className="text-xs font-semibold text-[var(--wcig-text-secondary)]">
                 {t.visaDuration}
               </label>
@@ -195,7 +229,7 @@ export function AddVisaModal() {
                 value={duration}
                 onChange={(e) => setDuration(e.target.value)}
                 placeholder={t.visaDurationPlaceholder}
-                className="mt-1.5 w-full rounded-xl bg-[var(--wcig-card)] px-3 py-2.5 text-sm text-[var(--wcig-text)] placeholder:text-[var(--wcig-text-secondary)] focus:ring-2 focus:ring-[var(--wcig-ios-blue)]/40 focus:outline-none"
+                className="mt-1.5 box-border h-11 w-full min-w-0 max-w-full rounded-xl bg-[var(--wcig-card)] px-3 text-sm text-[var(--wcig-text)] placeholder:text-[var(--wcig-text-secondary)] focus:ring-2 focus:ring-[var(--wcig-ios-blue)]/40 focus:outline-none"
               />
             </div>
           </div>

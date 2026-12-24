@@ -5,8 +5,13 @@ import { getEligibleDiceCountries } from '../domain/dice';
 import type { Continent } from '../domain/types';
 import { useAppStore } from '../store/useAppStore';
 import { useI18n } from '../i18n/useI18n';
+import { useAnimatedPresence } from '../hooks/useAnimatedPresence';
 
-export function DiceFilterModal() {
+interface DiceFilterModalProps {
+  open: boolean;
+}
+
+export function DiceFilterModal({ open }: DiceFilterModalProps) {
   const { t } = useI18n();
   const countries = useAppStore((s) => s.countries);
   const passportCode = useAppStore((s) => s.data.passportCode);
@@ -31,13 +36,16 @@ export function DiceFilterModal() {
     [countries, passportCode, categoryByCode, airlines, diceFilters],
   );
 
+  const { mounted, visible } = useAnimatedPresence(open, 280);
+
   useEffect(() => {
+    if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setShowDiceFilters(false);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [setShowDiceFilters]);
+  }, [open, setShowDiceFilters]);
 
   const toggleContinent = (continent: Continent) => {
     const exists = diceFilters.continents.includes(continent);
@@ -66,13 +74,19 @@ export function DiceFilterModal() {
     setShowDiceFilters(false);
   };
 
+  if (!mounted) return null;
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
+      className={`fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm transition-opacity duration-[260ms] ease-out ${
+        visible ? 'opacity-100' : 'pointer-events-none opacity-0'
+      }`}
       onClick={() => setShowDiceFilters(false)}
     >
       <div
-        className="glass-panel animate-fade-in-up w-full max-w-md rounded-3xl p-5 shadow-2xl"
+        className={`ios-sheet-surface w-full max-w-md rounded-[28px] border border-[var(--wcig-border)] p-5 shadow-2xl transition-[opacity,transform] duration-[320ms] ease-[cubic-bezier(0.32,0.72,0,1)] will-change-transform ${
+          visible ? 'translate-y-0 scale-100 opacity-100' : 'translate-y-5 scale-[0.96] opacity-0'
+        }`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between">
@@ -143,7 +157,7 @@ export function DiceFilterModal() {
                         : 'bg-[var(--wcig-card)] text-[var(--wcig-text)] hover:bg-[var(--wcig-card-hover)]'
                     }`}
                   >
-                    {airline.name}
+                    {t.airlineLabels[airline.id] ?? airline.name}
                   </button>
                 );
               })}

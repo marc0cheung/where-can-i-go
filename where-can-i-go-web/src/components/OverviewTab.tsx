@@ -6,7 +6,6 @@ import {
   Globe,
   MapPin,
   Search,
-  SlidersHorizontal,
   X,
 } from 'lucide-react';
 import { ALL_CONTINENTS, getContinentOf } from '../domain/continents';
@@ -19,6 +18,8 @@ import {
 } from '../domain/types';
 import { useAppStore } from '../store/useAppStore';
 import { useI18n } from '../i18n/useI18n';
+import { useAnimatedPresence } from '../hooks/useAnimatedPresence';
+import { NativeAppCallout } from './NativeAppCallout';
 
 type VisitedFilter = 'all' | 'been' | 'not_yet';
 type OpenMenu = 'entry' | 'continent' | 'visited' | null;
@@ -35,14 +36,20 @@ export function OverviewTab() {
   const selectCountry = useAppStore((s) => s.selectCountry);
   const sheetDetent = useAppStore((s) => s.sheetDetent);
   const setSheetDetent = useAppStore((s) => s.setSheetDetent);
+  const desktopDetent = useAppStore((s) => s.desktopDetent);
+  const setDesktopDetent = useAppStore((s) => s.setDesktopDetent);
   const bundledUpdatedAt = useAppStore((s) => s.bundledUpdatedAt);
-  const setShowDiceFilters = useAppStore((s) => s.setShowDiceFilters);
   const resolvedDark = useAppStore((s) => s.resolvedDark);
 
   const [query, setQuery] = useState('');
   const [continentFilter, setContinentFilter] = useState<Continent | null>(null);
   const [visitedFilter, setVisitedFilter] = useState<VisitedFilter>('all');
   const [openMenu, setOpenMenu] = useState<OpenMenu>(null);
+  const [lastMenu, setLastMenu] = useState<OpenMenu>(null);
+  const menuPresence = useAnimatedPresence(openMenu !== null, 200);
+  useEffect(() => {
+    if (openMenu) setLastMenu(openMenu);
+  }, [openMenu]);
   const [isDesktop, setIsDesktop] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 768 : true,
   );
@@ -125,7 +132,9 @@ export function OverviewTab() {
     continentFilter !== null ||
     visitedFilter !== 'all';
 
-  const useCompactStrip = !isDesktop && sheetDetent === 'medium';
+  const useCompactStrip =
+    (!isDesktop && sheetDetent === 'medium') ||
+    (isDesktop && desktopDetent === 'medium');
 
   const statBorderColor = (cat: OverviewCategoryFilter) => {
     if (cat === 'accessible') return resolvedDark ? '#FFFFFF' : '#111111';
@@ -163,7 +172,7 @@ export function OverviewTab() {
         key={card.id}
         type="button"
         onClick={() => setCategoryFilter(active ? null : card.id)}
-        className={`flex flex-col items-center justify-center rounded-[18px] px-2 text-center transition active:scale-[0.97] ${
+        className={`relative flex flex-col items-center justify-center rounded-[18px] px-2 text-center transition active:scale-[0.97] ${
           active ? 'border-[2px]' : 'border-[1.5px]'
         } ${compact ? 'h-[92px] min-w-[144px] shrink-0' : 'h-[86px] w-full'}`}
         style={{
@@ -171,6 +180,24 @@ export function OverviewTab() {
           backgroundColor: statTintBg(card.id, active),
         }}
       >
+        {active && (
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 20 20"
+            className="absolute top-1.5 right-1.5 h-4 w-4"
+            style={{ color: borderColor }}
+          >
+            <circle cx="10" cy="10" r="9" fill="currentColor" />
+            <path
+              d="M6.2 10.2l2.5 2.5 5.1-5.4"
+              fill="none"
+              stroke={resolvedDark ? '#1C1C1E' : '#FFFFFF'}
+              strokeWidth="2.1"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        )}
         <span className="text-[30px] font-bold leading-none tabular-nums text-[var(--wcig-text)]">
           {card.value}
         </span>
@@ -230,6 +257,7 @@ export function OverviewTab() {
           onChange={(e) => setQuery(e.target.value)}
           onFocus={() => {
             if (!isDesktop && sheetDetent === 'medium') setSheetDetent('high');
+            if (isDesktop && desktopDetent === 'medium') setDesktopDetent('high');
           }}
           placeholder={t.searchPlaceholder}
           className="h-11 w-full rounded-2xl bg-[var(--wcig-card)] pr-9 pl-10 text-[15px] text-[var(--wcig-text)] placeholder:text-[var(--wcig-text-secondary)] focus:ring-2 focus:ring-[var(--wcig-ios-blue)]/35 focus:outline-none"
@@ -257,7 +285,11 @@ export function OverviewTab() {
         >
           <FileText className="h-3.5 w-3.5 shrink-0" />
           <span className="truncate">{entryLabel}</span>
-          <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-60" />
+          <ChevronDown
+            className={`h-3.5 w-3.5 shrink-0 opacity-60 transition-transform duration-200 ${
+              openMenu === 'entry' ? 'rotate-180' : ''
+            }`}
+          />
         </button>
 
         <button
@@ -269,7 +301,11 @@ export function OverviewTab() {
         >
           <Globe className="h-3.5 w-3.5 shrink-0" />
           <span className="truncate">{continentLabel}</span>
-          <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-60" />
+          <ChevronDown
+            className={`h-3.5 w-3.5 shrink-0 opacity-60 transition-transform duration-200 ${
+              openMenu === 'continent' ? 'rotate-180' : ''
+            }`}
+          />
         </button>
 
         <button
@@ -283,12 +319,22 @@ export function OverviewTab() {
         >
           <MapPin className="h-3.5 w-3.5 shrink-0" />
           <span className="truncate">{visitedLabel}</span>
-          <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-60" />
+          <ChevronDown
+            className={`h-3.5 w-3.5 shrink-0 opacity-60 transition-transform duration-200 ${
+              openMenu === 'visited' ? 'rotate-180' : ''
+            }`}
+          />
         </button>
 
         {/* Entry dropdown menu */}
-        {openMenu === 'entry' && (
-          <div className="ios-liquid-glass animate-fade-in-up absolute top-11 left-0 z-30 w-56 overflow-hidden rounded-2xl p-1.5 shadow-2xl">
+        {menuPresence.mounted && (openMenu ?? lastMenu) === 'entry' && (
+          <div
+            className={`ios-liquid-glass absolute top-11 left-0 z-30 w-56 origin-top-left overflow-hidden rounded-2xl p-1.5 shadow-2xl transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] ${
+              menuPresence.visible
+                ? 'translate-y-0 scale-100 opacity-100'
+                : 'pointer-events-none -translate-y-1.5 scale-95 opacity-0'
+            }`}
+          >
             <button
               type="button"
               onClick={() => {
@@ -349,8 +395,14 @@ export function OverviewTab() {
         )}
 
         {/* Continent dropdown menu */}
-        {openMenu === 'continent' && (
-          <div className="ios-liquid-glass animate-fade-in-up absolute top-11 left-1/2 z-30 w-48 -translate-x-1/2 overflow-hidden rounded-2xl p-1.5 shadow-2xl">
+        {menuPresence.mounted && (openMenu ?? lastMenu) === 'continent' && (
+          <div
+            className={`ios-liquid-glass absolute top-11 left-1/2 z-30 w-48 origin-top -translate-x-1/2 overflow-hidden rounded-2xl p-1.5 shadow-2xl transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] ${
+              menuPresence.visible
+                ? 'translate-y-0 scale-100 opacity-100'
+                : 'pointer-events-none -translate-y-1.5 scale-95 opacity-0'
+            }`}
+          >
             <button
               type="button"
               onClick={() => {
@@ -385,8 +437,14 @@ export function OverviewTab() {
         )}
 
         {/* Visited dropdown menu */}
-        {openMenu === 'visited' && (
-          <div className="ios-liquid-glass animate-fade-in-up absolute top-11 right-0 z-30 w-44 overflow-hidden rounded-2xl p-1.5 shadow-2xl">
+        {menuPresence.mounted && (openMenu ?? lastMenu) === 'visited' && (
+          <div
+            className={`ios-liquid-glass absolute top-11 right-0 z-30 w-44 origin-top-right overflow-hidden rounded-2xl p-1.5 shadow-2xl transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] ${
+              menuPresence.visible
+                ? 'translate-y-0 scale-100 opacity-100'
+                : 'pointer-events-none -translate-y-1.5 scale-95 opacity-0'
+            }`}
+          >
             {(['all', 'been', 'not_yet'] as VisitedFilter[]).map((vf) => (
               <button
                 key={vf}
@@ -510,22 +568,16 @@ export function OverviewTab() {
         </div>
       )}
 
-      {/* Subtle footer matching iOS BundledPolicyUpdatedNote + easy Dice Filters access */}
-      <div className="flex flex-col items-center gap-1.5 pt-2 pb-2 text-center">
-        {bundledUpdatedAt && (
+      <NativeAppCallout text={t.nativeOverviewNote} />
+
+      {/* Subtle footer matching iOS BundledPolicyUpdatedNote */}
+      {bundledUpdatedAt && (
+        <div className="pt-2 pb-2 text-center">
           <p className="text-[11px] text-[var(--wcig-text-secondary)]">
             {t.dataUpdated.replace('{date}', bundledUpdatedAt)}
           </p>
-        )}
-        <button
-          type="button"
-          onClick={() => setShowDiceFilters(true)}
-          className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--wcig-ios-blue)] transition hover:opacity-80"
-        >
-          <SlidersHorizontal className="h-3.5 w-3.5" />
-          {t.diceFiltersLink}
-        </button>
-      </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,9 +1,10 @@
 import { useMemo } from 'react';
-import { Pencil, Plus, ShieldCheck, Smartphone, Trash2 } from 'lucide-react';
+import { Pencil, Plus, ShieldCheck, Trash2 } from 'lucide-react';
 import { getVisaStatus, type VisaValidityStatus } from '../domain/visaEligibility';
 import { SCHENGEN_COUNTRY_CODES, todayLocalYmd } from '../domain/types';
 import { useAppStore } from '../store/useAppStore';
 import { useI18n } from '../i18n/useI18n';
+import { NativeAppCallout } from './NativeAppCallout';
 
 const STATUS_RANK: Record<VisaValidityStatus, number> = {
   expiring_soon: 0,
@@ -270,10 +271,7 @@ export function MyVisasTab() {
       )}
 
       {/* Subtle native-app note */}
-      <div className="flex items-start gap-2.5 rounded-2xl bg-[var(--wcig-card)] p-3 text-xs leading-relaxed text-[var(--wcig-text-secondary)]">
-        <Smartphone className="mt-0.5 h-4 w-4 shrink-0 text-[var(--wcig-ios-blue)]" />
-        <span>{t.nativeVisaNote}</span>
-      </div>
+      <NativeAppCallout text={t.nativeVisaNote} />
     </div>
   );
 }

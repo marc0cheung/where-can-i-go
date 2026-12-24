@@ -10,6 +10,7 @@ import {
 } from '../services/passportRenderer';
 import { useAppStore } from '../store/useAppStore';
 import { useI18n } from '../i18n/useI18n';
+import { useAnimatedPresence } from '../hooks/useAnimatedPresence';
 
 const BACKDROPS: Array<{ id: PassportBackdrop; swatch: string }> = [
   { id: 'night', swatch: 'linear-gradient(180deg, #331C61, #081A33)' },
@@ -19,7 +20,11 @@ const BACKDROPS: Array<{ id: PassportBackdrop; swatch: string }> = [
   { id: 'white', swatch: '#FFFFFF' },
 ];
 
-export function TravelPassportModal() {
+interface TravelPassportModalProps {
+  open: boolean;
+}
+
+export function TravelPassportModal({ open }: TravelPassportModalProps) {
   const { t, lang } = useI18n();
   const countries = useAppStore((s) => s.countries);
   const visits = useAppStore((s) => s.data.visits);
@@ -36,15 +41,19 @@ export function TravelPassportModal() {
 
   const stats = useMemo(() => computeTravelStats(visits, countries), [visits, countries]);
 
+  const { mounted, visible } = useAnimatedPresence(open, 280);
+
   useEffect(() => {
+    if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setShowTravelPassport(false);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [setShowTravelPassport]);
+  }, [open, setShowTravelPassport]);
 
   useEffect(() => {
+    if (!open) return;
     let active = true;
     void loadWorldFlatShapes().then((data) => {
       if (active) setShapes(data);
@@ -52,10 +61,10 @@ export function TravelPassportModal() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [open]);
 
   useEffect(() => {
-    if (!canvasRef.current || !shapes) return;
+    if (!mounted || !canvasRef.current || !shapes) return;
     renderTravelPassportCanvas(canvasRef.current, stats, shapes, {
       layout,
       backdrop,
@@ -64,7 +73,7 @@ export function TravelPassportModal() {
       showsHandle,
       lang,
     });
-  }, [stats, shapes, layout, backdrop, showsDates, showsDays, showsHandle, lang]);
+  }, [mounted, stats, shapes, layout, backdrop, showsDates, showsDays, showsHandle, lang]);
 
   const canShareFiles =
     typeof navigator !== 'undefined' &&
@@ -137,13 +146,19 @@ export function TravelPassportModal() {
     }
   };
 
+  if (!mounted) return null;
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/70 backdrop-blur-md sm:items-center sm:p-4"
+      className={`fixed inset-0 z-50 flex items-end justify-center bg-black/65 backdrop-blur-md transition-opacity duration-[260ms] ease-out sm:items-center sm:p-4 ${
+        visible ? 'opacity-100' : 'pointer-events-none opacity-0'
+      }`}
       onClick={() => setShowTravelPassport(false)}
     >
       <div
-        className="glass-panel animate-fade-in-up flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl shadow-2xl sm:rounded-3xl"
+        className={`ios-sheet-surface flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-[28px] border border-[var(--wcig-border)] shadow-2xl transition-[opacity,transform] duration-[320ms] ease-[cubic-bezier(0.32,0.72,0,1)] will-change-transform sm:rounded-[28px] ${
+          visible ? 'translate-y-0 scale-100 opacity-100' : 'translate-y-7 scale-[0.97] opacity-0'
+        }`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}

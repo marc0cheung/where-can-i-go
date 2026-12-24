@@ -7,13 +7,12 @@ import { loadWorldGeoJSON, type CountriesGeoJSON } from '../services/dataLoader'
 import { useAppStore } from '../store/useAppStore';
 import { useI18n } from '../i18n/useI18n';
 
-const LIGHT_STYLE_URL = 'https://tiles.openfreemap.org/styles/positron';
 const DARK_STYLE_URL = 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json';
 
-function createOfflineStyle(isDark: boolean): StyleSpecification {
+function createOfflineStyle(): StyleSpecification {
   return {
     version: 8,
-    name: isDark ? 'offline-dark' : 'offline-light',
+    name: 'offline-dark',
     projection: { type: 'globe' },
     sources: {},
     layers: [
@@ -21,14 +20,14 @@ function createOfflineStyle(isDark: boolean): StyleSpecification {
         id: 'background',
         type: 'background',
         paint: {
-          'background-color': isDark ? '#0E2740' : '#CFE2F3',
+          'background-color': '#0E2740',
         },
       },
     ],
   };
 }
 
-function applyGlobeAndSky(map: MapLibreMap, isGlobe: boolean, isDark: boolean) {
+function applyGlobeAndSky(map: MapLibreMap, isGlobe: boolean) {
   try {
     map.setProjection({ type: isGlobe ? 'globe' : 'mercator' });
   } catch {
@@ -38,7 +37,7 @@ function applyGlobeAndSky(map: MapLibreMap, isGlobe: boolean, isDark: boolean) {
   try {
     map.setSky({
       'sky-color': '#000000',
-      'horizon-color': isDark ? '#4A8FE7' : '#8CC5FF',
+      'horizon-color': '#4A8FE7',
       'sky-horizon-blend': 0.5,
       'atmosphere-blend': [
         'interpolate',
@@ -155,13 +154,11 @@ export function MapGlobe() {
   const prevSelectedRef = useRef<string | null>(null);
   const styleReadyRef = useRef(false);
   const hasBaseStyleRef = useRef(false);
-  const lastStyleDarkRef = useRef<boolean | null>(null);
   const offlineFallbackTimerRef = useRef<number | null>(null);
 
   const [isGlobe, setIsGlobe] = useState(true);
   const [styleVersion, setStyleVersion] = useState(0);
 
-  const resolvedDark = useAppStore((s) => s.resolvedDark);
   const categoryByCode = useAppStore((s) => s.categoryByCode);
   const visitedCodeSet = useAppStore((s) => s.visitedCodeSet);
   const selectedCountryCode = useAppStore((s) => s.selectedCountryCode);
@@ -176,8 +173,6 @@ export function MapGlobe() {
   visitedCodeSetRef.current = visitedCodeSet;
   const selectedRef = useRef(selectedCountryCode);
   selectedRef.current = selectedCountryCode;
-  const darkRef = useRef(resolvedDark);
-  darkRef.current = resolvedDark;
   const globeRef = useRef(isGlobe);
   globeRef.current = isGlobe;
 
@@ -185,8 +180,7 @@ export function MapGlobe() {
     const geo = geoDataRef.current;
     if (!geo) return;
 
-    const isDark = darkRef.current;
-    applyGlobeAndSky(map, globeRef.current, isDark);
+    applyGlobeAndSky(map, globeRef.current);
 
     const beforeId = findFirstSymbolLayerId(map);
 
@@ -197,10 +191,6 @@ export function MapGlobe() {
         promoteId: 'iso3',
       });
     }
-
-    const requiredColor = isDark
-      ? VISA_CATEGORY_COLORS.visa_required.dark
-      : VISA_CATEGORY_COLORS.visa_required.light;
 
     if (!map.getLayer('countries-fill')) {
       map.addLayer(
@@ -220,13 +210,13 @@ export function MapGlobe() {
               VISA_CATEGORY_COLORS.eta.light,
               'my_visa',
               VISA_CATEGORY_COLORS.my_visa.light,
-              requiredColor,
+              '#525258',
             ],
             'fill-opacity': [
               'case',
               ['boolean', ['feature-state', 'selected'], false],
               0.9,
-              isDark ? 0.74 : 0.78,
+              0.78,
             ],
           },
         },
@@ -241,7 +231,7 @@ export function MapGlobe() {
           type: 'line',
           source: 'countries',
           paint: {
-            'line-color': isDark ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.75)',
+            'line-color': 'rgba(255,255,255,0.34)',
             'line-width': [
               'interpolate',
               ['linear'],
@@ -371,13 +361,11 @@ export function MapGlobe() {
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
-    const initialDark = useAppStore.getState().resolvedDark;
-    lastStyleDarkRef.current = initialDark;
     const isMobile = window.innerWidth < 768;
 
     const map = new maplibregl.Map({
       container: containerRef.current,
-      style: initialDark ? DARK_STYLE_URL : LIGHT_STYLE_URL,
+      style: DARK_STYLE_URL,
       center: isMobile ? [104, 18] : [25, 22],
       zoom: isMobile ? 1.12 : 1.75,
       minZoom: 0,
@@ -395,7 +383,7 @@ export function MapGlobe() {
 
     const handleOfflineFallback = () => {
       if (hasBaseStyleRef.current) return;
-      map.setStyle(createOfflineStyle(darkRef.current));
+      map.setStyle(createOfflineStyle());
     };
 
     offlineFallbackTimerRef.current = window.setTimeout(() => {
@@ -419,7 +407,7 @@ export function MapGlobe() {
         window.clearTimeout(offlineFallbackTimerRef.current);
         offlineFallbackTimerRef.current = null;
       }
-      applyGlobeAndSky(map, globeRef.current, darkRef.current);
+      applyGlobeAndSky(map, globeRef.current);
       if (geoDataRef.current) {
         installDataLayers(map);
       }
@@ -492,23 +480,12 @@ export function MapGlobe() {
     };
   }, []);
 
-  // Swap basemap when light/dark mode changes
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map) return;
-    if (lastStyleDarkRef.current === resolvedDark) return;
-    lastStyleDarkRef.current = resolvedDark;
-    hasBaseStyleRef.current = false;
-    styleReadyRef.current = false;
-    map.setStyle(resolvedDark ? DARK_STYLE_URL : LIGHT_STYLE_URL);
-  }, [resolvedDark]);
-
   // Toggle 3D globe / flat mercator projection
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !styleReadyRef.current) return;
-    applyGlobeAndSky(map, isGlobe, resolvedDark);
-  }, [isGlobe, resolvedDark, styleVersion]);
+    applyGlobeAndSky(map, isGlobe);
+  }, [isGlobe, styleVersion]);
 
   // Update category feature states (zero GeoJSON re-upload)
   useEffect(() => {
@@ -567,9 +544,11 @@ export function MapGlobe() {
       ? { top: 80, bottom: Math.round(window.innerHeight * 0.42), left: 20, right: 20 }
       : { top: 80, bottom: 80, left: 420, right: 60 };
 
+    const targetZoom = Math.max(1.1, zoomForCenter(center) + (flyToTarget.zoomOffset ?? 0));
+
     map.flyTo({
       center: [center.lon, center.lat],
-      zoom: zoomForCenter(center),
+      zoom: targetZoom,
       duration: flyToTarget.durationMs,
       essential: true,
       padding,

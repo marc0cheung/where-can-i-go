@@ -12,6 +12,7 @@ import { TRAVEL_CARD_GRADIENT, type Continent } from '../domain/types';
 import { useAppStore } from '../store/useAppStore';
 import { useI18n } from '../i18n/useI18n';
 import { CountryPickerModal } from './CountryPickerModal';
+import { NativeAppCallout } from './NativeAppCallout';
 
 /** Matches assets/Travels.png & assets/Wishlist.png */
 export function TravelsTab() {
@@ -81,15 +82,22 @@ export function TravelsTab() {
 
   return (
     <div className="space-y-4">
-      {/* iOS Segmented Control */}
-      <div className="flex rounded-full bg-[var(--wcig-card)] p-1">
+      {/* iOS Segmented Control with smooth sliding indicator */}
+      <div className="relative flex select-none rounded-full bg-[var(--wcig-card)] p-1">
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute top-1 bottom-1 left-1 rounded-full bg-[var(--wcig-surface-solid)] shadow-sm will-change-transform"
+          style={{
+            width: 'calc((100% - 8px) / 2)',
+            transform: `translate3d(${isBeen ? 0 : 100}%, 0, 0)`,
+            transition: 'transform 340ms cubic-bezier(0.32, 0.72, 0, 1)',
+          }}
+        />
         <button
           type="button"
           onClick={() => setSegment('been')}
-          className={`flex-1 rounded-full py-1.5 text-[13px] font-semibold transition ${
-            isBeen
-              ? 'bg-[var(--wcig-surface-solid)] text-[var(--wcig-text)] shadow-sm'
-              : 'text-[var(--wcig-text-secondary)]'
+          className={`relative z-10 flex-1 rounded-full py-1.5 text-[13px] font-semibold transition-colors duration-250 ${
+            isBeen ? 'text-[var(--wcig-text)]' : 'text-[var(--wcig-text-secondary)]'
           }`}
         >
           {t.travelsBeen}
@@ -97,10 +105,8 @@ export function TravelsTab() {
         <button
           type="button"
           onClick={() => setSegment('wishlist')}
-          className={`flex-1 rounded-full py-1.5 text-[13px] font-semibold transition ${
-            !isBeen
-              ? 'bg-[var(--wcig-surface-solid)] text-[var(--wcig-text)] shadow-sm'
-              : 'text-[var(--wcig-text-secondary)]'
+          className={`relative z-10 flex-1 rounded-full py-1.5 text-[13px] font-semibold transition-colors duration-250 ${
+            !isBeen ? 'text-[var(--wcig-text)]' : 'text-[var(--wcig-text-secondary)]'
           }`}
         >
           {t.travelsWishlist}
@@ -255,6 +261,8 @@ export function TravelsTab() {
         {isBeen ? t.logAVisit : t.addWishlistBtn}
       </button>
 
+      <NativeAppCallout text={isBeen ? t.nativeBeenNote : t.nativeWishlistNote} />
+
       {/* Countries heading */}
       <h3 className="pt-1 text-[15px] font-semibold text-[var(--wcig-text-secondary)]">
         {t.countriesHeading}
@@ -293,17 +301,14 @@ export function TravelsTab() {
                     </div>
                   </div>
                 </button>
-                <div className="flex shrink-0 items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => removeAllVisitsForCountry(code)}
-                    aria-label={t.remove}
-                    className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--wcig-text-secondary)] hover:bg-rose-500/15 hover:text-rose-500"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                  <ChevronRight className="h-4 w-4 text-[var(--wcig-text-secondary)]/60" />
-                </div>
+                <button
+                  type="button"
+                  onClick={() => removeAllVisitsForCountry(code)}
+                  aria-label={t.remove}
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--wcig-text-secondary)] transition hover:bg-rose-500/15 hover:text-rose-500"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
               </div>
             ))}
           </div>
@@ -379,12 +384,10 @@ export function TravelsTab() {
         </div>
       )}
 
-      {pickerMode && (
-        <CountryPickerModal
-          mode={pickerMode}
-          onClose={() => setPickerMode(null)}
-        />
-      )}
+      <CountryPickerModal
+        mode={pickerMode}
+        onClose={() => setPickerMode(null)}
+      />
     </div>
   );
 }

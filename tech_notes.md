@@ -184,13 +184,15 @@ When the camera changes, the coordinator picks the coarsest level whose error is
 
 **Recolouring.** `visaSignature` and `visitSignature` hash only the data that affects colours and visited markers. `updateUIView` compares them with the previous values and skips work when nothing changed. Visited check-mark annotations are diffed incrementally instead of clearing and recreating every pin.
 
-**Selection.** The selected country gets two polyline overlays (`SelectionGlowOverlay`, `SelectionLineOverlay`) built from the current level's rings, drawn above all fills.
+**Selection.** The selected country's glow and outline are drawn in a GPU-composited screen-space `CountrySelectionOverlayView` (`CAShapeLayer`s) inside `CountryMapContainerView`, sitting above `MKMapView`. Ring vertices are cached per (level, country) as 3D WGS84 ellipsoid ECEF vectors (`a = 6,378,137 m`, `f = 1/298.257223563`) and projected directly via pure-SIMD 3D pinhole perspective math (`vFOV = 30.0°`, calibrated to sub-pixel accuracy against live `MKMapView`) with exact linear WGS84 horizon/near-plane clipping and bounding-cap culling (never culling a country's largest polygon). `MKMapView` sets `insetsLayoutMarginsFromSafeArea = false` and `layoutMargins = .zero` so its principal point stays locked to bounds center without safe-area projection warp. Selection never adds/removes `MKOverlay`s or calls `renderer.setNeedsDisplay()`, eliminating MapKit's asynchronous tile rasterization lag and split-tile double borders. The outline stays synced through `mapViewDidChangeVisibleRegion`, `regionDidChangeAnimated`, bounds changes, and dice-spin frames. When `AppState.indexRevision` and `dataRevision` haven't changed, `refreshOverlayColors` takes a selection-only fast path that skips signature hashing.
+
+**Selection motion.** Selection uses `Animation.countrySelection` (`.smooth(duration: 0.25)`) for smooth card morphing when switching between countries, paired with `AnyTransition.countryDetailCard` (12 pt fade-up) for appear/dismiss.
 
 **Visited markers.** Countries with at least one visit get an amber check-mark annotation at a point inside their largest polygon (precomputed in Section 0 of `world-countries.lodbin`).
 
 **Dice spin.** Setting `appState.diceSpinTarget` starts a 2.5 s `CADisplayLink`-driven camera animation to the country. The final camera distance scales with the country's size, and the camera is shifted south so the country sits above the detail card.
 
-**Tap hit-testing** checks the current level's renderer paths (falling back to hole-aware `CountryGeometry.contains` when MapKit hasn't materialized a renderer) and picks the smallest matching bounding box, so enclaves win over the country around them.
+**Tap hit-testing** runs on the first touch-up. The tap recognizer recognizes alongside MapKit's gestures instead of waiting for its double-tap recognizer to fail (about 300 ms). Double-tap-to-zoom still works: the second tap of a double tap (within 0.35 s and 40 pt, same country) is ignored so the selection stays. Hit-testing uses hole-aware `CountryGeometry.contains` directly (avoiding lazy `renderer.path` construction) and picks the smallest matching bounding box, so enclaves win over the country around them.
 
 `WorldMapView` is a separate flat map drawn with a SwiftUI `Canvas` using cached unit-space `Path`s from Section 0 with even-odd fill (`eoFill`) to preserve enclave holes. It is used for the shareable passport image, because `ImageRenderer` can't capture a live `MKMapView`.
 

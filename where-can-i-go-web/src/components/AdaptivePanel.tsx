@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   ChevronDown,
-  ChevronUp,
   CreditCard,
   Dices,
   Globe2,
@@ -21,15 +20,49 @@ const PASSPORT_FLAGS: Record<string, string> = {
 
 const LOW_VISIBLE_HEIGHT = 104;
 const MEDIUM_VISIBLE_HEIGHT = 286;
+const BOTTOM_BLEED = 64;
 
-function getSheetMetrics(vh: number) {
-  const sheetHeight = Math.round(vh * 0.92);
+function readSafeAreaInsets(): { top: number; bottom: number; isStandaloneIOS: boolean } {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return { top: 0, bottom: 0, isStandaloneIOS: false };
+  }
+  const style = getComputedStyle(document.documentElement);
+  const top = parseFloat(style.getPropertyValue('--wcig-sat')) || 0;
+  const bottom = parseFloat(style.getPropertyValue('--wcig-sab')) || 0;
+  const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+  const isStandalone =
+    Boolean((navigator as { standalone?: boolean }).standalone) ||
+    window.matchMedia('(display-mode: standalone)').matches;
+  return { top, bottom, isStandaloneIOS: isIOS && isStandalone };
+}
+
+function getSheetMetrics(
+  vh: number,
+  safeTop: number,
+  safeBottom: number,
+  isStandaloneIOS: boolean,
+) {
+  // Always keep the sheet rounded edge + grabber comfortably below the iPhone status bar / Dynamic Island
+  const topClearance = Math.max(safeTop + 14, isStandaloneIOS ? 68 : 16);
+  const visibleHighHeight = Math.max(360, vh - topClearance);
+  const sheetHeight = visibleHighHeight + BOTTOM_BLEED;
   return {
     sheetHeight,
     high: 0,
-    medium: Math.max(0, sheetHeight - MEDIUM_VISIBLE_HEIGHT),
-    low: Math.max(0, sheetHeight - LOW_VISIBLE_HEIGHT),
+    medium: Math.max(0, visibleHighHeight - (MEDIUM_VISIBLE_HEIGHT + safeBottom)),
+    low: Math.max(0, visibleHighHeight - (LOW_VISIBLE_HEIGHT + safeBottom)),
   };
+}
+
+export function getDesktopPanelHeight(detent: SheetDetent, vh: number): number {
+  switch (detent) {
+    case 'high':
+      return Math.max(480, vh - 32);
+    case 'medium':
+      return Math.min(316, Math.max(280, Math.round(vh * 0.44)));
+    case 'low':
+      return 102;
+  }
 }
 
 interface AdaptivePanelProps {
@@ -48,15 +81,19 @@ export function AdaptivePanel({ children }: AdaptivePanelProps) {
   const rollDice = useAppStore((s) => s.rollDice);
   const diceFilters = useAppStore((s) => s.diceFilters);
   const showToast = useAppStore((s) => s.showToast);
-  const desktopCollapsed = useAppStore((s) => s.desktopCollapsed);
-  const setDesktopCollapsed = useAppStore((s) => s.setDesktopCollapsed);
+  const desktopDetent = useAppStore((s) => s.desktopDetent);
+  const setDesktopDetent = useAppStore((s) => s.setDesktopDetent);
+  const cycleDesktopDetent = useAppStore((s) => s.cycleDesktopDetent);
 
   const [diceSpinning, setDiceSpinning] = useState(false);
   const [viewportH, setViewportH] = useState(() =>
     typeof window !== 'undefined' ? window.innerHeight : 844,
   );
+  const [safeInsets, setSafeInsets] = useState(() => readSafeAreaInsets());
   const [dragging, setDragging] = useState(false);
   const [dragOffsetY, setDragOffsetY] = useState<number | null>(null);
+  const [desktopDragging, setDesktopDragging] = useState(false);
+  const [desktopDragHeight, setDesktopDragHeight] = useState<number | null>(null);
 
   const longPressTimerRef = useRef<number | null>(null);
   const didLongPressRef = useRef(false);
@@ -65,12 +102,32 @@ export function AdaptivePanel({ children }: AdaptivePanelProps) {
     pointerId: number;
     startY: number;
     startTranslate: number;
+    lastY: number;
+    lastTime: number;
+    velocityY: number;
+  } | null>(null);
+
+  const desktopDragRef = useRef<{
+    pointerId: number;
+    startY: number;
+    startHeight: number;
+    lastY: number;
+    lastTime: number;
+    velocityY: number;
   } | null>(null);
 
   useEffect(() => {
-    const onResize = () => setViewportH(window.innerHeight);
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
+    const syncViewport = () => {
+      setViewportH(window.innerHeight);
+      setSafeInsets(readSafeAreaInsets());
+    };
+    syncViewport();
+    window.addEventListener('resize', syncViewport);
+    window.addEventListener('orientationchange', syncViewport);
+    return () => {
+      window.removeEventListener('resize', syncViewport);
+      window.removeEventListener('orientationchange', syncViewport);
+    };
   }, []);
 
   const hasDiceFilters =
@@ -113,12 +170,19 @@ export function AdaptivePanel({ children }: AdaptivePanelProps) {
 
   const handleTabSelect = (tab: AppTab) => {
     setActiveTab(tab);
-    if (detent === 'low') {
+    if (window.innerWidth >= 768) {
+      if (desktopDetent === 'low') setDesktopDetent('medium');
+    } else if (detent === 'low') {
       setDetent('medium');
     }
   };
 
-  const metrics = getSheetMetrics(viewportH);
+  const metrics = getSheetMetrics(
+    viewportH,
+    safeInsets.top,
+    safeInsets.bottom,
+    safeInsets.isStandaloneIOS,
+  );
 
   const onPointerDownHandle = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
@@ -129,6 +193,9 @@ export function AdaptivePanel({ children }: AdaptivePanelProps) {
         pointerId: e.pointerId,
         startY: e.clientY,
         startTranslate,
+        lastY: e.clientY,
+        lastTime: performance.now(),
+        velocityY: 0,
       };
       setDragging(true);
       setDragOffsetY(startTranslate);
@@ -140,7 +207,20 @@ export function AdaptivePanel({ children }: AdaptivePanelProps) {
     (e: React.PointerEvent<HTMLDivElement>) => {
       const ds = dragStateRef.current;
       if (!ds || ds.pointerId !== e.pointerId) return;
-      const next = Math.max(0, Math.min(metrics.low, ds.startTranslate + (e.clientY - ds.startY)));
+      const now = performance.now();
+      const dt = Math.max(8, now - ds.lastTime);
+      ds.velocityY = (e.clientY - ds.lastY) / dt;
+      ds.lastY = e.clientY;
+      ds.lastTime = now;
+
+      const raw = ds.startTranslate + (e.clientY - ds.startY);
+      // Subtle iOS rubber-band resistance beyond top (high) and bottom (low) bounds
+      let next = raw;
+      if (raw < 0) {
+        next = raw * 0.22;
+      } else if (raw > metrics.low) {
+        next = metrics.low + (raw - metrics.low) * 0.22;
+      }
       setDragOffsetY(next);
     },
     [metrics.low],
@@ -153,18 +233,20 @@ export function AdaptivePanel({ children }: AdaptivePanelProps) {
       dragStateRef.current = null;
 
       const delta = e.clientY - ds.startY;
+      const vy = ds.velocityY; // px/ms
       const currentTranslate = Math.max(0, Math.min(metrics.low, ds.startTranslate + delta));
       const order: SheetDetent[] = ['high', 'medium', 'low'];
 
       let next: SheetDetent = 'medium';
-      if (Math.abs(delta) > viewportH * 0.28) {
-        next = delta > 0 ? 'low' : 'high';
-      } else if (Math.abs(delta) > 36) {
-        const idx = order.indexOf(detent);
-        next =
-          delta > 0
-            ? order[Math.min(order.length - 1, idx + 1)]
-            : order[Math.max(0, idx - 1)];
+      if (Math.abs(vy) > 0.45 || Math.abs(delta) > 36) {
+        // Quick flick or large swipe snaps naturally with momentum
+        if (Math.abs(delta) > viewportH * 0.28 || Math.abs(vy) > 1.25) {
+          next = (vy !== 0 ? vy : delta) > 0 ? 'low' : 'high';
+        } else {
+          const idx = order.indexOf(detent);
+          const dir = (Math.abs(vy) > 0.45 ? vy : delta) > 0 ? 1 : -1;
+          next = order[Math.max(0, Math.min(order.length - 1, idx + dir))];
+        }
       } else {
         let bestDist = Number.POSITIVE_INFINITY;
         for (const d of order) {
@@ -205,7 +287,7 @@ export function AdaptivePanel({ children }: AdaptivePanelProps) {
         </div>
       </div>
 
-      <div className="flex shrink-0 items-center gap-2.5">
+      <div className="flex shrink-0 items-center gap-2.5" onPointerDown={(e) => e.stopPropagation()}>
         <button
           type="button"
           onClick={handleDiceRoll}
@@ -241,11 +323,28 @@ export function AdaptivePanel({ children }: AdaptivePanelProps) {
     </div>
   );
 
+  const activeTabIndex = Math.max(
+    0,
+    tabs.findIndex((tab) => tab.id === activeTab),
+  );
+
   const floatingTabBar = (
     <nav
       aria-label="Primary navigation"
-      className="ios-liquid-glass flex w-[280px] select-none items-center rounded-full p-1.5"
+      className="ios-liquid-glass relative flex w-[280px] select-none items-center rounded-full p-1.5"
     >
+      {/* Smooth sliding iOS Liquid Glass selection pill */}
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute top-1.5 bottom-1.5 left-1.5 rounded-full will-change-transform"
+        style={{
+          width: 'calc((100% - 12px) / 3)',
+          backgroundColor: 'var(--wcig-tab-active-bg)',
+          transform: `translate3d(${activeTabIndex * 100}%, 0, 0)`,
+          transition: 'transform 360ms cubic-bezier(0.32, 0.72, 0, 1)',
+        }}
+      />
+
       {tabs.map(({ id, label, icon: Icon }) => {
         const active = activeTab === id;
         return (
@@ -253,13 +352,16 @@ export function AdaptivePanel({ children }: AdaptivePanelProps) {
             key={id}
             type="button"
             onClick={() => handleTabSelect(id)}
-            className="flex flex-1 flex-col items-center justify-center gap-0.5 rounded-full px-2 py-1.5 transition active:scale-95"
+            className="relative z-10 flex flex-1 flex-col items-center justify-center gap-0.5 rounded-full px-2 py-1.5 transition-[color,transform] duration-250 ease-[cubic-bezier(0.32,0.72,0,1)] active:scale-95"
             style={{
-              backgroundColor: active ? 'var(--wcig-tab-active-bg)' : 'transparent',
               color: active ? 'var(--wcig-ios-blue)' : 'var(--wcig-text)',
             }}
           >
-            <Icon className="h-[19px] w-[19px] stroke-[2.2]" />
+            <Icon
+              className={`h-[19px] w-[19px] stroke-[2.2] transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] ${
+                active ? 'scale-105' : 'scale-100'
+              }`}
+            />
             <span className="text-[10px] font-semibold leading-tight tracking-tight">
               {label}
             </span>
@@ -271,59 +373,186 @@ export function AdaptivePanel({ children }: AdaptivePanelProps) {
 
   const translateY = dragOffsetY ?? metrics[detent];
 
+  const onDesktopPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
+      const startHeight = getDesktopPanelHeight(desktopDetent, viewportH);
+      desktopDragRef.current = {
+        pointerId: e.pointerId,
+        startY: e.clientY,
+        startHeight,
+        lastY: e.clientY,
+        lastTime: performance.now(),
+        velocityY: 0,
+      };
+      setDesktopDragging(true);
+      setDesktopDragHeight(startHeight);
+    },
+    [desktopDetent, viewportH],
+  );
+
+  const onDesktopPointerMove = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const ds = desktopDragRef.current;
+      if (!ds || ds.pointerId !== e.pointerId) return;
+      const now = performance.now();
+      const dt = Math.max(8, now - ds.lastTime);
+      ds.velocityY = (e.clientY - ds.lastY) / dt;
+      ds.lastY = e.clientY;
+      ds.lastTime = now;
+
+      const minH = getDesktopPanelHeight('low', viewportH);
+      const maxH = getDesktopPanelHeight('high', viewportH);
+      const raw = ds.startHeight - (e.clientY - ds.startY);
+      let next = raw;
+      if (raw < minH) {
+        next = minH - (minH - raw) * 0.22;
+      } else if (raw > maxH) {
+        next = maxH + (raw - maxH) * 0.22;
+      }
+      setDesktopDragHeight(next);
+    },
+    [viewportH],
+  );
+
+  const onDesktopPointerUp = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const ds = desktopDragRef.current;
+      if (!ds || ds.pointerId !== e.pointerId) return;
+      desktopDragRef.current = null;
+
+      const delta = e.clientY - ds.startY; // positive = dragged down (shrink)
+      const vy = ds.velocityY;
+      const minH = getDesktopPanelHeight('low', viewportH);
+      const maxH = getDesktopPanelHeight('high', viewportH);
+      const currentH = Math.max(minH, Math.min(maxH, ds.startHeight - delta));
+      const order: SheetDetent[] = ['high', 'medium', 'low'];
+
+      let next: SheetDetent = 'medium';
+      if (Math.abs(vy) > 0.45 || Math.abs(delta) > 36) {
+        if (Math.abs(delta) > viewportH * 0.28 || Math.abs(vy) > 1.25) {
+          next = (vy !== 0 ? vy : delta) > 0 ? 'low' : 'high';
+        } else {
+          const idx = order.indexOf(desktopDetent);
+          const dir = (Math.abs(vy) > 0.45 ? vy : delta) > 0 ? 1 : -1;
+          next = order[Math.max(0, Math.min(order.length - 1, idx + dir))];
+        }
+      } else {
+        let bestDist = Number.POSITIVE_INFINITY;
+        for (const d of order) {
+          const dist = Math.abs(getDesktopPanelHeight(d, viewportH) - currentH);
+          if (dist < bestDist) {
+            bestDist = dist;
+            next = d;
+          }
+        }
+      }
+
+      setDesktopDragging(false);
+      setDesktopDragHeight(null);
+      setDesktopDetent(next);
+    },
+    [desktopDetent, setDesktopDetent, viewportH],
+  );
+
+  const desktopHeight =
+    desktopDragHeight ?? getDesktopPanelHeight(desktopDetent, viewportH);
+  const desktopIsLow = desktopDetent === 'low' && !desktopDragging;
+  const desktopIsMedium = desktopDetent === 'medium' && !desktopDragging;
+  const desktopNextLabel =
+    desktopDetent === 'high'
+      ? 'Half height'
+      : desktopDetent === 'medium'
+        ? 'Collapse panel'
+        : 'Expand panel';
+
   return (
     <>
-      {/* Desktop: Floating left iOS panel (>= 768px), anchored bottom-left so collapse goes downward */}
+      {/* Desktop / iPad: 3-detent draggable floating left iOS panel (>= 768px) */}
       <aside
-        className={`ios-sheet-surface fixed bottom-4 left-4 z-30 hidden w-[390px] flex-col overflow-hidden rounded-[34px] border border-[var(--wcig-border)] shadow-2xl transition-all duration-300 md:flex ${
-          desktopCollapsed ? 'h-auto' : 'top-4'
-        }`}
+        className="ios-sheet-surface fixed bottom-4 left-4 z-30 hidden w-[390px] flex-col overflow-hidden rounded-[34px] border border-[var(--wcig-border)] shadow-2xl md:flex"
+        style={{
+          height: `${desktopHeight}px`,
+          backgroundColor:
+            desktopDetent === 'high' && !desktopDragging
+              ? 'var(--wcig-surface-solid)'
+              : undefined,
+          transition: desktopDragging
+            ? 'background-color 240ms ease'
+            : 'height 440ms cubic-bezier(0.32, 0.72, 0, 1), background-color 280ms ease',
+        }}
       >
-        <div className={`shrink-0 px-5 ${desktopCollapsed ? 'py-4' : 'pt-4 pb-3'}`}>
+        <div
+          className={`shrink-0 touch-none select-none cursor-grab active:cursor-grabbing px-5 ${
+            desktopIsLow ? 'pt-2 pb-3' : 'pt-2 pb-3'
+          }`}
+          onPointerDown={onDesktopPointerDown}
+          onPointerMove={onDesktopPointerMove}
+          onPointerUp={onDesktopPointerUp}
+          onPointerCancel={onDesktopPointerUp}
+        >
+          <div className="mx-auto mb-2 h-[4.5px] w-9 rounded-full bg-black/18 dark:bg-white/22" />
           <div className="flex items-center gap-2">
             <div className="min-w-0 flex-1">{headerContent}</div>
             <button
               type="button"
-              onClick={() => setDesktopCollapsed(!desktopCollapsed)}
-              aria-label={desktopCollapsed ? 'Expand panel' : 'Collapse panel'}
-              title={desktopCollapsed ? 'Expand panel' : 'Collapse panel'}
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--wcig-card)] text-[var(--wcig-text-secondary)] transition hover:bg-[var(--wcig-card-hover)] hover:text-[var(--wcig-text)]"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={cycleDesktopDetent}
+              aria-label={desktopNextLabel}
+              title={desktopNextLabel}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--wcig-card)] text-[var(--wcig-text-secondary)] transition hover:bg-[var(--wcig-card-hover)] hover:text-[var(--wcig-text)] active:scale-95"
             >
-              {desktopCollapsed ? (
-                <ChevronUp className="h-4 w-4" />
-              ) : (
-                <ChevronDown className="h-4 w-4" />
-              )}
+              <ChevronDown
+                className="h-4 w-4 transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]"
+                style={{
+                  transform: desktopDetent === 'low' ? 'rotate(180deg)' : 'rotate(0deg)',
+                }}
+              />
             </button>
           </div>
         </div>
 
-        {!desktopCollapsed && (
-          <>
-            <div className="panel-scroll min-h-0 flex-1 overflow-y-auto px-4 pb-24">
-              {children}
-            </div>
+        <div
+          className={`panel-scroll min-h-0 flex-1 px-4 pb-24 transition-opacity duration-250 ${
+            desktopIsLow
+              ? 'pointer-events-none overflow-hidden opacity-0'
+              : desktopIsMedium
+                ? 'overflow-hidden opacity-100'
+                : 'overflow-y-auto opacity-100'
+          }`}
+          aria-hidden={desktopIsLow}
+        >
+          {children}
+        </div>
 
-            {/* Subtle bottom fade + floating Liquid Glass tab capsule */}
-            <div className="pointer-events-none absolute right-0 bottom-0 left-0 flex justify-center bg-gradient-to-t from-[var(--wcig-surface-solid)] via-[var(--wcig-surface-solid)]/65 to-transparent pt-6 pb-4">
-              <div className="pointer-events-auto">{floatingTabBar}</div>
-            </div>
-          </>
-        )}
+        {/* Subtle bottom fade + floating Liquid Glass tab capsule */}
+        <div
+          className={`pointer-events-none absolute right-0 bottom-0 left-0 flex justify-center bg-gradient-to-t from-[var(--wcig-surface-solid)] via-[var(--wcig-surface-solid)]/80 to-transparent pt-6 pb-4 transition-opacity duration-200 ${
+            desktopIsLow ? 'opacity-0' : 'opacity-100'
+          }`}
+        >
+          <div className={desktopIsLow ? 'pointer-events-none' : 'pointer-events-auto'}>
+            {floatingTabBar}
+          </div>
+        </div>
       </aside>
 
       {/* Mobile: Native iOS 26 3-Detent Bottom Sheet (< 768px) */}
       <section
-        className="ios-sheet-surface fixed right-0 bottom-0 left-0 z-30 flex flex-col overflow-hidden rounded-t-[42px] border-t border-[var(--wcig-border)] shadow-[0_-12px_48px_rgba(0,0,0,0.28)] will-change-transform md:hidden"
+        className="ios-sheet-surface fixed right-0 left-0 z-30 flex flex-col overflow-hidden rounded-t-[42px] border-t border-[var(--wcig-border)] shadow-[0_-12px_48px_rgba(0,0,0,0.28)] will-change-transform md:hidden"
         style={{
+          bottom: `-${BOTTOM_BLEED}px`,
+          paddingBottom: `${BOTTOM_BLEED}px`,
           height: `${metrics.sheetHeight}px`,
+          backgroundColor: detent === 'high' && !dragging ? 'var(--wcig-surface-solid)' : undefined,
           transform: `translate3d(0, ${translateY}px, 0)`,
           transition: dragging
-            ? 'none'
-            : 'transform 360ms cubic-bezier(0.22, 1, 0.36, 1)',
+            ? 'background-color 240ms ease'
+            : 'transform 440ms cubic-bezier(0.32, 0.72, 0, 1), background-color 280ms ease',
         }}
       >
-        {/* Drag grabber + Header (hidden at low detent just like iOS) */}
+        {/* Drag grabber + Header (drag anywhere on grabber or title; buttons stop propagation) */}
         <div
           className="shrink-0 touch-none select-none px-5 pt-2.5 pb-2"
           onPointerDown={onPointerDownHandle}
@@ -331,12 +560,18 @@ export function AdaptivePanel({ children }: AdaptivePanelProps) {
           onPointerUp={onPointerUpHandle}
           onPointerCancel={onPointerUpHandle}
         >
-          <div className="mx-auto mb-2.5 h-[5px] w-10 rounded-full bg-black/20 dark:bg-white/25" />
+          <button
+            type="button"
+            aria-label="Toggle panel height"
+            onClick={() => setDetent(detent === 'high' ? 'medium' : detent === 'low' ? 'medium' : 'high')}
+            className="mx-auto mb-2.5 flex w-20 items-center justify-center py-1"
+          >
+            <span className="h-[5px] w-10 rounded-full bg-black/20 dark:bg-white/25" />
+          </button>
           <div
             className={`transition-opacity duration-200 ${
               detent === 'low' ? 'pointer-events-none h-0 overflow-hidden opacity-0' : 'opacity-100'
             }`}
-            onPointerDown={(e) => e.stopPropagation()}
           >
             {headerContent}
           </div>
@@ -344,25 +579,32 @@ export function AdaptivePanel({ children }: AdaptivePanelProps) {
 
         {/* Scrollable Content */}
         <div
-          className={`panel-scroll min-h-0 flex-1 px-4 pt-1 pb-28 transition-opacity duration-200 ${
+          className={`panel-scroll min-h-0 flex-1 px-4 pt-1 transition-opacity duration-200 ${
             detent === 'low'
               ? 'pointer-events-none overflow-hidden opacity-0'
               : detent === 'medium'
                 ? 'overflow-hidden opacity-100'
                 : 'overflow-y-auto opacity-100'
           }`}
+          style={{ paddingBottom: `${Math.max(112, safeInsets.bottom + 96)}px` }}
         >
           {children}
         </div>
       </section>
 
-      {/* Soft bottom fade behind mobile floating Liquid Glass tab capsule when sheet is open */}
+      {/* Soft bottom fade behind mobile floating Liquid Glass tab capsule extending to physical bottom edge */}
       {detent !== 'low' && (
-        <div className="pointer-events-none fixed right-0 bottom-0 left-0 z-[35] h-24 bg-gradient-to-t from-[var(--wcig-surface-solid)] via-[var(--wcig-surface-solid)]/85 to-transparent md:hidden" />
+        <div
+          className="pointer-events-none fixed right-0 left-0 z-[35] bg-gradient-to-t from-[var(--wcig-surface-solid)] via-[var(--wcig-surface-solid)]/90 to-transparent md:hidden"
+          style={{
+            bottom: `-${BOTTOM_BLEED}px`,
+            height: `calc(6.5rem + ${BOTTOM_BLEED}px + var(--wcig-sab))`,
+          }}
+        />
       )}
 
       {/* Mobile Floating Liquid Glass Bottom Tab Capsule (always anchored above home indicator) */}
-      <div className="pointer-events-none fixed right-0 bottom-0 left-0 z-40 flex justify-center pb-[max(12px,env(safe-area-inset-bottom))] md:hidden">
+      <div className="pointer-events-none fixed right-0 bottom-0 left-0 z-40 flex justify-center pb-[max(14px,env(safe-area-inset-bottom))] md:hidden">
         <div className="pointer-events-auto">{floatingTabBar}</div>
       </div>
     </>

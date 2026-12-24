@@ -24,6 +24,7 @@ import {
 } from '../domain/types';
 import { useAppStore } from '../store/useAppStore';
 import { useI18n } from '../i18n/useI18n';
+import { useAnimatedPresence } from '../hooks/useAnimatedPresence';
 
 const PASSPORT_FLAGS: Record<string, string> = {
   HKG: '🇭🇰',
@@ -32,7 +33,11 @@ const PASSPORT_FLAGS: Record<string, string> = {
   TWN: '🇹🇼',
 };
 
-export function SettingsModal() {
+interface SettingsModalProps {
+  open: boolean;
+}
+
+export function SettingsModal({ open }: SettingsModalProps) {
   const { t } = useI18n();
   const data = useAppStore((s) => s.data);
   const preferences = useAppStore((s) => s.preferences);
@@ -48,13 +53,20 @@ export function SettingsModal() {
   const [importError, setImportError] = useState<string | null>(null);
   const [switchingPassport, setSwitchingPassport] = useState(false);
 
+  const { mounted, visible } = useAnimatedPresence(open, 280);
+
   useEffect(() => {
+    if (!open) {
+      setPendingImport(null);
+      setImportError(null);
+      return;
+    }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setShowSettings(false);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [setShowSettings]);
+  }, [open, setShowSettings]);
 
   const handlePassportChange = async (code: string) => {
     if (code === data.passportCode || switchingPassport) return;
@@ -123,13 +135,19 @@ export function SettingsModal() {
     { value: 'bing', label: 'Bing' },
   ];
 
+  if (!mounted) return null;
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 backdrop-blur-sm sm:items-center sm:p-4"
+      className={`fixed inset-0 z-50 flex items-end justify-center bg-black/55 backdrop-blur-sm transition-opacity duration-[260ms] ease-out sm:items-center sm:p-4 ${
+        visible ? 'opacity-100' : 'pointer-events-none opacity-0'
+      }`}
       onClick={() => setShowSettings(false)}
     >
       <div
-        className="ios-sheet-surface animate-fade-in-up flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-[28px] border border-[var(--wcig-border)] shadow-2xl sm:rounded-[28px]"
+        className={`ios-sheet-surface flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-[28px] border border-[var(--wcig-border)] shadow-2xl transition-[opacity,transform] duration-[320ms] ease-[cubic-bezier(0.32,0.72,0,1)] will-change-transform sm:rounded-[28px] ${
+          visible ? 'translate-y-0 scale-100 opacity-100' : 'translate-y-7 scale-[0.97] opacity-0'
+        }`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex shrink-0 items-center justify-between px-5 pt-4 pb-3">

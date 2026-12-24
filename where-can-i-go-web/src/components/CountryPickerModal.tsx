@@ -4,8 +4,10 @@ import { Check, Search, X } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 import { useI18n } from '../i18n/useI18n';
 
+import { useAnimatedPresence } from '../hooks/useAnimatedPresence';
+
 interface CountryPickerModalProps {
-  mode: 'been' | 'wishlist';
+  mode: 'been' | 'wishlist' | null;
   onClose: () => void;
 }
 
@@ -19,16 +21,28 @@ export function CountryPickerModal({ mode, onClose }: CountryPickerModalProps) {
   const toggleWishlistCountry = useAppStore((s) => s.toggleWishlistCountry);
 
   const [query, setQuery] = useState('');
+  const [lastMode, setLastMode] = useState<'been' | 'wishlist'>(mode ?? 'been');
 
   useEffect(() => {
+    if (mode) {
+      setLastMode(mode);
+      setQuery('');
+    }
+  }, [mode]);
+
+  const { mounted, visible } = useAnimatedPresence(mode !== null, 280);
+
+  useEffect(() => {
+    if (!mode) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+  }, [mode, onClose]);
 
-  const markedSet = mode === 'been' ? visitedCodeSet : wishlistCodeSet;
+  const activeMode = mode ?? lastMode;
+  const markedSet = activeMode === 'been' ? visitedCodeSet : wishlistCodeSet;
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -47,7 +61,7 @@ export function CountryPickerModal({ mode, onClose }: CountryPickerModalProps) {
 
   const handleSelect = (code: string) => {
     const normalized = code.toUpperCase();
-    if (mode === 'been') {
+    if (activeMode === 'been') {
       addVisitForCountry(normalized);
     } else if (!wishlistCodeSet[normalized]) {
       toggleWishlistCountry(normalized);
@@ -55,19 +69,25 @@ export function CountryPickerModal({ mode, onClose }: CountryPickerModalProps) {
     onClose();
   };
 
+  if (!mounted) return null;
+
   return createPortal(
     <div
-      className="fixed inset-0 z-[70] flex items-end justify-center bg-black/50 backdrop-blur-sm sm:items-center sm:p-4"
+      className={`fixed inset-0 z-[70] flex items-end justify-center bg-black/50 backdrop-blur-sm transition-opacity duration-[260ms] ease-out sm:items-center sm:p-4 ${
+        visible ? 'opacity-100' : 'pointer-events-none opacity-0'
+      }`}
       onClick={onClose}
     >
       <div
-        className="ios-sheet-surface animate-fade-in-up flex h-[86dvh] w-full max-w-md flex-col overflow-hidden rounded-t-[28px] border border-[var(--wcig-border)] shadow-2xl sm:h-[74dvh] sm:rounded-[28px]"
+        className={`ios-sheet-surface flex h-[86dvh] w-full max-w-md flex-col overflow-hidden rounded-t-[28px] border border-[var(--wcig-border)] shadow-2xl transition-[opacity,transform] duration-[320ms] ease-[cubic-bezier(0.32,0.72,0,1)] will-change-transform sm:h-[74dvh] sm:rounded-[28px] ${
+          visible ? 'translate-y-0 scale-100 opacity-100' : 'translate-y-7 scale-[0.97] opacity-0'
+        }`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="shrink-0 px-5 pt-4 pb-3">
           <div className="flex items-center justify-between">
             <h2 className="text-[19px] font-bold text-[var(--wcig-text)]">
-              {mode === 'been' ? t.logAVisit : t.addWishlistBtn}
+              {activeMode === 'been' ? t.logAVisit : t.addWishlistBtn}
             </h2>
             <button
               type="button"
@@ -83,16 +103,24 @@ export function CountryPickerModal({ mode, onClose }: CountryPickerModalProps) {
             <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[var(--wcig-text-secondary)]" />
             <input
               type="text"
-              autoFocus
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder={t.searchPlaceholder}
+              enterKeyHint="search"
               className="h-11 w-full rounded-2xl bg-[var(--wcig-card)] pr-4 pl-10 text-[15px] text-[var(--wcig-text)] placeholder:text-[var(--wcig-text-secondary)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--wcig-ios-blue)]/40"
             />
           </div>
         </div>
 
-        <div className="panel-scroll min-h-0 flex-1 space-y-1 overflow-y-auto px-4 pb-[max(20px,env(safe-area-inset-bottom))]">
+        <div
+          className="panel-scroll min-h-0 flex-1 touch-pan-y space-y-1 overflow-y-auto px-4 pb-[max(20px,env(safe-area-inset-bottom))]"
+          style={{ WebkitOverflowScrolling: 'touch' }}
+          onTouchMove={() => {
+            if (document.activeElement instanceof HTMLInputElement) {
+              document.activeElement.blur();
+            }
+          }}
+        >
           {filtered.length === 0 ? (
             <div className="py-12 text-center text-sm text-[var(--wcig-text-secondary)]">
               {t.noMatchingCountries}

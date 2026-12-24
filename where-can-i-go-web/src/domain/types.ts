@@ -157,6 +157,7 @@ export type SheetDetent = 'low' | 'medium' | 'high';
 export interface FlyToTarget {
   code: string;
   durationMs: number;
+  zoomOffset?: number;
   nonce: number;
 }
 

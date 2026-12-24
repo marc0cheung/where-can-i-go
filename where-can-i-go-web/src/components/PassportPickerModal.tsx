@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Check, Globe2, X } from 'lucide-react';
 import { SUPPORTED_PASSPORT_CODES } from '../domain/types';
 import { useAppStore } from '../store/useAppStore';
 import { useI18n } from '../i18n/useI18n';
+import { useAnimatedPresence } from '../hooks/useAnimatedPresence';
 
 const PASSPORT_FLAGS: Record<string, string> = {
   HKG: '🇭🇰',
@@ -12,10 +13,14 @@ const PASSPORT_FLAGS: Record<string, string> = {
 };
 
 interface PassportPickerModalProps {
+  open: boolean;
   onboarding?: boolean;
 }
 
-export function PassportPickerModal({ onboarding = false }: PassportPickerModalProps) {
+export function PassportPickerModal({
+  open,
+  onboarding = false,
+}: PassportPickerModalProps) {
   const { t } = useI18n();
   const currentCode = useAppStore((s) => s.data.passportCode);
   const setPassport = useAppStore((s) => s.setPassport);
@@ -23,15 +28,31 @@ export function PassportPickerModal({ onboarding = false }: PassportPickerModalP
   const [selected, setSelected] = useState(currentCode);
   const [saving, setSaving] = useState(false);
 
+  const { mounted, visible } = useAnimatedPresence(open, 280);
+
+  useEffect(() => {
+    if (open) setSelected(currentCode);
+  }, [open, currentCode]);
+
   const handleConfirm = async () => {
     setSaving(true);
     await setPassport(selected, onboarding);
     setSaving(false);
   };
 
+  if (!mounted) return null;
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-md">
-      <div className="glass-panel animate-fade-in-up w-full max-w-md rounded-3xl p-6 shadow-2xl">
+    <div
+      className={`fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-md transition-opacity duration-[260ms] ease-out ${
+        visible ? 'opacity-100' : 'pointer-events-none opacity-0'
+      }`}
+    >
+      <div
+        className={`ios-sheet-surface w-full max-w-md rounded-[28px] border border-[var(--wcig-border)] p-6 shadow-2xl transition-[opacity,transform] duration-[320ms] ease-[cubic-bezier(0.32,0.72,0,1)] will-change-transform ${
+          visible ? 'translate-y-0 scale-100 opacity-100' : 'translate-y-5 scale-[0.96] opacity-0'
+        }`}
+      >
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--wcig-ios-blue)] text-white shadow-sm">
