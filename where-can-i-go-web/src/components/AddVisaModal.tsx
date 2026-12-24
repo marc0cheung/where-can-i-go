@@ -105,7 +105,7 @@ export function AddVisaModal() {
               value={countryQuery}
               onChange={(e) => setCountryQuery(e.target.value)}
               placeholder={t.searchPlaceholder}
-              className="mt-1.5 w-full rounded-xl bg-[var(--wcig-card)] px-3 py-2 text-xs text-[var(--wcig-text)] placeholder:text-[var(--wcig-text-secondary)] focus:ring-2 focus:ring-[#296B6B]/40 focus:outline-none"
+              className="mt-1.5 w-full rounded-xl bg-[var(--wcig-card)] px-3 py-2 text-xs text-[var(--wcig-text)] placeholder:text-[var(--wcig-text-secondary)] focus:ring-2 focus:ring-[var(--wcig-ios-blue)]/40 focus:outline-none"
             />
             <select
               value={countryCode}
@@ -116,7 +116,7 @@ export function AddVisaModal() {
                   setSchengen(true);
                 }
               }}
-              className="mt-1.5 w-full rounded-xl border border-[var(--wcig-border)] bg-[var(--wcig-surface-solid)] px-3 py-2.5 text-sm text-[var(--wcig-text)] focus:ring-2 focus:ring-[#296B6B]/40 focus:outline-none"
+              className="mt-1.5 w-full rounded-xl border border-[var(--wcig-border)] bg-[var(--wcig-surface-solid)] px-3 py-2.5 text-sm text-[var(--wcig-text)] focus:ring-2 focus:ring-[var(--wcig-ios-blue)]/40 focus:outline-none"
             >
               {sortedCountries.map((c) => (
                 <option key={c.code} value={c.code}>
@@ -137,7 +137,7 @@ export function AddVisaModal() {
                 type="checkbox"
                 checked={schengen}
                 onChange={(e) => setSchengen(e.target.checked)}
-                className="h-4 w-4 accent-[#296B6B]"
+                className="h-4 w-4 accent-[var(--wcig-ios-blue)]"
               />
             </label>
           )}
@@ -152,7 +152,7 @@ export function AddVisaModal() {
               value={visaType}
               onChange={(e) => setVisaType(e.target.value)}
               placeholder={t.visaTypePlaceholder}
-              className="mt-1.5 w-full rounded-xl bg-[var(--wcig-card)] px-3 py-2.5 text-sm text-[var(--wcig-text)] placeholder:text-[var(--wcig-text-secondary)] focus:ring-2 focus:ring-[#296B6B]/40 focus:outline-none"
+              className="mt-1.5 w-full rounded-xl bg-[var(--wcig-card)] px-3 py-2.5 text-sm text-[var(--wcig-text)] placeholder:text-[var(--wcig-text-secondary)] focus:ring-2 focus:ring-[var(--wcig-ios-blue)]/40 focus:outline-none"
             />
             <div className="mt-2 flex flex-wrap gap-1.5">
               {t.visaTypeChips.map((chip) => (
@@ -162,7 +162,7 @@ export function AddVisaModal() {
                   onClick={() => setVisaType(chip)}
                   className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
                     visaType === chip
-                      ? 'bg-[#296B6B] text-white'
+                      ? 'bg-[var(--wcig-ios-blue)] text-white'
                       : 'bg-[var(--wcig-card)] text-[var(--wcig-text-secondary)] hover:bg-[var(--wcig-card-hover)]'
                   }`}
                 >
@@ -183,7 +183,7 @@ export function AddVisaModal() {
                 required
                 value={expiryDate}
                 onChange={(e) => setExpiryDate(e.target.value)}
-                className="mt-1.5 w-full rounded-xl bg-[var(--wcig-card)] px-3 py-2.5 text-sm text-[var(--wcig-text)] focus:ring-2 focus:ring-[#296B6B]/40 focus:outline-none"
+                className="mt-1.5 w-full rounded-xl bg-[var(--wcig-card)] px-3 py-2.5 text-sm text-[var(--wcig-text)] focus:ring-2 focus:ring-[var(--wcig-ios-blue)]/40 focus:outline-none"
               />
             </div>
             <div>
@@ -195,7 +195,7 @@ export function AddVisaModal() {
                 value={duration}
                 onChange={(e) => setDuration(e.target.value)}
                 placeholder={t.visaDurationPlaceholder}
-                className="mt-1.5 w-full rounded-xl bg-[var(--wcig-card)] px-3 py-2.5 text-sm text-[var(--wcig-text)] placeholder:text-[var(--wcig-text-secondary)] focus:ring-2 focus:ring-[#296B6B]/40 focus:outline-none"
+                className="mt-1.5 w-full rounded-xl bg-[var(--wcig-card)] px-3 py-2.5 text-sm text-[var(--wcig-text)] placeholder:text-[var(--wcig-text-secondary)] focus:ring-2 focus:ring-[var(--wcig-ios-blue)]/40 focus:outline-none"
               />
             </div>
           </div>
@@ -209,7 +209,7 @@ export function AddVisaModal() {
               rows={2}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              className="mt-1.5 w-full resize-none rounded-xl bg-[var(--wcig-card)] px-3 py-2 text-sm text-[var(--wcig-text)] focus:ring-2 focus:ring-[#296B6B]/40 focus:outline-none"
+              className="mt-1.5 w-full resize-none rounded-xl bg-[var(--wcig-card)] px-3 py-2 text-sm text-[var(--wcig-text)] focus:ring-2 focus:ring-[var(--wcig-ios-blue)]/40 focus:outline-none"
             />
           </div>
         </div>
@@ -224,7 +224,7 @@ export function AddVisaModal() {
           </button>
           <button
             type="submit"
-            className="flex-1 rounded-2xl bg-[#296B6B] px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-[#215858]"
+            className="flex-1 rounded-2xl bg-[var(--wcig-ios-blue)] px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:brightness-95"
           >
             {t.save}
           </button>

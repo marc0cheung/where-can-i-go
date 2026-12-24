@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Check,
   Download,
   Info,
   Smartphone,
@@ -15,6 +16,7 @@ import {
   type BackupParseResult,
 } from '../domain/backup';
 import {
+  SUPPORTED_PASSPORT_CODES,
   todayLocalYmd,
   type LanguagePreference,
   type SearchEngine,
@@ -23,12 +25,20 @@ import {
 import { useAppStore } from '../store/useAppStore';
 import { useI18n } from '../i18n/useI18n';
 
+const PASSPORT_FLAGS: Record<string, string> = {
+  HKG: '🇭🇰',
+  MAC: '🇲🇴',
+  CHN: '🇨🇳',
+  TWN: '🇹🇼',
+};
+
 export function SettingsModal() {
   const { t } = useI18n();
   const data = useAppStore((s) => s.data);
   const preferences = useAppStore((s) => s.preferences);
   const bundledUpdatedAt = useAppStore((s) => s.bundledUpdatedAt);
   const updatePreferences = useAppStore((s) => s.updatePreferences);
+  const setPassport = useAppStore((s) => s.setPassport);
   const commitRestoredData = useAppStore((s) => s.commitRestoredData);
   const setShowSettings = useAppStore((s) => s.setShowSettings);
   const showToast = useAppStore((s) => s.showToast);
@@ -36,6 +46,7 @@ export function SettingsModal() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [pendingImport, setPendingImport] = useState<BackupParseResult | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
+  const [switchingPassport, setSwitchingPassport] = useState(false);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -44,6 +55,13 @@ export function SettingsModal() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [setShowSettings]);
+
+  const handlePassportChange = async (code: string) => {
+    if (code === data.passportCode || switchingPassport) return;
+    setSwitchingPassport(true);
+    await setPassport(code, false);
+    setSwitchingPassport(false);
+  };
 
   const handleExport = () => {
     const backup = exportBackupV1(data);
@@ -107,26 +125,66 @@ export function SettingsModal() {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 backdrop-blur-sm sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 backdrop-blur-sm sm:items-center sm:p-4"
       onClick={() => setShowSettings(false)}
     >
       <div
-        className="glass-panel animate-fade-in-up flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl shadow-2xl sm:rounded-3xl"
+        className="ios-sheet-surface animate-fade-in-up flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-[28px] border border-[var(--wcig-border)] shadow-2xl sm:rounded-[28px]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex shrink-0 items-center justify-between px-5 pt-4 pb-3">
-          <h2 className="text-lg font-bold text-[var(--wcig-text)]">{t.settingsTitle}</h2>
+          <h2 className="text-[19px] font-bold text-[var(--wcig-text)]">{t.settingsTitle}</h2>
           <button
             type="button"
             onClick={() => setShowSettings(false)}
             aria-label={t.close}
-            className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--wcig-card)] text-[var(--wcig-text-secondary)]"
+            className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--wcig-card)] text-[var(--wcig-text-secondary)] hover:bg-[var(--wcig-card-hover)]"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="panel-scroll min-h-0 flex-1 space-y-4 overflow-y-auto px-5 pb-6">
+        <div className="panel-scroll min-h-0 flex-1 space-y-5 overflow-y-auto px-5 pb-[max(24px,env(safe-area-inset-bottom))]">
+          {/* Passport selector (moved here per iOS design preference) */}
+          <div>
+            <h3 className="text-xs font-semibold tracking-wider text-[var(--wcig-text-secondary)] uppercase">
+              {t.passportLabel}
+            </h3>
+            <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+              {SUPPORTED_PASSPORT_CODES.map((code) => {
+                const active = data.passportCode === code;
+                return (
+                  <button
+                    key={code}
+                    type="button"
+                    disabled={switchingPassport}
+                    onClick={() => void handlePassportChange(code)}
+                    className={`flex items-center justify-between rounded-2xl border px-3.5 py-2.5 text-left transition active:scale-[0.99] disabled:opacity-60 ${
+                      active
+                        ? 'border-[var(--wcig-ios-blue)] bg-[var(--wcig-ios-blue)]/10'
+                        : 'border-transparent bg-[var(--wcig-card)] hover:bg-[var(--wcig-card-hover)]'
+                    }`}
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <span className="text-2xl leading-none">{PASSPORT_FLAGS[code]}</span>
+                      <div className="min-w-0">
+                        <div className="truncate text-[13.5px] font-semibold text-[var(--wcig-text)]">
+                          {t.passportLabels[code]}
+                        </div>
+                        <div className="text-[11px] font-medium text-[var(--wcig-text-secondary)]">
+                          {code}
+                        </div>
+                      </div>
+                    </div>
+                    {active && (
+                      <Check className="h-4 w-4 shrink-0 text-[var(--wcig-ios-blue)] stroke-[2.5]" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Language */}
           <div>
             <h3 className="text-xs font-semibold tracking-wider text-[var(--wcig-text-secondary)] uppercase">
@@ -140,7 +198,7 @@ export function SettingsModal() {
                   onClick={() => updatePreferences({ language: opt.value })}
                   className={`rounded-xl px-2.5 py-2 text-xs font-semibold transition ${
                     preferences.language === opt.value
-                      ? 'bg-[#296B6B] text-white'
+                      ? 'bg-[var(--wcig-ios-blue)] text-white'
                       : 'bg-[var(--wcig-card)] text-[var(--wcig-text)] hover:bg-[var(--wcig-card-hover)]'
                   }`}
                 >
@@ -163,7 +221,7 @@ export function SettingsModal() {
                   onClick={() => updatePreferences({ theme: opt.value })}
                   className={`rounded-xl px-2.5 py-2 text-xs font-semibold transition ${
                     preferences.theme === opt.value
-                      ? 'bg-[#296B6B] text-white'
+                      ? 'bg-[var(--wcig-ios-blue)] text-white'
                       : 'bg-[var(--wcig-card)] text-[var(--wcig-text)] hover:bg-[var(--wcig-card-hover)]'
                   }`}
                 >
@@ -186,7 +244,7 @@ export function SettingsModal() {
                   onClick={() => updatePreferences({ searchEngine: opt.value })}
                   className={`rounded-xl px-2.5 py-2 text-xs font-semibold transition ${
                     preferences.searchEngine === opt.value
-                      ? 'bg-[#296B6B] text-white'
+                      ? 'bg-[var(--wcig-ios-blue)] text-white'
                       : 'bg-[var(--wcig-card)] text-[var(--wcig-text)] hover:bg-[var(--wcig-card-hover)]'
                   }`}
                 >
@@ -207,7 +265,7 @@ export function SettingsModal() {
                 onClick={handleExport}
                 className="flex w-full items-center gap-3 rounded-2xl bg-[var(--wcig-card)] p-3.5 text-left transition hover:bg-[var(--wcig-card-hover)]"
               >
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#296B6B]/15 text-[#296B6B] dark:text-[#66b2b2]">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--wcig-ios-blue)]/12 text-[var(--wcig-ios-blue)]">
                   <Download className="h-4 w-4" />
                 </div>
                 <div>
@@ -225,7 +283,7 @@ export function SettingsModal() {
                 onClick={() => fileInputRef.current?.click()}
                 className="flex w-full items-center gap-3 rounded-2xl bg-[var(--wcig-card)] p-3.5 text-left transition hover:bg-[var(--wcig-card-hover)]"
               >
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#296B6B]/15 text-[#296B6B] dark:text-[#66b2b2]">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--wcig-ios-blue)]/12 text-[var(--wcig-ios-blue)]">
                   <Upload className="h-4 w-4" />
                 </div>
                 <div>
@@ -252,7 +310,7 @@ export function SettingsModal() {
               )}
 
               {pendingImport && (
-                <div className="space-y-2.5 rounded-2xl border border-[#296B6B]/40 bg-[#296B6B]/10 p-3.5">
+                <div className="space-y-2.5 rounded-2xl border border-[var(--wcig-ios-blue)]/35 bg-[var(--wcig-ios-blue)]/8 p-3.5">
                   <div className="flex items-center justify-between">
                     <span className="text-sm font-bold text-[var(--wcig-text)]">
                       {t.importPreviewTitle}
@@ -285,17 +343,17 @@ export function SettingsModal() {
                     <button
                       type="button"
                       onClick={() => void confirmImport('merge')}
-                      className="rounded-xl bg-[#296B6B] px-3 py-2 text-left text-white transition hover:bg-[#215858]"
+                      className="rounded-xl bg-[var(--wcig-ios-blue)] px-3 py-2 text-left text-white transition hover:brightness-95"
                     >
                       <div className="text-xs font-bold">{t.importModeMerge}</div>
-                      <div className="mt-0.5 text-[10px] text-white/80">
+                      <div className="mt-0.5 text-[10px] text-white/85">
                         {t.importMergeDesc}
                       </div>
                     </button>
                     <button
                       type="button"
                       onClick={() => void confirmImport('replace')}
-                      className="rounded-xl bg-amber-600 px-3 py-2 text-left text-white transition hover:bg-amber-700"
+                      className="rounded-xl bg-amber-500 px-3 py-2 text-left text-white transition hover:bg-amber-600"
                     >
                       <div className="text-xs font-bold">{t.importModeReplace}</div>
                       <div className="mt-0.5 text-[10px] text-white/85">
@@ -309,8 +367,8 @@ export function SettingsModal() {
           </div>
 
           {/* PWA Persistence Tip */}
-          <div className="flex items-start gap-2.5 rounded-2xl bg-amber-500/12 p-3.5 text-xs leading-relaxed text-[var(--wcig-text)]">
-            <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+          <div className="flex items-start gap-2.5 rounded-2xl bg-[var(--wcig-card)] p-3.5 text-xs leading-relaxed text-[var(--wcig-text)]">
+            <Info className="mt-0.5 h-4 w-4 shrink-0 text-[var(--wcig-ios-blue)]" />
             <div>
               <div className="font-semibold">{t.pwaTipTitle}</div>
               <p className="mt-0.5 text-[var(--wcig-text-secondary)]">{t.pwaTipBody}</p>
@@ -318,18 +376,18 @@ export function SettingsModal() {
           </div>
 
           {/* Native App Preview Card */}
-          <div className="rounded-2xl border border-[#296B6B]/25 bg-gradient-to-br from-[#296B6B]/12 to-[#4D2E8C]/12 p-4">
+          <div className="rounded-2xl border border-[var(--wcig-border)] bg-[var(--wcig-card)] p-4">
             <div className="flex items-center gap-2 text-sm font-bold text-[var(--wcig-text)]">
-              <Smartphone className="h-4 w-4 text-[#296B6B] dark:text-[#66b2b2]" />
+              <Smartphone className="h-4 w-4 text-[var(--wcig-ios-blue)]" />
               {t.nativeAppTitle}
             </div>
             <p className="mt-1.5 text-xs leading-relaxed text-[var(--wcig-text-secondary)]">
               {t.nativeAppBody}
             </p>
-            <ul className="mt-2.5 space-y-1 text-xs text-[var(--wcig-text)]">
+            <ul className="mt-2.5 space-y-1.5 text-xs text-[var(--wcig-text)]">
               {t.nativeAppFeatures.map((feat, idx) => (
                 <li key={idx} className="flex items-center gap-2">
-                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#296B6B] dark:bg-[#66b2b2]" />
+                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--wcig-ios-blue)]" />
                   <span>{feat}</span>
                 </li>
               ))}

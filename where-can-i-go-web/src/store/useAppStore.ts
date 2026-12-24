@@ -11,8 +11,10 @@ import {
   type DefaultVisaEntry,
   type DiceFilters,
   type FlyToTarget,
+  type OverviewCategoryFilter,
   type PersonalVisa,
   type PlannedTrip,
+  type SheetDetent,
   type VisaCategory,
   type Visit,
 } from '../domain/types';
@@ -69,9 +71,11 @@ interface AppStoreState {
   resolvedDark: boolean;
 
   activeTab: AppTab;
+  sheetDetent: SheetDetent;
+  desktopCollapsed: boolean;
   selectedCountryCode: string | null;
   flyToTarget: FlyToTarget | null;
-  overviewCategoryFilter: VisaCategory | null;
+  overviewCategoryFilter: OverviewCategoryFilter;
   diceFilters: DiceFilters;
   toastMessage: string | null;
 
@@ -93,8 +97,10 @@ interface AppStoreState {
   bootstrap: () => Promise<void>;
   setResolvedDark: (isDark: boolean) => void;
   setActiveTab: (tab: AppTab) => void;
+  setSheetDetent: (detent: SheetDetent) => void;
+  setDesktopCollapsed: (collapsed: boolean) => void;
   selectCountry: (code: string | null, options?: { fly?: boolean; durationMs?: number }) => void;
-  setOverviewCategoryFilter: (cat: VisaCategory | null) => void;
+  setOverviewCategoryFilter: (cat: OverviewCategoryFilter) => void;
   setPassport: (code: string, fromOnboarding?: boolean) => Promise<void>;
   updatePreferences: (patch: Partial<AppPreferences>) => void;
   setDiceFilters: (patch: Partial<DiceFilters>) => void;
@@ -190,6 +196,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   resolvedDark: false,
 
   activeTab: 'overview',
+  sheetDetent: 'medium',
+  desktopCollapsed: false,
   selectedCountryCode: null,
   flyToTarget: null,
   overviewCategoryFilter: null,
@@ -258,6 +266,10 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   setResolvedDark: (isDark) => set({ resolvedDark: isDark }),
 
   setActiveTab: (tab) => set({ activeTab: tab }),
+
+  setSheetDetent: (detent) => set({ sheetDetent: detent }),
+
+  setDesktopCollapsed: (collapsed) => set({ desktopCollapsed: collapsed }),
 
   selectCountry: (code, options) => {
     const normalized = code ? code.toUpperCase() : null;

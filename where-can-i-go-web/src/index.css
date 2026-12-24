@@ -8,38 +8,50 @@
   --wcig-voa: #478c8c;
   --wcig-eta: #619ead;
   --wcig-my-visa: #8cb894;
-  --wcig-required: #d1d1d6;
+  --wcig-required: #d8d8dc;
   --wcig-visited: #f59e0b;
-  --wcig-surface: rgba(255, 255, 255, 0.86);
+  --wcig-surface: rgba(255, 255, 255, 0.94);
   --wcig-surface-solid: #ffffff;
-  --wcig-card: rgba(120, 120, 128, 0.09);
-  --wcig-card-hover: rgba(120, 120, 128, 0.16);
-  --wcig-border: rgba(15, 23, 42, 0.09);
-  --wcig-text: #0f172a;
-  --wcig-text-secondary: #64748b;
+  --wcig-card: #f2f2f7;
+  --wcig-card-hover: #e5e5ea;
+  --wcig-border: rgba(60, 60, 67, 0.12);
+  --wcig-text: #000000;
+  --wcig-text-secondary: #8e8e93;
+  --wcig-ios-blue: #007aff;
+  --wcig-glass-bg: rgba(255, 255, 255, 0.72);
+  --wcig-glass-border: rgba(255, 255, 255, 0.85);
+  --wcig-glass-shadow: 0 8px 32px rgba(0, 0, 0, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --wcig-tab-active-bg: rgba(0, 0, 0, 0.065);
 }
 
 .dark {
   color-scheme: dark;
-  --wcig-required: #48484a;
-  --wcig-surface: rgba(20, 24, 34, 0.84);
-  --wcig-surface-solid: #141822;
-  --wcig-card: rgba(255, 255, 255, 0.07);
-  --wcig-card-hover: rgba(255, 255, 255, 0.12);
-  --wcig-border: rgba(255, 255, 255, 0.1);
-  --wcig-text: #f1f5f9;
-  --wcig-text-secondary: #94a3b8;
+  --wcig-required: #636366;
+  --wcig-surface: rgba(28, 28, 30, 0.92);
+  --wcig-surface-solid: #1c1c1e;
+  --wcig-card: #2c2c2e;
+  --wcig-card-hover: #3a3a3c;
+  --wcig-border: rgba(255, 255, 255, 0.12);
+  --wcig-text: #ffffff;
+  --wcig-text-secondary: #98989d;
+  --wcig-ios-blue: #0a84ff;
+  --wcig-glass-bg: rgba(44, 44, 46, 0.74);
+  --wcig-glass-border: rgba(255, 255, 255, 0.14);
+  --wcig-glass-shadow: 0 10px 34px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  --wcig-tab-active-bg: rgba(255, 255, 255, 0.13);
 }
 
 html,
 body,
 #root {
-  height: 100%;
+  position: fixed;
+  inset: 0;
   width: 100%;
+  height: 100%;
   margin: 0;
   padding: 0;
   overflow: hidden;
-  background-color: #0b1120;
+  background-color: #000000;
   color: var(--wcig-text);
   font-family:
     -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI",
@@ -49,12 +61,34 @@ body,
   -webkit-tap-highlight-color: transparent;
 }
 
-.safe-top {
-  padding-top: env(safe-area-inset-top, 0px);
+/* Subtle deep-space starfield matching assets/MainApp.png */
+.space-stars {
+  background-color: #000000;
+  background-image:
+    radial-gradient(1px 1px at 14% 12%, rgba(255, 255, 255, 0.85), transparent),
+    radial-gradient(1px 1px at 28% 8%, rgba(255, 255, 255, 0.55), transparent),
+    radial-gradient(1.2px 1.2px at 42% 16%, rgba(255, 255, 255, 0.75), transparent),
+    radial-gradient(1px 1px at 61% 6%, rgba(255, 255, 255, 0.65), transparent),
+    radial-gradient(1.2px 1.2px at 78% 14%, rgba(255, 255, 255, 0.8), transparent),
+    radial-gradient(1px 1px at 91% 9%, rgba(255, 255, 255, 0.5), transparent),
+    radial-gradient(1px 1px at 9% 34%, rgba(255, 255, 255, 0.6), transparent),
+    radial-gradient(1px 1px at 23% 44%, rgba(255, 255, 255, 0.4), transparent),
+    radial-gradient(1.1px 1.1px at 88% 36%, rgba(255, 255, 255, 0.7), transparent),
+    radial-gradient(1px 1px at 95% 58%, rgba(255, 255, 255, 0.5), transparent),
+    radial-gradient(1px 1px at 6% 72%, rgba(255, 255, 255, 0.45), transparent),
+    radial-gradient(1.2px 1.2px at 18% 86%, rgba(255, 255, 255, 0.65), transparent),
+    radial-gradient(1px 1px at 52% 92%, rgba(255, 255, 255, 0.45), transparent),
+    radial-gradient(1px 1px at 73% 83%, rgba(255, 255, 255, 0.55), transparent),
+    radial-gradient(1px 1px at 89% 79%, rgba(255, 255, 255, 0.7), transparent),
+    radial-gradient(0.8px 0.8px at 33% 26%, rgba(255, 255, 255, 0.4), transparent),
+    radial-gradient(0.8px 0.8px at 68% 24%, rgba(255, 255, 255, 0.45), transparent),
+    radial-gradient(0.8px 0.8px at 55% 4%, rgba(255, 255, 255, 0.7), transparent),
+    radial-gradient(0.8px 0.8px at 12% 52%, rgba(255, 255, 255, 0.45), transparent),
+    radial-gradient(0.8px 0.8px at 83% 62%, rgba(255, 255, 255, 0.4), transparent);
 }
 
-.safe-bottom {
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+.safe-top {
+  padding-top: env(safe-area-inset-top, 0px);
 }
 
 .no-scrollbar {
@@ -71,36 +105,59 @@ body,
   -webkit-overflow-scrolling: touch;
 }
 
+.ios-sheet-surface {
+  background-color: var(--wcig-surface);
+  backdrop-filter: blur(36px) saturate(180%);
+  -webkit-backdrop-filter: blur(36px) saturate(180%);
+}
+
+.ios-liquid-glass {
+  background-color: var(--wcig-glass-bg);
+  border: 1px solid var(--wcig-glass-border);
+  box-shadow: var(--wcig-glass-shadow);
+  backdrop-filter: blur(26px) saturate(200%);
+  -webkit-backdrop-filter: blur(26px) saturate(200%);
+}
+
 .glass-panel {
   background-color: var(--wcig-surface);
-  backdrop-filter: blur(28px) saturate(180%);
-  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  backdrop-filter: blur(32px) saturate(180%);
+  -webkit-backdrop-filter: blur(32px) saturate(180%);
   border: 1px solid var(--wcig-border);
 }
 
+.maplibregl-map {
+  background: transparent !important;
+}
+
 .maplibregl-ctrl-attrib {
-  font-size: 10px !important;
-  opacity: 0.65;
-  background: rgba(255, 255, 255, 0.65) !important;
-  border-radius: 6px !important;
+  font-size: 9px !important;
+  opacity: 0.45;
+  background: rgba(0, 0, 0, 0.45) !important;
+  color: rgba(255, 255, 255, 0.85) !important;
+  border-radius: 999px !important;
 }
 
-.dark .maplibregl-ctrl-attrib {
-  background: rgba(15, 23, 42, 0.65) !important;
-  color: #cbd5e1 !important;
+.maplibregl-ctrl-attrib a {
+  color: rgba(255, 255, 255, 0.85) !important;
 }
 
-.dark .maplibregl-ctrl-attrib a {
-  color: #cbd5e1 !important;
+.maplibregl-ctrl-bottom-right {
+  bottom: 10px !important;
+  right: 8px !important;
 }
 
 @media (max-width: 767px) {
   .maplibregl-ctrl-bottom-right {
-    bottom: 122px !important;
-    right: 6px !important;
+    bottom: auto !important;
+    top: calc(env(safe-area-inset-top, 0px) + 10px) !important;
+    left: 10px !important;
+    right: auto !important;
   }
   .maplibregl-ctrl-attrib-button {
-    transform: scale(0.85);
+    transform: scale(0.8);
+    background-color: rgba(0, 0, 0, 0.45) !important;
+    filter: invert(1);
   }
 }
 

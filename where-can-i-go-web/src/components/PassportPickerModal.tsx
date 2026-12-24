@@ -34,7 +34,7 @@ export function PassportPickerModal({ onboarding = false }: PassportPickerModalP
       <div className="glass-panel animate-fade-in-up w-full max-w-md rounded-3xl p-6 shadow-2xl">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#296B6B] text-white shadow-sm">
+            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--wcig-ios-blue)] text-white shadow-sm">
               <Globe2 className="h-5 w-5" />
             </div>
             <div>
@@ -72,7 +72,7 @@ export function PassportPickerModal({ onboarding = false }: PassportPickerModalP
                 onClick={() => setSelected(code)}
                 className={`flex items-center justify-between rounded-2xl border px-4 py-3.5 text-left transition active:scale-[0.99] ${
                   active
-                    ? 'border-[#296B6B] bg-[#296B6B]/12 dark:bg-[#296B6B]/25'
+                    ? 'border-[var(--wcig-ios-blue)] bg-[var(--wcig-ios-blue)]/10'
                     : 'border-[var(--wcig-border)] bg-[var(--wcig-card)] hover:bg-[var(--wcig-card-hover)]'
                 }`}
               >
@@ -88,7 +88,7 @@ export function PassportPickerModal({ onboarding = false }: PassportPickerModalP
                   </div>
                 </div>
                 {active && (
-                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#296B6B] text-white">
+                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[var(--wcig-ios-blue)] text-white">
                     <Check className="h-3.5 w-3.5 stroke-[3]" />
                   </span>
                 )}
@@ -101,7 +101,7 @@ export function PassportPickerModal({ onboarding = false }: PassportPickerModalP
           type="button"
           disabled={saving}
           onClick={() => void handleConfirm()}
-          className="mt-5 flex w-full items-center justify-center rounded-2xl bg-[#296B6B] px-4 py-3.5 text-sm font-semibold text-white shadow-md transition hover:bg-[#215858] active:scale-[0.99] disabled:opacity-60"
+          className="mt-5 flex w-full items-center justify-center rounded-2xl bg-[var(--wcig-ios-blue)] px-4 py-3.5 text-sm font-semibold text-white shadow-md transition hover:brightness-95 active:scale-[0.99] disabled:opacity-60"
         >
           {onboarding ? t.continue : t.save}
         </button>

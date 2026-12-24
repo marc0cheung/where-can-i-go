@@ -151,6 +151,8 @@ export interface DiceFilters {
 }
 
 export type AppTab = 'overview' | 'visas' | 'travels';
+export type OverviewCategoryFilter = VisaCategory | 'accessible' | null;
+export type SheetDetent = 'low' | 'medium' | 'high';
 
 export interface FlyToTarget {
   code: string;

@@ -264,7 +264,11 @@ export function renderTravelPassportCanvas(
     ctx.fillText(label.toUpperCase(), cx, y + 50);
   };
 
-  drawStat(contentX, String(stats.continentCount), t.continentsLabel);
+  drawStat(
+    contentX,
+    String(stats.continentCount),
+    stats.continentCount === 1 ? t.continentLabel : t.continentsLabel,
+  );
   if (options.showsDays) {
     drawStat(contentX + colW, String(stats.totalDays), t.daysLabel);
   }

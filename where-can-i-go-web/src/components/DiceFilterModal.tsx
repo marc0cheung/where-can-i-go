@@ -112,7 +112,7 @@ export function DiceFilterModal() {
                   onClick={() => toggleContinent(continent)}
                   className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition active:scale-95 ${
                     active
-                      ? 'bg-[#296B6B] text-white'
+                      ? 'bg-[var(--wcig-ios-blue)] text-white'
                       : 'bg-[var(--wcig-card)] text-[var(--wcig-text)] hover:bg-[var(--wcig-card-hover)]'
                   }`}
                 >
@@ -139,7 +139,7 @@ export function DiceFilterModal() {
                     onClick={() => toggleAirline(airline.id)}
                     className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition active:scale-95 ${
                       active
-                        ? 'bg-[#296B6B] text-white'
+                        ? 'bg-[var(--wcig-ios-blue)] text-white'
                         : 'bg-[var(--wcig-card)] text-[var(--wcig-text)] hover:bg-[var(--wcig-card-hover)]'
                     }`}
                   >
@@ -165,7 +165,7 @@ export function DiceFilterModal() {
             type="checkbox"
             checked={diceFilters.includeAllCategories}
             onChange={(e) => setDiceFilters({ includeAllCategories: e.target.checked })}
-            className="h-5 w-5 accent-[#296B6B]"
+            className="h-5 w-5 accent-[var(--wcig-ios-blue)]"
           />
         </label>
 
@@ -178,7 +178,7 @@ export function DiceFilterModal() {
             type="button"
             disabled={eligibleCount === 0}
             onClick={handleRoll}
-            className="inline-flex items-center gap-2 rounded-2xl bg-[#296B6B] px-5 py-2.5 text-sm font-semibold text-white shadow-md transition hover:bg-[#215858] active:scale-95 disabled:opacity-40"
+            className="inline-flex items-center gap-2 rounded-2xl bg-[var(--wcig-ios-blue)] px-5 py-2.5 text-sm font-semibold text-white shadow-md transition hover:brightness-95 active:scale-95 disabled:opacity-40"
           >
             <Dices className="h-4 w-4" />
             {t.diceRoll}

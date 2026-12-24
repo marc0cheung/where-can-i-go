@@ -56,24 +56,24 @@ export function App() {
 
   if (!initialized) {
     return (
-      <div className="flex h-[100dvh] w-full flex-col items-center justify-center bg-[#0b1120] text-white">
-        <div className="flex h-16 w-16 items-center justify-center rounded-3xl bg-[#296B6B] shadow-xl">
+      <div className="space-stars fixed inset-0 flex flex-col items-center justify-center bg-black text-white">
+        <div className="flex h-16 w-16 items-center justify-center rounded-3xl bg-[#0A84FF] shadow-xl">
           <Globe2 className="h-8 w-8 animate-pulse" />
         </div>
-        <p className="mt-4 text-sm font-medium text-slate-300">{t.loading}</p>
+        <p className="mt-4 text-sm font-medium text-white/70">{t.loading}</p>
       </div>
     );
   }
 
   if (loadingError) {
     return (
-      <div className="flex h-[100dvh] w-full flex-col items-center justify-center bg-[#0b1120] p-6 text-center text-white">
+      <div className="space-stars fixed inset-0 flex flex-col items-center justify-center bg-black p-6 text-center text-white">
         <h1 className="text-lg font-bold">{t.appTitle}</h1>
         <p className="mt-2 max-w-sm text-sm text-rose-300">{loadingError}</p>
         <button
           type="button"
           onClick={() => window.location.reload()}
-          className="mt-4 rounded-2xl bg-[#296B6B] px-5 py-2.5 text-sm font-semibold"
+          className="mt-4 rounded-2xl bg-[#0A84FF] px-5 py-2.5 text-sm font-semibold"
         >
           Reload
         </button>
@@ -82,7 +82,7 @@ export function App() {
   }
 
   return (
-    <div className="relative h-[100dvh] w-full overflow-hidden">
+    <div className="fixed inset-0 overflow-hidden bg-black">
       <MapGlobe />
 
       <CountryDetailCard />

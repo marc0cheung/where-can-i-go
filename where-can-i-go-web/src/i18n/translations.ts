@@ -23,6 +23,29 @@ export type TranslationDict = {
   catETA: string;
   catMyVisa: string;
   catRequired: string;
+  totalAccessible: string;
+  entryFilter: string;
+  continentFilter: string;
+  visitedFilter: string;
+  addPersonalVisa: string;
+  issuingCountry: string;
+  visaDetails: string;
+  tapToEdit: string;
+  savedPersonalVisas: string;
+  allTimeTravels: string;
+  countriesVisited: string;
+  countryVisited: string;
+  wishlistEyebrow: string;
+  countriesAdded: string;
+  countryAdded: string;
+  tripsPlanned: string;
+  tripPlanned: string;
+  daysPlanned: string;
+  whereIWantToGo: string;
+  logAVisit: string;
+  countriesHeading: string;
+  diceLongPressHint: string;
+  diceFiltersLink: string;
   // Filters
   searchPlaceholder: string;
   all: string;
@@ -122,6 +145,19 @@ export type TranslationDict = {
   diceEmptyError: string;
   reset: string;
   // Settings
+  passportLabel: string;
+  activeVisa: string;
+  activeVisas: string;
+  countryCovered: string;
+  countriesCovered: string;
+  expiringSoonLabel: string;
+  totalVisasLabel: string;
+  statusActive: string;
+  statusExpiring: string;
+  statusUpcoming: string;
+  moveToBeen: string;
+  visitedBefore: string;
+  selectCountry: string;
   settingsTitle: string;
   languageLabel: string;
   languageAuto: string;
@@ -184,8 +220,31 @@ const en: TranslationDict = {
   catVisaFree: 'Visa Free',
   catVOA: 'Visa on Arrival',
   catETA: 'ETA',
-  catMyVisa: 'My Visa',
+  catMyVisa: 'My Visas',
   catRequired: 'Visa Required',
+  totalAccessible: 'Total Accessible',
+  entryFilter: 'Entry',
+  continentFilter: 'Continent',
+  visitedFilter: 'Visited?',
+  addPersonalVisa: 'Add Personal Visa',
+  issuingCountry: 'Issuing Country',
+  visaDetails: 'Visa Details',
+  tapToEdit: 'Tap to edit',
+  savedPersonalVisas: 'Saved Personal Visas',
+  allTimeTravels: 'All-Time Travels',
+  countriesVisited: 'countries visited',
+  countryVisited: 'country visited',
+  wishlistEyebrow: 'Wishlist',
+  countriesAdded: 'countries added',
+  countryAdded: 'country added',
+  tripsPlanned: 'trips planned',
+  tripPlanned: 'trip planned',
+  daysPlanned: 'Days planned',
+  whereIWantToGo: 'Where I Want to Go',
+  logAVisit: 'Log a Visit',
+  countriesHeading: 'Countries',
+  diceLongPressHint: 'Tap to roll · Long-press for filters',
+  diceFiltersLink: 'Random destination filters',
   searchPlaceholder: 'Search countries…',
   all: 'All',
   been: 'Been',
@@ -278,6 +337,19 @@ const en: TranslationDict = {
   diceEligibleCount: '{count} eligible destinations',
   diceEmptyError: 'No destinations match the current filters.',
   reset: 'Reset',
+  passportLabel: 'Passport',
+  activeVisa: 'active visa',
+  activeVisas: 'active visas',
+  countryCovered: 'country covered',
+  countriesCovered: 'countries covered',
+  expiringSoonLabel: 'Expiring Soon',
+  totalVisasLabel: 'Total Visas',
+  statusActive: 'Active',
+  statusExpiring: 'Expiring',
+  statusUpcoming: 'Upcoming',
+  moveToBeen: 'Mark Visited',
+  visitedBefore: 'Visited before',
+  selectCountry: 'Select Country',
   settingsTitle: 'Settings',
   languageLabel: 'Language',
   languageAuto: 'Auto',
@@ -366,8 +438,31 @@ const zhHant: TranslationDict = {
   catVisaFree: '免簽',
   catVOA: '落地簽',
   catETA: '電子授權',
-  catMyVisa: '個人簽證',
+  catMyVisa: '我的簽證',
   catRequired: '需要簽證',
+  totalAccessible: '可前往總數',
+  entryFilter: '入境',
+  continentFilter: '大洲',
+  visitedFilter: '去過？',
+  addPersonalVisa: '新增個人簽證',
+  issuingCountry: '簽發國家',
+  visaDetails: '簽證詳情',
+  tapToEdit: '點擊編輯',
+  savedPersonalVisas: '已儲存的個人簽證',
+  allTimeTravels: '累計旅程',
+  countriesVisited: '個國家／地區',
+  countryVisited: '個國家／地區',
+  wishlistEyebrow: '想去清單',
+  countriesAdded: '個國家已加入',
+  countryAdded: '個國家已加入',
+  tripsPlanned: '趟計劃旅程',
+  tripPlanned: '趟計劃旅程',
+  daysPlanned: '預計天數',
+  whereIWantToGo: '我想去的地方',
+  logAVisit: '記錄旅程',
+  countriesHeading: '國家／地區',
+  diceLongPressHint: '點擊抽籤 · 長按篩選',
+  diceFiltersLink: '隨機目的地篩選',
   searchPlaceholder: '搜尋國家或地區…',
   all: '全部',
   been: '去過',
@@ -460,6 +555,19 @@ const zhHant: TranslationDict = {
   diceEligibleCount: '共有 {count} 個符合條件的目的地',
   diceEmptyError: '目前篩選條件下沒有符合的目的地。',
   reset: '重置',
+  passportLabel: '護照',
+  activeVisa: '張有效簽證',
+  activeVisas: '張有效簽證',
+  countryCovered: '個覆蓋國家',
+  countriesCovered: '個覆蓋國家',
+  expiringSoonLabel: '即將到期',
+  totalVisasLabel: '總簽證數',
+  statusActive: '有效',
+  statusExpiring: '即將到期',
+  statusUpcoming: '尚未生效',
+  moveToBeen: '移至去過',
+  visitedBefore: '曾經去過',
+  selectCountry: '選擇國家或地區',
   settingsTitle: '設定',
   languageLabel: '語言',
   languageAuto: '跟隨系統',
@@ -548,8 +656,31 @@ const zhHans: TranslationDict = {
   catVisaFree: '免签',
   catVOA: '落地签',
   catETA: '电子授权',
-  catMyVisa: '个人签证',
+  catMyVisa: '我的签证',
   catRequired: '需要签证',
+  totalAccessible: '可前往总数',
+  entryFilter: '入境',
+  continentFilter: '大洲',
+  visitedFilter: '去过？',
+  addPersonalVisa: '添加个人签证',
+  issuingCountry: '签发国家',
+  visaDetails: '签证详情',
+  tapToEdit: '点击编辑',
+  savedPersonalVisas: '已保存的个人签证',
+  allTimeTravels: '累计旅程',
+  countriesVisited: '个国家／地区',
+  countryVisited: '个国家／地区',
+  wishlistEyebrow: '想去清单',
+  countriesAdded: '个国家已加入',
+  countryAdded: '个国家已加入',
+  tripsPlanned: '趟计划旅程',
+  tripPlanned: '趟计划旅程',
+  daysPlanned: '预计天数',
+  whereIWantToGo: '我想去的地方',
+  logAVisit: '记录旅程',
+  countriesHeading: '国家／地区',
+  diceLongPressHint: '点击抽签 · 长按筛选',
+  diceFiltersLink: '随机目的地筛选',
   searchPlaceholder: '搜索国家或地区…',
   all: '全部',
   been: '去过',
@@ -642,6 +773,19 @@ const zhHans: TranslationDict = {
   diceEligibleCount: '共有 {count} 个符合条件的目的地',
   diceEmptyError: '当前筛选条件下没有符合的目的地。',
   reset: '重置',
+  passportLabel: '护照',
+  activeVisa: '张有效签证',
+  activeVisas: '张有效签证',
+  countryCovered: '个覆盖国家',
+  countriesCovered: '个覆盖国家',
+  expiringSoonLabel: '即将到期',
+  totalVisasLabel: '总签证数',
+  statusActive: '有效',
+  statusExpiring: '即将到期',
+  statusUpcoming: '尚未生效',
+  moveToBeen: '移至去过',
+  visitedBefore: '曾经去过',
+  selectCountry: '选择国家或地区',
   settingsTitle: '设置',
   languageLabel: '语言',
   languageAuto: '跟随系统',

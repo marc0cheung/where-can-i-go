@@ -143,7 +143,7 @@ export function TravelPassportModal() {
       onClick={() => setShowTravelPassport(false)}
     >
       <div
-        className="glass-panel animate-fade-in-up flex max-h-[94dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl shadow-2xl sm:rounded-3xl"
+        className="glass-panel animate-fade-in-up flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl shadow-2xl sm:rounded-3xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -216,7 +216,7 @@ export function TravelPassportModal() {
                       <span
                         className={`h-9 w-9 rounded-full border-2 transition ${
                           active
-                            ? 'scale-110 border-[#296B6B] ring-2 ring-[#296B6B]/40'
+                            ? 'scale-110 border-[var(--wcig-ios-blue)] ring-2 ring-[var(--wcig-ios-blue)]/40'
                             : 'border-[var(--wcig-border)]'
                         }`}
                         style={{ background: b.swatch }}
@@ -240,7 +240,7 @@ export function TravelPassportModal() {
                   type="checkbox"
                   checked={showsDates}
                   onChange={(e) => setShowsDates(e.target.checked)}
-                  className="h-4 w-4 accent-[#296B6B]"
+                  className="h-4 w-4 accent-[var(--wcig-ios-blue)]"
                 />
               </label>
             )}
@@ -250,7 +250,7 @@ export function TravelPassportModal() {
                 type="checkbox"
                 checked={showsDays}
                 onChange={(e) => setShowsDays(e.target.checked)}
-                className="h-4 w-4 accent-[#296B6B]"
+                className="h-4 w-4 accent-[var(--wcig-ios-blue)]"
               />
             </label>
             <label className="flex cursor-pointer items-center justify-between rounded-2xl bg-[var(--wcig-card)] px-3.5 py-2.5 text-xs font-medium text-[var(--wcig-text)]">
@@ -259,19 +259,19 @@ export function TravelPassportModal() {
                 type="checkbox"
                 checked={showsHandle}
                 onChange={(e) => setShowsHandle(e.target.checked)}
-                className="h-4 w-4 accent-[#296B6B]"
+                className="h-4 w-4 accent-[var(--wcig-ios-blue)]"
               />
             </label>
           </div>
         </div>
 
         {/* Action buttons */}
-        <div className="safe-bottom flex shrink-0 gap-2 border-t border-[var(--wcig-border)] px-5 py-3.5">
+        <div className="flex shrink-0 gap-2 border-t border-[var(--wcig-border)] px-5 pt-3.5 pb-[max(16px,env(safe-area-inset-bottom))]">
           <button
             type="button"
             disabled={!shapes}
             onClick={() => void handleShare()}
-            className="flex flex-1 items-center justify-center gap-1.5 rounded-2xl bg-[#296B6B] px-3 py-2.5 text-xs font-semibold text-white transition hover:bg-[#215858] active:scale-95 disabled:opacity-40"
+            className="flex flex-1 items-center justify-center gap-1.5 rounded-2xl bg-[var(--wcig-ios-blue)] px-3 py-2.5 text-xs font-semibold text-white transition hover:brightness-95 active:scale-95 disabled:opacity-40"
           >
             <Share2 className="h-4 w-4" />
             {t.shareBtn}

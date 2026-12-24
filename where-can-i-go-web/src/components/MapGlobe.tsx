@@ -14,17 +14,47 @@ function createOfflineStyle(isDark: boolean): StyleSpecification {
   return {
     version: 8,
     name: isDark ? 'offline-dark' : 'offline-light',
+    projection: { type: 'globe' },
     sources: {},
     layers: [
       {
         id: 'background',
         type: 'background',
         paint: {
-          'background-color': isDark ? '#0b1628' : '#d8e6f2',
+          'background-color': isDark ? '#0E2740' : '#CFE2F3',
         },
       },
     ],
   };
+}
+
+function applyGlobeAndSky(map: MapLibreMap, isGlobe: boolean, isDark: boolean) {
+  try {
+    map.setProjection({ type: isGlobe ? 'globe' : 'mercator' });
+  } catch {
+    // ignore if unsupported
+  }
+
+  try {
+    map.setSky({
+      'sky-color': '#000000',
+      'horizon-color': isDark ? '#4A8FE7' : '#8CC5FF',
+      'sky-horizon-blend': 0.5,
+      'atmosphere-blend': [
+        'interpolate',
+        ['linear'],
+        ['zoom'],
+        0,
+        0.85,
+        5,
+        0.8,
+        7,
+        0,
+      ],
+    });
+  } catch {
+    // ignore if unsupported by style
+  }
 }
 
 function createVisitedCheckImage(): HTMLCanvasElement {
@@ -39,9 +69,8 @@ function createVisitedCheckImage(): HTMLCanvasElement {
   const cy = size / 2;
   const r = 24;
 
-  // Soft shadow
   ctx.save();
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.32)';
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.35)';
   ctx.shadowBlur = 8;
   ctx.shadowOffsetY = 2;
   ctx.beginPath();
@@ -50,14 +79,12 @@ function createVisitedCheckImage(): HTMLCanvasElement {
   ctx.fill();
   ctx.restore();
 
-  // Crisp white border
   ctx.beginPath();
   ctx.arc(cx, cy, r, 0, Math.PI * 2);
   ctx.lineWidth = 4.5;
   ctx.strokeStyle = '#FFFFFF';
   ctx.stroke();
 
-  // White checkmark
   ctx.beginPath();
   ctx.moveTo(cx - 10, cy + 1);
   ctx.lineTo(cx - 3, cy + 8.5);
@@ -82,14 +109,14 @@ function zoomForCenter(center: CountryCenter): number {
   const lonSpan = Math.abs(maxLon - minLon);
   const latSpan = Math.abs(maxLat - minLat);
   const span = Math.max(lonSpan, latSpan);
-  if (span > 90) return 2.1;
-  if (span > 50) return 2.8;
-  if (span > 25) return 3.5;
-  if (span > 12) return 4.3;
-  if (span > 5) return 5.2;
-  if (span > 2) return 6.1;
-  if (span > 0.6) return 7.1;
-  return 8.0;
+  if (span > 90) return 1.85;
+  if (span > 50) return 2.6;
+  if (span > 25) return 3.4;
+  if (span > 12) return 4.2;
+  if (span > 5) return 5.1;
+  if (span > 2) return 6.0;
+  if (span > 0.6) return 7.0;
+  return 7.8;
 }
 
 function buildVisitedGeoJSON(
@@ -127,6 +154,7 @@ export function MapGlobe() {
   const geoDataRef = useRef<CountriesGeoJSON | null>(null);
   const prevSelectedRef = useRef<string | null>(null);
   const styleReadyRef = useRef(false);
+  const hasBaseStyleRef = useRef(false);
   const lastStyleDarkRef = useRef<boolean | null>(null);
   const offlineFallbackTimerRef = useRef<number | null>(null);
 
@@ -140,7 +168,6 @@ export function MapGlobe() {
   const flyToTarget = useAppStore((s) => s.flyToTarget);
   const centers = useAppStore((s) => s.centers);
 
-  // Latest refs for callbacks inside MapLibre listeners
   const centersRef = useRef(centers);
   centersRef.current = centers;
   const categoryByCodeRef = useRef(categoryByCode);
@@ -159,11 +186,7 @@ export function MapGlobe() {
     if (!geo) return;
 
     const isDark = darkRef.current;
-    try {
-      map.setProjection({ type: globeRef.current ? 'globe' : 'mercator' });
-    } catch {
-      // ignore if unsupported
-    }
+    applyGlobeAndSky(map, globeRef.current, isDark);
 
     const beforeId = findFirstSymbolLayerId(map);
 
@@ -203,7 +226,7 @@ export function MapGlobe() {
               'case',
               ['boolean', ['feature-state', 'selected'], false],
               0.9,
-              isDark ? 0.72 : 0.78,
+              isDark ? 0.74 : 0.78,
             ],
           },
         },
@@ -218,15 +241,17 @@ export function MapGlobe() {
           type: 'line',
           source: 'countries',
           paint: {
-            'line-color': isDark ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.72)',
+            'line-color': isDark ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.75)',
             'line-width': [
               'interpolate',
               ['linear'],
               ['zoom'],
-              1,
-              0.5,
-              5,
-              1.1,
+              0,
+              0.45,
+              4,
+              0.9,
+              7,
+              1.3,
             ],
           },
         },
@@ -251,7 +276,7 @@ export function MapGlobe() {
             'line-opacity': [
               'case',
               ['boolean', ['feature-state', 'selected'], false],
-              0.38,
+              0.42,
               0,
             ],
             'line-blur': 4,
@@ -324,7 +349,6 @@ export function MapGlobe() {
       });
     }
 
-    // Apply all current feature states cleanly
     const seen = new Set<string>();
     for (const ft of geo.features) {
       const iso = ft.properties.iso3;
@@ -344,39 +368,44 @@ export function MapGlobe() {
     setStyleVersion((v) => v + 1);
   };
 
-  // Initialize MapLibre once
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
     const initialDark = useAppStore.getState().resolvedDark;
     lastStyleDarkRef.current = initialDark;
+    const isMobile = window.innerWidth < 768;
 
     const map = new maplibregl.Map({
       container: containerRef.current,
       style: initialDark ? DARK_STYLE_URL : LIGHT_STYLE_URL,
-      center: [108, 22],
-      zoom: 1.9,
-      minZoom: 0.9,
+      center: isMobile ? [104, 18] : [25, 22],
+      zoom: isMobile ? 1.12 : 1.75,
+      minZoom: 0,
       maxZoom: 11,
       attributionControl: { compact: true },
+      canvasContextAttributes: { alpha: true, antialias: true },
     });
     mapRef.current = map;
 
+    map.setPadding(
+      isMobile
+        ? { top: 36, bottom: 286, left: 0, right: 0 }
+        : { top: 20, bottom: 20, left: 390, right: 20 },
+    );
+
     const handleOfflineFallback = () => {
-      if (styleReadyRef.current) return;
+      if (hasBaseStyleRef.current) return;
       map.setStyle(createOfflineStyle(darkRef.current));
     };
 
-    // If remote basemap is blocked/offline, fall back quickly so polygons still appear.
     offlineFallbackTimerRef.current = window.setTimeout(() => {
-      if (!styleReadyRef.current && !map.isStyleLoaded()) {
+      if (!hasBaseStyleRef.current) {
         handleOfflineFallback();
       }
     }, 4500);
 
     map.on('error', (evt) => {
-      // If initial style fetch failed completely, switch to offline style.
-      if (!styleReadyRef.current && evt.error) {
+      if (!hasBaseStyleRef.current && evt.error) {
         const msg = String(evt.error.message ?? '').toLowerCase();
         if (msg.includes('failed to fetch') || msg.includes('network') || msg.includes('style')) {
           handleOfflineFallback();
@@ -385,10 +414,12 @@ export function MapGlobe() {
     });
 
     map.on('style.load', () => {
+      hasBaseStyleRef.current = true;
       if (offlineFallbackTimerRef.current !== null) {
         window.clearTimeout(offlineFallbackTimerRef.current);
         offlineFallbackTimerRef.current = null;
       }
+      applyGlobeAndSky(map, globeRef.current, darkRef.current);
       if (geoDataRef.current) {
         installDataLayers(map);
       }
@@ -404,7 +435,6 @@ export function MapGlobe() {
         return;
       }
 
-      // Enclave-aware hit testing: choose feature with smallest bbox area.
       let bestCode: string | null = null;
       let bestArea = Number.POSITIVE_INFINITY;
       for (const ft of features) {
@@ -417,7 +447,11 @@ export function MapGlobe() {
         }
       }
       if (bestCode) {
-        useAppStore.getState().selectCountry(bestCode, { fly: false });
+        const store = useAppStore.getState();
+        store.selectCountry(bestCode, { fly: false });
+        if (window.innerWidth < 768 && store.sheetDetent === 'high') {
+          store.setSheetDetent('medium');
+        }
       }
     });
 
@@ -428,9 +462,19 @@ export function MapGlobe() {
       map.getCanvas().style.cursor = '';
     });
 
+    const handleResize = () => {
+      const mobile = window.innerWidth < 768;
+      map.setPadding(
+        mobile
+          ? { top: 36, bottom: 286, left: 0, right: 0 }
+          : { top: 20, bottom: 20, left: 390, right: 20 },
+      );
+    };
+    window.addEventListener('resize', handleResize);
+
     void loadWorldGeoJSON().then((geo) => {
       geoDataRef.current = geo;
-      if (mapRef.current && mapRef.current.isStyleLoaded()) {
+      if (mapRef.current && hasBaseStyleRef.current && !styleReadyRef.current) {
         installDataLayers(mapRef.current);
       }
     });
@@ -440,8 +484,10 @@ export function MapGlobe() {
         window.clearTimeout(offlineFallbackTimerRef.current);
         offlineFallbackTimerRef.current = null;
       }
+      window.removeEventListener('resize', handleResize);
       map.remove();
       mapRef.current = null;
+      hasBaseStyleRef.current = false;
       styleReadyRef.current = false;
     };
   }, []);
@@ -452,6 +498,7 @@ export function MapGlobe() {
     if (!map) return;
     if (lastStyleDarkRef.current === resolvedDark) return;
     lastStyleDarkRef.current = resolvedDark;
+    hasBaseStyleRef.current = false;
     styleReadyRef.current = false;
     map.setStyle(resolvedDark ? DARK_STYLE_URL : LIGHT_STYLE_URL);
   }, [resolvedDark]);
@@ -460,14 +507,10 @@ export function MapGlobe() {
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !styleReadyRef.current) return;
-    try {
-      map.setProjection({ type: isGlobe ? 'globe' : 'mercator' });
-    } catch {
-      // ignore if unsupported
-    }
-  }, [isGlobe, styleVersion]);
+    applyGlobeAndSky(map, isGlobe, resolvedDark);
+  }, [isGlobe, resolvedDark, styleVersion]);
 
-  // Update category feature states (zero GeoJSON re-upload!)
+  // Update category feature states (zero GeoJSON re-upload)
   useEffect(() => {
     const map = mapRef.current;
     const geo = geoDataRef.current;
@@ -512,7 +555,7 @@ export function MapGlobe() {
     source.setData(buildVisitedGeoJSON(visitedCodeSet, centers));
   }, [visitedCodeSet, centers, styleVersion]);
 
-  // Handle flyTo requests (dice roll & overview click)
+  // Handle flyTo requests (dice roll & overview locate)
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !flyToTarget) return;
@@ -534,43 +577,36 @@ export function MapGlobe() {
   }, [flyToTarget, centers]);
 
   return (
-    <div
-      className="fixed inset-0 h-[100dvh] w-full overflow-hidden"
-      style={{
-        background: resolvedDark
-          ? 'radial-gradient(circle at 50% 42%, #132038 0%, #070b14 68%, #03050a 100%)'
-          : 'linear-gradient(180deg, #b8d3eb 0%, #dceaf6 55%, #eef4fa 100%)',
-      }}
-    >
+    <div className="space-stars fixed inset-0 overflow-hidden">
       <div ref={containerRef} className="h-full w-full" />
 
-      {/* Top-right floating map controls */}
+      {/* Subtle frosted dark space controls */}
       <div className="safe-top pointer-events-none fixed top-3 right-3 z-20 flex flex-col gap-2">
-        <div className="glass-panel pointer-events-auto flex flex-col overflow-hidden rounded-2xl shadow-lg">
+        <div className="pointer-events-auto flex flex-col overflow-hidden rounded-full border border-white/15 bg-black/45 shadow-lg backdrop-blur-xl">
           <button
             type="button"
             onClick={() => setIsGlobe((g) => !g)}
             title={isGlobe ? t.flatView : t.globeView}
             aria-label={isGlobe ? t.flatView : t.globeView}
-            className="flex h-10 w-10 items-center justify-center text-[var(--wcig-text)] transition hover:bg-[var(--wcig-card-hover)] active:scale-95"
+            className="flex h-10 w-10 items-center justify-center text-white/90 transition hover:bg-white/15 active:scale-95"
           >
             {isGlobe ? <MapIcon className="h-4 w-4" /> : <Globe className="h-4 w-4" />}
           </button>
-          <div className="h-px bg-[var(--wcig-border)]" />
+          <div className="hidden h-px bg-white/15 md:block" />
           <button
             type="button"
             onClick={() => mapRef.current?.zoomIn({ duration: 250 })}
             aria-label="Zoom in"
-            className="hidden h-9 w-10 items-center justify-center text-[var(--wcig-text)] transition hover:bg-[var(--wcig-card-hover)] active:scale-95 md:flex"
+            className="hidden h-9 w-10 items-center justify-center text-white/90 transition hover:bg-white/15 active:scale-95 md:flex"
           >
             <Plus className="h-4 w-4" />
           </button>
-          <div className="hidden h-px bg-[var(--wcig-border)] md:block" />
+          <div className="hidden h-px bg-white/15 md:block" />
           <button
             type="button"
             onClick={() => mapRef.current?.zoomOut({ duration: 250 })}
             aria-label="Zoom out"
-            className="hidden h-9 w-10 items-center justify-center text-[var(--wcig-text)] transition hover:bg-[var(--wcig-card-hover)] active:scale-95 md:flex"
+            className="hidden h-9 w-10 items-center justify-center text-white/90 transition hover:bg-white/15 active:scale-95 md:flex"
           >
             <Minus className="h-4 w-4" />
           </button>
