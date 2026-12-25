@@ -20,10 +20,8 @@ struct ContentView: View {
     /// Tracks the floating panel's live UIKit-animated height so only
     /// `FloatingCountryDetailCardHost` updates during drags and springs.
     @State private var floatingHeightTracker = FloatingHeightTracker()
-    /// Width of the trailing system strip inside the compact sheet (0 when absent).
-    @State private var sideStripWidth: CGFloat = 0
-    /// Height of the sheet header in side-strip mode, where it overlays the tab view.
-    @State private var sideStripHeaderHeight: CGFloat = 0
+    /// Tracks Folded iPhone Duo's live floating card height at 120fps.
+    @State private var foldedHeightTracker = FloatingHeightTracker(initialHeight: PanelState.foldedDuoLowHeight)
     @State private var liveCompactPanelHeight: CGFloat? = nil
     @State private var countryCardHeight: CGFloat = 0
 
@@ -37,15 +35,16 @@ struct ContentView: View {
         )
     }
 
-    /// Compact windows with a large trailing safe-area inset reserve a side
-    /// strip for system UI (e.g. iPhone Duo outer display). The sheet body
-    /// respects that inset, leaving the strip transparent over the map, and the
-    /// system tab bar lays itself out vertically inside the strip.
+    /// Folded iPhone Duo windows report `UITraitCollection.verticalBarEdge != .unspecified`
+    /// or a closed hinge via `UIHingeInteraction` (with a safe-area fallback for frame 0).
     /// Landscape iPhones are excluded: their horizontal insets are symmetric.
     private func hasSideStrip(_ proxy: GeometryProxy) -> Bool {
         let insets = proxy.safeAreaInsets
+        let coordinator = OrientationCoordinator.shared
         return PanelState.hasSideStrip(
             horizontalSizeClass: horizontalSizeClass,
+            verticalBarEdgeIsActive: coordinator.hasVerticalBarEdge,
+            isHingeClosed: coordinator.isHingeClosed,
             leadingSafeInset: insets.leading,
             trailingSafeInset: insets.trailing
         )
@@ -58,97 +57,18 @@ struct ContentView: View {
     /// Shared content used both inside the compact-width system sheet and the
     /// regular-width floating panel, so behavior stays identical across modes.
     @ViewBuilder
-    private func panelContent(sideStrip: Bool = false) -> some View {
-        if sideStrip {
-            sideStripPanel
-        } else {
-            panelBody(sideStrip: false)
-                .background(sheetSolidBackground)
-        }
-    }
-
-    /// Side-strip layout: the sheet itself is clear, and its body draws its
-    /// background only inside the safe area, left of the strip.
-    /// `CountryDetailCard` and `homeButton` are mounted inside the sheet's
-    /// `containerView` above `presentedView` so the invisible top 88pt reserve
-    /// never swallows taps and the home button aligns directly over the
-    /// vertical tab bar.
-    private var sideStripPanel: some View {
-        GeometryReader { proxy in
-            // Shorten the card, not the native TabView: the rail needs the
-            // full presentation height even when the map shows above the card.
-            let reserve = PanelState.sideStripLowHeight - PanelState.sideStripPreviewHeight
-            let inset = max(0, reserve - max(0, proxy.size.height - PanelState.sideStripLowHeight))
-            let showsCard = PanelState.showsCountryDetailCard(
-                panelState: panelState,
-                isRegularWidth: false,
-                isCollapsible: false
-            ) && appState.selectedCountryCode.flatMap { appState.country(for: $0) } != nil
-            let showsHome = PanelState.showsHomeButton(panelState: panelState, isRegularWidth: false)
-
-            panelBody(sideStrip: true, sideStripTopInset: inset)
-                .background {
-                    let card = RoundedRectangle(cornerRadius: sheetCornerRadius, style: .continuous)
-                    card.fill(.thinMaterial)
-                        .overlay { card.fill(sheetSolidBackground).opacity(panelState == .high ? 1 : 0) }
-                        .padding(.top, inset)
-                        .ignoresSafeArea(.container, edges: .bottom)
-                }
-                .background {
-                    SideStripContainerOverlay(
-                        showsCard: showsCard,
-                        showsHome: showsHome,
-                        sideStripTopInset: inset,
-                        sideStripWidth: sideStripWidth
-                    ) {
-                        Group {
-                            if let code = appState.selectedCountryCode,
-                               let country = appState.country(for: code) {
-                                countryDetailCard(code: code, country: country)
-                                    .environment(appState)
-                            }
-                        }
-                    } home: {
-                        homeButton
-                            .environment(appState)
-                    }
-                }
-                .overlay(alignment: .top) { sideStripDragIndicator.padding(.top, inset) }
-        }
-        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.trailing } action: {
-            sideStripWidth = $0
-        }
-        .environment(\.sideStripWidth, sideStripWidth)
-    }
-
-    /// Replaces the system indicator, which centres on the full sheet width.
-    private var sideStripDragIndicator: some View {
-        Capsule()
-            .fill(Color(.tertiaryLabel))
-            .frame(width: 36, height: 5)
-            .padding(.top, 5)
-            .accessibilityElement()
-            .accessibilityLabel("Resize panel")
-            .accessibilityAdjustableAction { direction in
-                panelState = PanelState.nextState(from: panelState, for: direction)
-            }
+    private func panelContent() -> some View {
+        panelBody()
+            .background(sheetSolidBackground)
     }
 
     private let sheetCornerRadius: CGFloat = 55
 
     @ViewBuilder
-    private func tabContent(_ tab: PanelTab, sideStrip: Bool) -> some View {
-        if isRegularWidth {
-            // Lists extend beneath the native glass bar unless clipped to their safe-area layout.
-            tabRoot(tab)
-                .scrollEdgeEffectStyle(.soft, for: .vertical)
-                .clipped()
-        } else {
-            tabRoot(tab)
-                .scrollEdgeEffectStyle(.soft, for: .vertical)
-                .modifier(SideStripTabContentLayout(
-                    isEnabled: sideStrip, topInset: sideStripHeaderHeight, cornerRadius: sheetCornerRadius))
-        }
+    private func tabContent(_ tab: PanelTab) -> some View {
+        tabRoot(tab)
+            .scrollEdgeEffectStyle(.soft, for: .vertical)
+            .ifRegularWidthClipped(isRegularWidth)
     }
 
     @ViewBuilder
@@ -187,40 +107,26 @@ struct ContentView: View {
 
     private let panelTabItems: [PanelTab] = [.overview, .myVisas, .myTravels, .friends]
 
-    private func panelTabs(sideStrip: Bool) -> some View {
+    private func panelTabs() -> some View {
         TabView(selection: $selectedTab) {
             ForEach(panelTabItems, id: \.self) { tab in
                 Tab(tab.localizedTitle, systemImage: tab.systemImage, value: tab) {
-                    tabContent(tab, sideStrip: sideStrip)
+                    tabContent(tab)
                 }
             }
         }
         .toolbarBackground(sheetSolidBackground, for: .tabBar)
-        .toolbarBackground(isRegularWidth || sideStrip ? .hidden : .visible, for: .tabBar)
+        .toolbarBackground(isRegularWidth ? .hidden : .visible, for: .tabBar)
         .tint(.blue)
     }
 
     @ViewBuilder
     private func panelBody(
-        sideStrip: Bool,
         portraitHeight: CGFloat? = nil,
-        floatingConfig: FloatingPanelConfig? = nil,
-        sideStripTopInset: CGFloat = 0
+        floatingConfig: FloatingPanelConfig? = nil
     ) -> some View {
         Group {
-            if sideStrip {
-                // The TabView spans the full sheet height so the vertical tab bar
-                // in the strip keeps room for all its buttons at the low detent;
-                // the tab content starts below the overlaid header.
-                panelTabs(sideStrip: true)
-                    .overlay(alignment: .top) {
-                        sheetHeader()
-                            .padding(.top, sideStripTopInset)
-                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
-                                sideStripHeaderHeight = $0
-                            }
-                    }
-            } else if let portraitHeight {
+            if let portraitHeight {
                 CollapsiblePanelTabs(
                     tabs: panelTabItems,
                     selection: selectedTab,
@@ -262,7 +168,7 @@ struct ContentView: View {
             } else {
                 VStack(spacing: 0) {
                     sheetHeader()
-                    panelTabs(sideStrip: false)
+                    panelTabs()
                 }
             }
         }
@@ -288,7 +194,7 @@ struct ContentView: View {
     }
 
     private func collapsibleSheet(portraitHeight: CGFloat) -> some View {
-        panelBody(sideStrip: false, portraitHeight: portraitHeight)
+        panelBody(portraitHeight: portraitHeight)
             .presentationDetents(PanelState.detents(layout: .collapsible), selection: detentBinding(layout: .collapsible))
             .presentationCornerRadius(sheetCornerRadius)
             .presentationBackgroundInteraction(.enabled(upThrough: PanelState.medium.presentationDetent(layout: .collapsible)))
@@ -302,7 +208,6 @@ struct ContentView: View {
         GeometryReader { proxy in
             let sideStrip = hasSideStrip(proxy)
             let isCollapsible = usesCollapsibleSheet(proxy)
-            let legacyLayout: PanelState.SheetLayout = sideStrip ? .sideStrip : .standard
             let fullSize = CGSize(
                 width: proxy.size.width + proxy.safeAreaInsets.leading + proxy.safeAreaInsets.trailing,
                 height: proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom
@@ -310,6 +215,7 @@ struct ContentView: View {
             let isUnfoldedDuo = PanelState.isUnfoldedDuo(
                 idiom: UIDevice.current.userInterfaceIdiom,
                 horizontalSizeClass: horizontalSizeClass,
+                isHingeClosed: OrientationCoordinator.shared.isHingeClosed,
                 fullSize: fullSize
             )
 
@@ -354,6 +260,11 @@ struct ContentView: View {
                                 )
                             )
                             .transition(.opacity)
+                    }
+                }
+                .overlay {
+                    if sideStrip {
+                        foldedDuoOverlay(proxy: proxy)
                     }
                 }
                 .ignoresSafeArea()
@@ -433,19 +344,19 @@ struct ContentView: View {
                 )
                 // Visibility is derived from layout, not UIKit's dismissal write-back
                 // when a fold transition replaces the sheet with the floating panel.
-                .sheet(isPresented: .constant(!isRegularWidth && didConfigurePanel)) {
+                .sheet(isPresented: .constant(!isRegularWidth && !sideStrip && didConfigurePanel)) {
                     if isCollapsible {
                         collapsibleSheet(portraitHeight: proxy.size.height)
                     } else {
-                        panelContent(sideStrip: sideStrip)
-                            .presentationDetents(PanelState.detents(layout: legacyLayout), selection: detentBinding(layout: legacyLayout))
+                        panelContent()
+                            .presentationDetents(PanelState.detents(layout: .standard), selection: detentBinding(layout: .standard))
                             .presentationBackgroundInteraction(
-                                .enabled(upThrough: PanelState.medium.presentationDetent(layout: legacyLayout)))
+                                .enabled(upThrough: PanelState.medium.presentationDetent(layout: .standard)))
                             .presentationCornerRadius(sheetCornerRadius)
-                            .presentationDragIndicator(sideStrip ? .hidden : .visible)
+                            .presentationDragIndicator(.visible)
                             .interactiveDismissDisabled()
-                            .presentationBackground(sideStrip ? Color.clear : sheetSolidBackground)
-                            .background(ClearSheetBackgroundEffect(isEnabled: sideStrip))
+                            .presentationBackground(sheetSolidBackground)
+                            .background(ClearSheetBackgroundEffect(isEnabled: false))
                     }
                 }
                 .onAppear {
@@ -486,7 +397,7 @@ struct ContentView: View {
                 ? PanelState.compactLowHeight + 112
                 : PanelState.compactMediumHeight + 112
         }
-        return sideStrip ? PanelState.sideStripPreviewHeight + 120 : 274 + 112
+        return sideStrip ? PanelState.foldedDuoLowHeight + 100 : 274 + 112
     }
 
     private func collapsibleCardBottomPadding(viewportHeight: CGFloat, topSafeInset: CGFloat) -> CGFloat {
@@ -503,7 +414,7 @@ struct ContentView: View {
     private func compactSheetTopOffset(sideStrip: Bool, isCollapsible: Bool, viewportHeight: CGFloat, topSafeInset: CGFloat) -> CGFloat {
         isCollapsible
             ? collapsibleCardBottomPadding(viewportHeight: viewportHeight, topSafeInset: topSafeInset)
-            : (sideStrip ? PanelState.sideStripPreviewHeight + 20 : 294)
+            : (sideStrip ? PanelState.foldedDuoLowHeight + 20 : 294)
     }
 
     /// Exact commit `ab3904b` home-button bottom padding for standard iPhone and iPad.
@@ -613,7 +524,6 @@ struct ContentView: View {
 
         ZStack(alignment: .bottom) {
             panelBody(
-                sideStrip: false,
                 portraitHeight: min(maxHeight, PanelState.floatingMaxExpandedHeight),
                 floatingConfig: FloatingPanelConfig(
                     maxHeight: maxHeight,
@@ -656,6 +566,111 @@ struct ContentView: View {
         .padding(.leading, extraLeading)
         .padding(.bottom, bottomPadding)
     }
+
+    /// Folded iPhone Duo layout: 120fps floating card on the left and a native
+    /// Liquid Glass vertical tab rail + home button in a sibling `VStack` on
+    /// the right (guaranteed `0.00pt` horizontal center alignment).
+    @ViewBuilder
+    private func foldedDuoOverlay(proxy: GeometryProxy) -> some View {
+        let insets = proxy.safeAreaInsets
+        let fullSize = CGSize(
+            width: proxy.size.width + insets.leading + insets.trailing,
+            height: proxy.size.height + insets.top + insets.bottom
+        )
+        let cardWidth = PanelState.foldedDuoCardWidth(
+            fullWidth: fullSize.width,
+            trailingSafeInset: insets.trailing
+        )
+        let maxHeight = PanelState.foldedDuoMaxHeight(
+            fullHeight: fullSize.height,
+            topSafeInset: insets.top,
+            bottomSafeInset: insets.bottom
+        )
+        let showsHome = PanelState.showsHomeButton(panelState: panelState, isRegularWidth: false)
+
+        ZStack(alignment: .bottom) {
+            ZStack(alignment: .bottom) {
+                FoldedDuoFloatingCard(
+                    tabs: panelTabItems,
+                    selection: selectedTab,
+                    panelState: panelState,
+                    maxHeight: maxHeight,
+                    fullHeight: fullSize.height,
+                    heightTracker: foldedHeightTracker,
+                    onStateChanged: { next in
+                        panelState = next
+                    },
+                    onAdjustPanelState: { direction in
+                        panelState = PanelState.nextState(from: panelState, for: direction)
+                    }
+                ) {
+                    sheetHeader(dicePreview: .low)
+                        .environment(appState)
+                        .environment(profileStore)
+                        .environment(friendStore)
+                } content: { tab in
+                    tabRoot(tab)
+                        .scrollEdgeEffectStyle(.soft, for: .vertical)
+                        .environment(appState)
+                        .environment(profileStore)
+                        .environment(friendStore)
+                }
+                .frame(width: cardWidth, height: maxHeight)
+                .transaction { $0.animation = nil }
+
+                if let code = appState.selectedCountryCode,
+                   let country = appState.country(for: code) {
+                    FloatingCountryDetailCardHost(
+                        tracker: foldedHeightTracker,
+                        panelState: panelState,
+                        maxHeight: maxHeight,
+                        cardHeight: $countryCardHeight,
+                        minHeight: PanelState.foldedDuoLowHeight
+                    ) {
+                        countryDetailCard(code: code, country: country)
+                    }
+                    .frame(width: cardWidth)
+                    .transition(.countryDetailCard)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+            .padding(.leading, PanelState.foldedDuoCardLeadingInset)
+            .padding(.bottom, PanelState.foldedDuoCardBottomInset)
+
+            VStack(alignment: .center, spacing: PanelState.foldedDuoRailSpacing) {
+                if showsHome {
+                    homeButton
+                        .transition(.opacity)
+                }
+                FoldedDuoVerticalTabBar(tabs: panelTabItems, selection: $selectedTab)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            .padding(.trailing, PanelState.foldedDuoRailTrailingInset)
+            .padding(.bottom, PanelState.foldedDuoRailBottomInset)
+        }
+        .sheet(item: $wishlistCountry) { country in
+            CountryPlansSheet(country: country)
+        }
+        .sheet(item: $policyCountry) { country in
+            EntryPolicySheet(
+                country: country,
+                existingEntry: appState.data.defaultVisas.first { $0.countryCode == country.code },
+                existingPersonalVisa: appState.data.personalVisas.first { $0.countryCode == country.code }
+            )
+        }
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func ifRegularWidthClipped(_ isRegularWidth: Bool) -> some View {
+        if isRegularWidth {
+            // Lists extend beneath the native glass bar unless clipped to their safe-area layout.
+            self.clipped()
+        } else {
+            self
+        }
+    }
 }
 
 /// Isolated observer reading `FloatingHeightTracker.height` so only the
@@ -666,6 +681,7 @@ private struct FloatingCountryDetailCardHost<Card: View>: View {
     let panelState: PanelState
     let maxHeight: CGFloat
     @Binding var cardHeight: CGFloat
+    var minHeight: CGFloat = PanelState.compactLowHeight
     @ViewBuilder let card: () -> Card
 
     var body: some View {
@@ -683,6 +699,6 @@ private struct FloatingCountryDetailCardHost<Card: View>: View {
             .opacity(opacity)
             .allowsHitTesting(opacity >= 0.99)
             .accessibilityHidden(opacity < 0.99)
-            .padding(.bottom, max(PanelState.compactLowHeight, liveHeight) + PanelState.detailCardSpacing)
+            .padding(.bottom, max(minHeight, liveHeight) + PanelState.detailCardSpacing)
     }
 }

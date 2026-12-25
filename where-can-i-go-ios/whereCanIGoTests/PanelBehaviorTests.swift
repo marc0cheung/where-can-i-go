@@ -659,52 +659,115 @@ final class PanelBehaviorTests: XCTestCase {
         XCTAssertEqual(OrientationPolicy.supportedOrientations(for: .phone, isHingeClosed: nil), .allButUpsideDown)
     }
 
-    func testSideStripPillGeometryResolvesCapsuleOverFullHeightTabBar() {
-        let tabBarFrame = CGRect(x: 386, y: 390, width: 80, height: 288)
-        // Icons sit inside the 48x200 vertical capsule shifted slightly left of tabBarFrame.midX (426).
-        let iconRects = [
-            CGRect(x: 410, y: 472, width: 24, height: 24),
-            CGRect(x: 410, y: 520, width: 24, height: 24),
-            CGRect(x: 410, y: 568, width: 24, height: 24),
-            CGRect(x: 410, y: 616, width: 24, height: 24)
-        ]
-        let outerCapsule = CGRect(x: 398, y: 456, width: 48, height: 200)
-        let selectedLens = CGRect(x: 400, y: 460, width: 44, height: 52)
-        let candidates: [SideStripPillGeometry.Candidate] = [
-            .init(rect: outerCapsule, isVisualEffect: true, cornerRadius: 24),
-            .init(rect: selectedLens, isVisualEffect: true, cornerRadius: 22)
-        ]
-
-        // Case 1: Picks outer 48x200 glass capsule (NOT tabBarFrame 80x288, NOT selectedLens).
-        let resolved = SideStripPillGeometry.resolvePillRect(
-            iconRects: iconRects,
-            candidates: candidates,
-            tabBarFrame: tabBarFrame
+    func testHasSideStripUsesOfficialSignalsWithInsetFallback() {
+        // Official UITraitCollection.verticalBarEdge active.
+        XCTAssertTrue(
+            PanelState.hasSideStrip(
+                horizontalSizeClass: .compact,
+                verticalBarEdgeIsActive: true,
+                isHingeClosed: nil,
+                leadingSafeInset: 0,
+                trailingSafeInset: 0
+            )
         )
-        XCTAssertEqual(resolved, outerCapsule)
-
-        // Case 2: No capsule view available -> falls back to iconUnion.midX and iconUnion.minY - 16.
-        let iconFallback = SideStripPillGeometry.resolvePillRect(
-            iconRects: iconRects,
-            candidates: [],
-            tabBarFrame: tabBarFrame
+        // Official UIHingeInteraction closed.
+        XCTAssertTrue(
+            PanelState.hasSideStrip(
+                horizontalSizeClass: .compact,
+                verticalBarEdgeIsActive: false,
+                isHingeClosed: true,
+                leadingSafeInset: 0,
+                trailingSafeInset: 0
+            )
         )
-        XCTAssertEqual(iconFallback, CGRect(x: 398, y: 456, width: 48, height: 200))
-
-        // Case 3: No UIImageView icons -> picks the vertical UIVisualEffectView capsule directly.
-        let capsuleOnly = SideStripPillGeometry.resolvePillRect(
-            iconRects: [],
-            candidates: candidates,
-            tabBarFrame: tabBarFrame
+        // Regular-width never activates side-strip even if signals are true.
+        XCTAssertFalse(
+            PanelState.hasSideStrip(
+                horizontalSizeClass: .regular,
+                verticalBarEdgeIsActive: true,
+                isHingeClosed: true,
+                leadingSafeInset: 0,
+                trailingSafeInset: 44
+            )
         )
-        XCTAssertEqual(capsuleOnly, outerCapsule)
-
-        // Case 4: Only a tall container tabBarFrame with no capsule/icons -> returns nil (never 288pt).
-        let none = SideStripPillGeometry.resolvePillRect(
-            iconRects: [],
-            candidates: [],
-            tabBarFrame: tabBarFrame
+        // Unfolded hinge on phone never activates side-strip.
+        XCTAssertFalse(
+            PanelState.hasSideStrip(
+                horizontalSizeClass: .compact,
+                verticalBarEdgeIsActive: false,
+                isHingeClosed: false,
+                leadingSafeInset: 0,
+                trailingSafeInset: 0
+            )
         )
-        XCTAssertNil(none)
+    }
+
+    func testIsUnfoldedDuoUsesHingeStateWithFallback() {
+        // Hinge explicitly open overrides short-side heuristic.
+        XCTAssertTrue(
+            PanelState.isUnfoldedDuo(
+                idiom: .phone,
+                horizontalSizeClass: .regular,
+                isHingeClosed: false,
+                fullSize: CGSize(width: 480, height: 600)
+            )
+        )
+        // Hinge explicitly closed prevents unfolded Duo mode.
+        XCTAssertFalse(
+            PanelState.isUnfoldedDuo(
+                idiom: .phone,
+                horizontalSizeClass: .regular,
+                isHingeClosed: true,
+                fullSize: CGSize(width: 669, height: 951)
+            )
+        )
+        // iPad never matches regardless of hinge state.
+        XCTAssertFalse(
+            PanelState.isUnfoldedDuo(
+                idiom: .pad,
+                horizontalSizeClass: .regular,
+                isHingeClosed: false,
+                fullSize: CGSize(width: 1180, height: 820)
+            )
+        )
+    }
+
+    func testFoldedDuoFloatingCardGeometryAndDetents() {
+        let fullWidth: CGFloat = 466
+        let fullHeight: CGFloat = 678
+        let cardWidth = PanelState.foldedDuoCardWidth(fullWidth: fullWidth, trailingSafeInset: 80)
+        // Reserves max(80, 48 + 24 + 12 = 84) -> 466 - 8 - 84 = 374pt.
+        XCTAssertEqual(cardWidth, 374)
+        // Non-finite / zero fullWidth fails safe to 0.
+        XCTAssertEqual(PanelState.foldedDuoCardWidth(fullWidth: 0, trailingSafeInset: 80), 0)
+        XCTAssertEqual(PanelState.foldedDuoCardWidth(fullWidth: .nan, trailingSafeInset: 80), 0)
+
+        let maxHeight = PanelState.foldedDuoMaxHeight(fullHeight: fullHeight, topSafeInset: 54, bottomSafeInset: 24)
+        // 678 - max(16, 54 + 8) - 8 = 608pt.
+        XCTAssertEqual(maxHeight, 608)
+        XCTAssertEqual(PanelState.foldedDuoMaxHeight(fullHeight: .nan, topSafeInset: 54, bottomSafeInset: 24), 226)
+
+        XCTAssertEqual(PanelState.foldedDuoHeight(for: .low, maxHeight: maxHeight, fullHeight: fullHeight), 226)
+        XCTAssertEqual(PanelState.foldedDuoHeight(for: .medium, maxHeight: maxHeight, fullHeight: fullHeight), 407)
+        XCTAssertEqual(PanelState.foldedDuoHeight(for: .high, maxHeight: maxHeight, fullHeight: fullHeight), 608)
+
+        XCTAssertEqual(PanelState.foldedDuoClampedHeight(50, maxHeight: maxHeight, fullHeight: fullHeight), 226)
+        XCTAssertEqual(PanelState.foldedDuoClampedHeight(900, maxHeight: maxHeight, fullHeight: fullHeight), 608)
+        XCTAssertEqual(PanelState.foldedDuoClampedHeight(.nan, maxHeight: maxHeight, fullHeight: fullHeight), 226)
+
+        // Rubber-banding bounds: lower limit 20pt below 226 (206), upper limit 44pt above 608 (652).
+        XCTAssertEqual(PanelState.foldedDuoRubberBandedHeight(350, maxHeight: maxHeight, fullHeight: fullHeight), 350)
+        let below = PanelState.foldedDuoRubberBandedHeight(-500, maxHeight: maxHeight, fullHeight: fullHeight)
+        XCTAssertLessThan(below, 226)
+        XCTAssertGreaterThan(below, 206)
+        let above = PanelState.foldedDuoRubberBandedHeight(2000, maxHeight: maxHeight, fullHeight: fullHeight)
+        XCTAssertGreaterThan(above, 608)
+        XCTAssertLessThan(above, 652)
+        XCTAssertEqual(PanelState.foldedDuoRubberBandedHeight(.infinity, maxHeight: maxHeight, fullHeight: fullHeight), 226)
+
+        XCTAssertEqual(PanelState.foldedDuoClosestState(to: 200, maxHeight: maxHeight, fullHeight: fullHeight), .low)
+        XCTAssertEqual(PanelState.foldedDuoClosestState(to: 390, maxHeight: maxHeight, fullHeight: fullHeight), .medium)
+        XCTAssertEqual(PanelState.foldedDuoClosestState(to: 550, maxHeight: maxHeight, fullHeight: fullHeight), .high)
+        XCTAssertEqual(PanelState.foldedDuoClosestState(to: .nan, maxHeight: maxHeight, fullHeight: fullHeight), .low)
     }
 }

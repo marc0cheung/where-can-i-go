@@ -13,14 +13,17 @@ enum OrientationPolicy {
     }
 }
 
-/// Shared orientation coordinator reachable from `AppDelegate`,
-/// `OrientationSceneDelegate`, and `HingeObserver` even when SwiftUI wraps the
-/// scene delegate inside its internal `AppSceneDelegate`.
+/// Shared orientation and Duo hardware-state coordinator reachable from
+/// `AppDelegate`, `OrientationSceneDelegate`, `HingeObserver`, and SwiftUI
+/// views even when SwiftUI wraps the scene delegate inside `AppSceneDelegate`.
+@Observable
 @MainActor
 final class OrientationCoordinator {
     static let shared = OrientationCoordinator()
     private static let logger = Logger(subsystem: "com.marcocheung.whereCanIGo", category: "Orientation")
-    private var isHingeClosedByScene: [String: Bool] = [:]
+    @ObservationIgnored private var isHingeClosedByScene: [String: Bool] = [:]
+    private(set) var isHingeClosed: Bool?
+    private(set) var hasVerticalBarEdge: Bool = false
 
     private init() {}
 
@@ -30,14 +33,28 @@ final class OrientationCoordinator {
 
     private func anyWindowHasSideStrip(in scene: UIWindowScene) -> Bool {
         scene.windows.contains { window in
+            guard window.traitCollection.userInterfaceIdiom == .phone,
+                  window.traitCollection.horizontalSizeClass == .compact else {
+                return false
+            }
+            if #available(iOS 27.1, *) {
+                return window.traitCollection.verticalBarEdge != .unspecified
+            }
             let insets = window.safeAreaInsets
             let isRTL = window.effectiveUserInterfaceLayoutDirection == .rightToLeft
             let leading = isRTL ? insets.right : insets.left
             let trailing = isRTL ? insets.left : insets.right
-            return window.traitCollection.userInterfaceIdiom == .phone
-                && window.traitCollection.horizontalSizeClass == .compact
-                && trailing > 20
-                && leading < 1
+            return trailing > 20 && leading < 1
+        }
+    }
+
+    func updateVerticalBarEdge(from traitCollection: UITraitCollection) {
+        if #available(iOS 27.1, *) {
+            let active = traitCollection.userInterfaceIdiom == .phone
+                && traitCollection.horizontalSizeClass == .compact
+                && traitCollection.verticalBarEdge != .unspecified
+            guard active != hasVerticalBarEdge else { return }
+            hasVerticalBarEdge = active
         }
     }
 
@@ -59,9 +76,14 @@ final class OrientationCoordinator {
     @available(iOS 27.1, *)
     func updateHinge(isClosed: Bool, in scene: UIWindowScene) {
         let key = sceneKey(for: scene)
-        guard isClosed != isHingeClosedByScene[key] else { return }
+        let changedScene = isClosed != isHingeClosedByScene[key]
+        let changedGlobal = isClosed != isHingeClosed
+        guard changedScene || changedGlobal else { return }
         isHingeClosedByScene[key] = isClosed
-        applySupportedOrientations(to: scene)
+        isHingeClosed = isClosed
+        if changedScene {
+            applySupportedOrientations(to: scene)
+        }
     }
 
     func enforceIfNeeded(for scene: UIWindowScene) {
@@ -116,14 +138,42 @@ final class OrientationSceneDelegate: NSObject, UIWindowSceneDelegate {
     }
 }
 
-/// Reports hinge updates to the shared orientation coordinator without relying
-/// on `scene.delegate` casting (SwiftUI wraps the delegate internally).
+/// Reports hinge and vertical-bar trait updates to the shared coordinator
+/// without relying on `scene.delegate` casting (SwiftUI wraps the delegate internally).
 struct HingeObserver: UIViewRepresentable {
     final class ObserverView: UIView {
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            registerForTraitChanges(
+                [UITraitHorizontalSizeClass.self, UITraitVerticalSizeClass.self]
+            ) { (self: ObserverView, _) in
+                self.syncVerticalBarEdge()
+            }
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) {
+            fatalError("init(coder:) has not been implemented")
+        }
+
         override func didMoveToWindow() {
             super.didMoveToWindow()
+            syncVerticalBarEdge()
             if let scene = window?.windowScene {
                 OrientationCoordinator.shared.enforceIfNeeded(for: scene)
+            }
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            syncVerticalBarEdge()
+        }
+
+        private func syncVerticalBarEdge() {
+            guard window != nil else { return }
+            let traits = traitCollection
+            Task { @MainActor in
+                OrientationCoordinator.shared.updateVerticalBarEdge(from: traits)
             }
         }
     }

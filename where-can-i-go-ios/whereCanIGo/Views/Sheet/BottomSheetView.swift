@@ -33,20 +33,14 @@ enum PanelState: Hashable, CaseIterable {
     enum SheetLayout {
         case collapsible
         case standard
-        case sideStrip
     }
 
-    /// With a trailing side strip (iPhone Duo outer display) the screen is
-    /// short, so `.low` sits lower to keep most of the globe visible and
-    /// `.medium` sits clearly above it so a small drag doesn't jump detents.
     func presentationDetent(layout: SheetLayout) -> PresentationDetent {
         switch (self, layout) {
         case (.low, .collapsible): .height(Self.compactLowHeight)
         case (.low, .standard): .height(274)
-        case (.low, .sideStrip): .height(Self.sideStripLowHeight)
         case (.medium, .collapsible): Self.compactMediumDetent
-        case (.medium, .sideStrip): Self.sideStripMediumDetent
-        case (.medium, _): .medium
+        case (.medium, .standard): .medium
         case (.high, _): .large
         }
     }
@@ -60,15 +54,110 @@ enum PanelState: Hashable, CaseIterable {
     static let compactMediumHeight: CGFloat = 265
     private static let compactMediumDetent = PresentationDetent.height(compactMediumHeight)
 
-    /// Keep the top of the four-item native side bar inside the collapsed sheet.
-    static let sideStripLowHeight: CGFloat = 288
-    static let sideStripPreviewHeight: CGFloat = 200
-    private static let sideStripMediumDetent = PresentationDetent.fraction(0.6)
-
     static func from(detent: PresentationDetent) -> PanelState {
-        if detent == .medium || detent == compactMediumDetent || detent == sideStripMediumDetent { return .medium }
+        if detent == .medium || detent == compactMediumDetent { return .medium }
         if detent == .large  { return .high }
         return .low
+    }
+
+    /// Folded iPhone Duo floating card + Liquid Glass vertical rail metrics.
+    static let foldedDuoLowHeight: CGFloat = 226
+    static let foldedDuoMediumFraction: CGFloat = 0.6
+    static let foldedDuoCardLeadingInset: CGFloat = 8
+    static let foldedDuoCardBottomInset: CGFloat = 8
+    static let foldedDuoRailSpacing: CGFloat = 12
+    static let foldedDuoRailWidth: CGFloat = 48
+    static let foldedDuoRailTrailingInset: CGFloat = 24
+    static let foldedDuoRailBottomInset: CGFloat = 24
+
+    static func foldedDuoCardWidth(
+        fullWidth: CGFloat,
+        trailingSafeInset: CGFloat
+    ) -> CGFloat {
+        guard fullWidth.isFinite, fullWidth > 0 else { return 0 }
+        let safeTrailing = trailingSafeInset.isFinite ? max(0, trailingSafeInset) : 0
+        let reservedTrailing = max(
+            safeTrailing,
+            foldedDuoRailWidth + foldedDuoRailTrailingInset + foldedDuoRailSpacing
+        )
+        return max(0, fullWidth - foldedDuoCardLeadingInset - reservedTrailing)
+    }
+
+    static func foldedDuoMaxHeight(
+        fullHeight: CGFloat,
+        topSafeInset: CGFloat,
+        bottomSafeInset: CGFloat
+    ) -> CGFloat {
+        guard fullHeight.isFinite, fullHeight > 0 else { return foldedDuoLowHeight }
+        let safeTop = topSafeInset.isFinite ? max(0, topSafeInset) : 0
+        _ = bottomSafeInset
+        let topPadding = max(16, safeTop + 8)
+        let result = fullHeight - topPadding - foldedDuoCardBottomInset
+        guard result.isFinite else { return foldedDuoLowHeight }
+        return max(foldedDuoLowHeight, result)
+    }
+
+    static func foldedDuoHeight(
+        for state: PanelState,
+        maxHeight: CGFloat,
+        fullHeight: CGFloat
+    ) -> CGFloat {
+        let safeMax = maxHeight.isFinite ? max(foldedDuoLowHeight, maxHeight) : foldedDuoLowHeight
+        let safeFull = fullHeight.isFinite ? max(foldedDuoLowHeight, fullHeight) : safeMax
+        let mediumTarget = min(safeMax, max(foldedDuoLowHeight, (safeFull * foldedDuoMediumFraction).rounded()))
+        return switch state {
+        case .low: foldedDuoLowHeight
+        case .medium: mediumTarget
+        case .high: safeMax
+        }
+    }
+
+    static func foldedDuoClampedHeight(
+        _ rawHeight: CGFloat,
+        maxHeight: CGFloat,
+        fullHeight: CGFloat
+    ) -> CGFloat {
+        let safeMax = maxHeight.isFinite ? max(foldedDuoLowHeight, maxHeight) : foldedDuoLowHeight
+        guard rawHeight.isFinite else {
+            return foldedDuoHeight(for: .low, maxHeight: safeMax, fullHeight: fullHeight)
+        }
+        return min(safeMax, max(foldedDuoLowHeight, rawHeight))
+    }
+
+    static func foldedDuoRubberBandedHeight(
+        _ rawHeight: CGFloat,
+        maxHeight: CGFloat,
+        fullHeight: CGFloat
+    ) -> CGFloat {
+        let safeMax = maxHeight.isFinite ? max(foldedDuoLowHeight, maxHeight) : foldedDuoLowHeight
+        guard rawHeight.isFinite else {
+            return foldedDuoHeight(for: .low, maxHeight: safeMax, fullHeight: fullHeight)
+        }
+        let lowerLimit: CGFloat = 20
+        let upperLimit: CGFloat = 44
+        if rawHeight < foldedDuoLowHeight {
+            let overshoot = foldedDuoLowHeight - rawHeight
+            let resisted = lowerLimit * (1 - 1 / (overshoot * 0.55 / lowerLimit + 1))
+            return foldedDuoLowHeight - resisted
+        }
+        if rawHeight > safeMax {
+            let overshoot = rawHeight - safeMax
+            let resisted = upperLimit * (1 - 1 / (overshoot * 0.55 / upperLimit + 1))
+            return safeMax + resisted
+        }
+        return rawHeight
+    }
+
+    static func foldedDuoClosestState(
+        to predictedHeight: CGFloat,
+        maxHeight: CGFloat,
+        fullHeight: CGFloat
+    ) -> PanelState {
+        guard predictedHeight.isFinite else { return .low }
+        return allCases.min { lhs, rhs in
+            abs(foldedDuoHeight(for: lhs, maxHeight: maxHeight, fullHeight: fullHeight) - predictedHeight) <
+            abs(foldedDuoHeight(for: rhs, maxHeight: maxHeight, fullHeight: fullHeight) - predictedHeight)
+        } ?? .low
     }
 
     /// Target height (points) for the regular-width floating panel, matching
@@ -92,9 +181,11 @@ enum PanelState: Hashable, CaseIterable {
     static func isUnfoldedDuo(
         idiom: UIUserInterfaceIdiom,
         horizontalSizeClass: UserInterfaceSizeClass?,
+        isHingeClosed: Bool? = nil,
         fullSize: CGSize
     ) -> Bool {
         guard idiom == .phone, horizontalSizeClass == .regular else { return false }
+        if let isHingeClosed { return !isHingeClosed }
         let shortSide = min(fullSize.width, fullSize.height)
         return shortSide.isFinite && shortSide >= 500
     }
@@ -151,11 +242,15 @@ enum PanelState: Hashable, CaseIterable {
 
     static func hasSideStrip(
         horizontalSizeClass: UserInterfaceSizeClass?,
+        verticalBarEdgeIsActive: Bool = false,
+        isHingeClosed: Bool? = nil,
         leadingSafeInset: CGFloat,
         trailingSafeInset: CGFloat
     ) -> Bool {
+        guard horizontalSizeClass == .compact else { return false }
+        if verticalBarEdgeIsActive || isHingeClosed == true { return true }
         guard leadingSafeInset.isFinite, trailingSafeInset.isFinite else { return false }
-        return horizontalSizeClass != .regular && trailingSafeInset > 20 && leadingSafeInset < 1
+        return trailingSafeInset > 20 && leadingSafeInset < 1
     }
 
     static func initialPanelState(isCollapsible: Bool, isRegularWidth: Bool) -> PanelState {
@@ -354,7 +449,6 @@ struct SheetHeader: View {
     @State private var pendingMenuSheet: PendingMenuSheet?
     @State private var showNoMatchingCountries = false
     @State private var showAirlineDataError = false
-    @Environment(\.sideStripWidth) private var sideStripWidth
 
     private enum PendingMenuSheet { case profile, settings }
 
