@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useId, useMemo, useRef } from 'react';
 import { Dices, RotateCcw, X } from 'lucide-react';
 import { ALL_CONTINENTS } from '../domain/continents';
 import { getEligibleDiceCountries } from '../domain/dice';
@@ -6,6 +6,7 @@ import type { Continent } from '../domain/types';
 import { useAppStore } from '../store/useAppStore';
 import { useI18n } from '../i18n/useI18n';
 import { useAnimatedPresence } from '../hooks/useAnimatedPresence';
+import { useModalAccessibility } from '../hooks/useModalAccessibility';
 
 interface DiceFilterModalProps {
   open: boolean;
@@ -13,6 +14,8 @@ interface DiceFilterModalProps {
 
 export function DiceFilterModal({ open }: DiceFilterModalProps) {
   const { t } = useI18n();
+  const titleId = useId();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const countries = useAppStore((s) => s.countries);
   const passportCode = useAppStore((s) => s.data.passportCode);
   const categoryByCode = useAppStore((s) => s.categoryByCode);
@@ -37,15 +40,11 @@ export function DiceFilterModal({ open }: DiceFilterModalProps) {
   );
 
   const { mounted, visible } = useAnimatedPresence(open, 280);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setShowDiceFilters(false);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, setShowDiceFilters]);
+  const { backdropHandlers } = useModalAccessibility({
+    open,
+    onClose: () => setShowDiceFilters(false),
+    containerRef: dialogRef,
+  });
 
   const toggleContinent = (continent: Continent) => {
     const exists = diceFilters.continents.includes(continent);
@@ -78,33 +77,40 @@ export function DiceFilterModal({ open }: DiceFilterModalProps) {
 
   return (
     <div
-      className={`fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm transition-opacity duration-[260ms] ease-out ${
+      className={`fixed inset-0 z-50 flex items-end justify-center bg-black/55 p-0 backdrop-blur-sm transition-opacity duration-[260ms] ease-out sm:items-center sm:p-4 ${
         visible ? 'opacity-100' : 'pointer-events-none opacity-0'
       }`}
-      onClick={() => setShowDiceFilters(false)}
+      {...backdropHandlers}
     >
       <div
-        className={`ios-sheet-surface w-full max-w-md rounded-[28px] border border-[var(--wcig-border)] p-5 shadow-2xl transition-[opacity,transform] duration-[320ms] ease-[cubic-bezier(0.32,0.72,0,1)] will-change-transform ${
-          visible ? 'translate-y-0 scale-100 opacity-100' : 'translate-y-5 scale-[0.96] opacity-0'
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        className={`ios-sheet-surface panel-scroll max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-t-[28px] border border-[var(--wcig-border)] px-5 pt-5 pb-[calc(1.25rem+var(--wcig-sab))] shadow-2xl transition-[opacity,transform] duration-[320ms] ease-[cubic-bezier(0.32,0.72,0,1)] will-change-transform focus:outline-none sm:rounded-[28px] sm:pb-5 ${
+          visible ? 'translate-y-0 scale-100 opacity-100' : 'translate-y-7 scale-[0.97] opacity-0'
         }`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between">
-          <h2 className="text-lg font-bold text-[var(--wcig-text)]">{t.diceFilterTitle}</h2>
+          <h2 id={titleId} className="text-lg font-bold text-[var(--wcig-text)]">
+            {t.diceFilterTitle}
+          </h2>
           <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={resetDiceFilters}
-              className="inline-flex items-center gap-1 rounded-full bg-[var(--wcig-card)] px-2.5 py-1 text-xs font-medium text-[var(--wcig-text-secondary)] hover:bg-[var(--wcig-card-hover)]"
+              className="inline-flex min-h-[36px] items-center gap-1 rounded-full bg-[var(--wcig-card)] px-3 py-1.5 text-xs font-medium text-[var(--wcig-text-secondary)] hover:bg-[var(--wcig-card-hover)]"
             >
-              <RotateCcw className="h-3 w-3" />
+              <RotateCcw className="h-3.5 w-3.5" />
               {t.reset}
             </button>
             <button
               type="button"
               onClick={() => setShowDiceFilters(false)}
               aria-label={t.close}
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--wcig-card)] text-[var(--wcig-text-secondary)] hover:bg-[var(--wcig-card-hover)]"
+              className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--wcig-card)] text-[var(--wcig-text-secondary)] hover:bg-[var(--wcig-card-hover)]"
             >
               <X className="h-4 w-4" />
             </button>
@@ -124,7 +130,7 @@ export function DiceFilterModal({ open }: DiceFilterModalProps) {
                   key={continent}
                   type="button"
                   onClick={() => toggleContinent(continent)}
-                  className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition active:scale-95 ${
+                  className={`min-h-[36px] rounded-full px-3.5 py-1.5 text-xs font-semibold transition active:scale-95 ${
                     active
                       ? 'bg-[var(--wcig-ios-blue)] text-white'
                       : 'bg-[var(--wcig-card)] text-[var(--wcig-text)] hover:bg-[var(--wcig-card-hover)]'
@@ -151,7 +157,7 @@ export function DiceFilterModal({ open }: DiceFilterModalProps) {
                     key={airline.id}
                     type="button"
                     onClick={() => toggleAirline(airline.id)}
-                    className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition active:scale-95 ${
+                    className={`min-h-[36px] rounded-full px-3.5 py-1.5 text-xs font-semibold transition active:scale-95 ${
                       active
                         ? 'bg-[var(--wcig-ios-blue)] text-white'
                         : 'bg-[var(--wcig-card)] text-[var(--wcig-text)] hover:bg-[var(--wcig-card-hover)]'
@@ -192,7 +198,7 @@ export function DiceFilterModal({ open }: DiceFilterModalProps) {
             type="button"
             disabled={eligibleCount === 0}
             onClick={handleRoll}
-            className="inline-flex items-center gap-2 rounded-2xl bg-[var(--wcig-ios-blue)] px-5 py-2.5 text-sm font-semibold text-white shadow-md transition hover:brightness-95 active:scale-95 disabled:opacity-40"
+            className="inline-flex min-h-[40px] items-center gap-2 rounded-2xl bg-[var(--wcig-ios-blue)] px-5 py-2.5 text-sm font-semibold text-white shadow-md transition hover:brightness-95 active:scale-95 disabled:opacity-40"
           >
             <Dices className="h-4 w-4" />
             {t.diceRoll}

@@ -43,8 +43,8 @@ const CONTINENT_GROUPS: Record<Continent, string[]> = {
     'SUR', 'URY', 'VEN',
   ],
   Oceania: [
-    'AUS', 'COK', 'FJI', 'KIR', 'MHL', 'FSM', 'MNP', 'NCL', 'NIU', 'NRU', 'NZL',
-    'PLW', 'PNG', 'PYF', 'WSM', 'SLB', 'TON', 'TUV', 'VUT', 'WLF',
+    'ATF', 'AUS', 'COK', 'FJI', 'KIR', 'MHL', 'FSM', 'MNP', 'NCL', 'NIU', 'NRU',
+    'NZL', 'PLW', 'PNG', 'PYF', 'WSM', 'SLB', 'TON', 'TUV', 'VUT', 'WLF',
   ],
 };
 

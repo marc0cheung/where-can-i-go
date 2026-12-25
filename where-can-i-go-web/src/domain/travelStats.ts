@@ -1,5 +1,12 @@
 import { getContinentOf } from './continents';
-import { inclusiveDayCount, type Continent, type Country, type Visit } from './types';
+import {
+  inclusiveDayCount,
+  isValidYmd,
+  type Continent,
+  type Country,
+  type PlannedTrip,
+  type Visit,
+} from './types';
 
 export interface TravelStats {
   countryCount: number;
@@ -25,12 +32,15 @@ export function computeTravelStats(visits: Visit[], countries: Country[]): Trave
     const continent = getContinentOf(code);
     if (continent) continents.add(continent);
 
-    if (visit.startDate && visit.endDate) {
-      totalDays += inclusiveDayCount(visit.startDate, visit.endDate);
+    const validStart = isValidYmd(visit.startDate) ? visit.startDate : null;
+    const validEnd = isValidYmd(visit.endDate) ? visit.endDate : null;
+
+    if (validStart && validEnd) {
+      totalDays += inclusiveDayCount(validStart, validEnd);
     }
 
-    const startCandidate = visit.startDate ?? visit.endDate ?? null;
-    const endCandidate = visit.endDate ?? visit.startDate ?? null;
+    const startCandidate = validStart ?? validEnd;
+    const endCandidate = validEnd ?? validStart;
     if (startCandidate && (!firstTrip || startCandidate < firstTrip)) {
       firstTrip = startCandidate;
     }
@@ -55,4 +65,21 @@ export function computeTravelStats(visits: Visit[], countries: Country[]): Trave
     flags,
     visitedCodes,
   };
+}
+
+export function computeWishlistPlannedDays(items: PlannedTrip[]): number {
+  let total = 0;
+  for (const item of items) {
+    if (item.durationMode === 'dates' && item.startDate && item.endDate) {
+      total += inclusiveDayCount(item.startDate, item.endDate);
+    } else if (
+      item.durationMode === 'estimatedDays' &&
+      typeof item.estimatedDays === 'number' &&
+      Number.isFinite(item.estimatedDays) &&
+      item.estimatedDays > 0
+    ) {
+      total += Math.round(item.estimatedDays);
+    }
+  }
+  return total;
 }

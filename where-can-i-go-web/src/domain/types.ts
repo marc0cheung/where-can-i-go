@@ -24,6 +24,19 @@ export const SUPPORTED_PASSPORT_CODES: SupportedPassportCode[] = [
   'TWN',
 ];
 
+export const PASSPORT_FLAGS: Record<SupportedPassportCode, string> = {
+  HKG: '🇭🇰',
+  MAC: '🇲🇴',
+  CHN: '🇨🇳',
+  TWN: '🇹🇼',
+};
+
+const SUPPORTED_PASSPORT_SET = new Set<string>(SUPPORTED_PASSPORT_CODES);
+
+export function isSupportedPassportCode(code: string): code is SupportedPassportCode {
+  return SUPPORTED_PASSPORT_SET.has(code.toUpperCase());
+}
+
 export const VISA_CATEGORY_ORDER: VisaCategory[] = [
   'visa_free',
   'visa_on_arrival',
@@ -33,12 +46,12 @@ export const VISA_CATEGORY_ORDER: VisaCategory[] = [
 ];
 
 /** Exact iOS palette from VisaCategory.swift */
-export const VISA_CATEGORY_COLORS: Record<VisaCategory, { light: string; dark: string }> = {
-  visa_free: { light: '#296B6B', dark: '#296B6B' },
-  visa_on_arrival: { light: '#478C8C', dark: '#478C8C' },
-  eta: { light: '#619EAD', dark: '#619EAD' },
-  my_visa: { light: '#8CB894', dark: '#8CB894' },
-  visa_required: { light: '#D1D1D6', dark: '#48484A' },
+export const VISA_CATEGORY_COLORS: Record<VisaCategory, { light: string }> = {
+  visa_free: { light: '#296B6B' },
+  visa_on_arrival: { light: '#478C8C' },
+  eta: { light: '#619EAD' },
+  my_visa: { light: '#8CB894' },
+  visa_required: { light: '#D1D1D6' },
 };
 
 /** Exact 29 Schengen country codes from PersonalVisa.swift */
@@ -194,6 +207,7 @@ export function inclusiveDayCount(startYmd: string, endYmd: string): number {
 }
 
 export function diffDaysYmd(fromYmd: string, toYmd: string): number {
+  if (!isValidYmd(fromYmd) || !isValidYmd(toYmd)) return Number.NaN;
   const [fy, fm, fd] = fromYmd.split('-').map(Number);
   const [ty, tm, td] = toYmd.split('-').map(Number);
   return Math.round((Date.UTC(ty, tm - 1, td) - Date.UTC(fy, fm - 1, fd)) / 86_400_000);

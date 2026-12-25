@@ -1,8 +1,9 @@
 import { useMemo } from 'react';
-import type {
-  Country,
-  LanguagePreference,
-  ResolvedLanguage,
+import {
+  isValidYmd,
+  type Country,
+  type LanguagePreference,
+  type ResolvedLanguage,
 } from '../domain/types';
 import { useAppStore } from '../store/useAppStore';
 import { TRANSLATIONS, type TranslationDict } from './translations';
@@ -85,8 +86,8 @@ export function getCountryDisplayName(
 }
 
 export function formatYmd(ymd: string, lang: ResolvedLanguage): string {
+  if (!ymd || !isValidYmd(ymd)) return ymd || '';
   const [y, m, d] = ymd.split('-').map(Number);
-  if (!y || !m || !d) return ymd;
   const date = new Date(y, m - 1, d);
   try {
     return new Intl.DateTimeFormat(lang, {

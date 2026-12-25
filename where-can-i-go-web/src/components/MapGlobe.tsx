@@ -1,13 +1,59 @@
-import { useEffect, useRef, useState } from 'react';
-import maplibregl, { type Map as MapLibreMap, type StyleSpecification } from 'maplibre-gl';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import maplibregl, {
+  type Map as MapLibreMap,
+  type PaddingOptions,
+  type StyleSpecification,
+} from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { Globe, Map as MapIcon, Minus, Plus } from 'lucide-react';
-import { VISA_CATEGORY_COLORS, type CountryCenter } from '../domain/types';
+import { Globe, Map as MapIcon, Minus, Plus, RotateCw } from 'lucide-react';
+import {
+  HOME_SPIN_DURATION_MS,
+  computeHomeSpinFrame,
+  computeHomeTargetZoom,
+  validateCenterCoordinates,
+} from '../domain/globeSpin';
+import {
+  VISA_CATEGORY_COLORS,
+  type CountryCenter,
+  type SheetDetent,
+} from '../domain/types';
 import { loadWorldGeoJSON, type CountriesGeoJSON } from '../services/dataLoader';
 import { useAppStore } from '../store/useAppStore';
 import { useI18n } from '../i18n/useI18n';
 
 const DARK_STYLE_URL = 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json';
+
+function prefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+function readSafeBottom(): number {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return 0;
+  return parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--wcig-sab')) || 0;
+}
+
+function computeCameraPadding(
+  sheetDetent: SheetDetent,
+  desktopDetent: SheetDetent,
+): PaddingOptions {
+  const isMobile = typeof window !== 'undefined' ? window.innerWidth < 768 : false;
+  if (isMobile) {
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 844;
+    const safeBottom = readSafeBottom();
+    const bottom =
+      sheetDetent === 'low'
+        ? 104 + safeBottom + 20
+        : Math.min(Math.round(vh * 0.48), 286 + safeBottom + 24);
+    return { top: 72, bottom, left: 20, right: 20 };
+  }
+  if (desktopDetent === 'low') {
+    return { top: 48, bottom: 132, left: 48, right: 48 };
+  }
+  return { top: 64, bottom: 64, left: 420, right: 60 };
+}
 
 function createOfflineStyle(): StyleSpecification {
   return {
@@ -154,19 +200,33 @@ export function MapGlobe() {
   const prevSelectedRef = useRef<string | null>(null);
   const styleReadyRef = useRef(false);
   const hasBaseStyleRef = useRef(false);
+  const offlineFallbackAppliedRef = useRef(false);
   const offlineFallbackTimerRef = useRef<number | null>(null);
+  const isMapRemovedRef = useRef(false);
+
+  const spinRafRef = useRef<number | null>(null);
+  const spinTimeoutRef = useRef<number | null>(null);
+  const spinActiveRef = useRef(false);
+  const spinCleanupListenersRef = useRef<(() => void) | null>(null);
 
   const [isGlobe, setIsGlobe] = useState(true);
   const [styleVersion, setStyleVersion] = useState(0);
+  const [geoLoadError, setGeoLoadError] = useState(false);
 
   const categoryByCode = useAppStore((s) => s.categoryByCode);
   const visitedCodeSet = useAppStore((s) => s.visitedCodeSet);
   const selectedCountryCode = useAppStore((s) => s.selectedCountryCode);
   const flyToTarget = useAppStore((s) => s.flyToTarget);
+  const homeSpinRequest = useAppStore((s) => s.homeSpinRequest);
   const centers = useAppStore((s) => s.centers);
+  const countryByCode = useAppStore((s) => s.countryByCode);
+  const sheetDetent = useAppStore((s) => s.sheetDetent);
+  const desktopDetent = useAppStore((s) => s.desktopDetent);
 
   const centersRef = useRef(centers);
   centersRef.current = centers;
+  const countryByCodeRef = useRef(countryByCode);
+  countryByCodeRef.current = countryByCode;
   const categoryByCodeRef = useRef(categoryByCode);
   categoryByCodeRef.current = categoryByCode;
   const visitedCodeSetRef = useRef(visitedCodeSet);
@@ -175,10 +235,34 @@ export function MapGlobe() {
   selectedRef.current = selectedCountryCode;
   const globeRef = useRef(isGlobe);
   globeRef.current = isGlobe;
+  const sheetDetentRef = useRef(sheetDetent);
+  sheetDetentRef.current = sheetDetent;
+  const desktopDetentRef = useRef(desktopDetent);
+  desktopDetentRef.current = desktopDetent;
 
-  const installDataLayers = (map: MapLibreMap) => {
+  const stopActiveHomeSpin = useCallback((notifyCancel: boolean) => {
+    if (spinRafRef.current !== null) {
+      window.cancelAnimationFrame(spinRafRef.current);
+      spinRafRef.current = null;
+    }
+    if (spinTimeoutRef.current !== null) {
+      window.clearTimeout(spinTimeoutRef.current);
+      spinTimeoutRef.current = null;
+    }
+    if (spinCleanupListenersRef.current) {
+      spinCleanupListenersRef.current();
+      spinCleanupListenersRef.current = null;
+    }
+    const wasSpinning = spinActiveRef.current;
+    spinActiveRef.current = false;
+    if (notifyCancel && wasSpinning) {
+      useAppStore.getState().cancelHomeSpin();
+    }
+  }, []);
+
+  const installDataLayers = useCallback((map: MapLibreMap) => {
     const geo = geoDataRef.current;
-    if (!geo) return;
+    if (!geo || isMapRemovedRef.current) return;
 
     applyGlobeAndSky(map, globeRef.current);
 
@@ -356,11 +440,30 @@ export function MapGlobe() {
 
     styleReadyRef.current = true;
     setStyleVersion((v) => v + 1);
-  };
+  }, []);
+
+  const fetchGeoJSON = useCallback(() => {
+    setGeoLoadError(false);
+    void loadWorldGeoJSON()
+      .then((geo) => {
+        if (isMapRemovedRef.current) return;
+        geoDataRef.current = geo;
+        setGeoLoadError(false);
+        if (mapRef.current && hasBaseStyleRef.current && !styleReadyRef.current) {
+          installDataLayers(mapRef.current);
+        }
+      })
+      .catch(() => {
+        if (isMapRemovedRef.current) return;
+        setGeoLoadError(true);
+      });
+  }, [installDataLayers]);
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
+    isMapRemovedRef.current = false;
+    offlineFallbackAppliedRef.current = false;
     const isMobile = window.innerWidth < 768;
 
     const map = new maplibregl.Map({
@@ -382,8 +485,15 @@ export function MapGlobe() {
     );
 
     const handleOfflineFallback = () => {
-      if (hasBaseStyleRef.current) return;
-      map.setStyle(createOfflineStyle());
+      if (hasBaseStyleRef.current || offlineFallbackAppliedRef.current || isMapRemovedRef.current) {
+        return;
+      }
+      offlineFallbackAppliedRef.current = true;
+      try {
+        map.setStyle(createOfflineStyle());
+      } catch {
+        // ignore if map is torn down
+      }
     };
 
     offlineFallbackTimerRef.current = window.setTimeout(() => {
@@ -393,7 +503,7 @@ export function MapGlobe() {
     }, 4500);
 
     map.on('error', (evt) => {
-      if (!hasBaseStyleRef.current && evt.error) {
+      if (!hasBaseStyleRef.current && !offlineFallbackAppliedRef.current && evt.error) {
         const msg = String(evt.error.message ?? '').toLowerCase();
         if (msg.includes('failed to fetch') || msg.includes('network') || msg.includes('style')) {
           handleOfflineFallback();
@@ -402,6 +512,7 @@ export function MapGlobe() {
     });
 
     map.on('style.load', () => {
+      if (isMapRemovedRef.current) return;
       hasBaseStyleRef.current = true;
       if (offlineFallbackTimerRef.current !== null) {
         window.clearTimeout(offlineFallbackTimerRef.current);
@@ -413,7 +524,16 @@ export function MapGlobe() {
       }
     });
 
+    const canvas = map.getCanvas();
+    const handleWebGLContextLost = () => {
+      stopActiveHomeSpin(true);
+    };
+    canvas.addEventListener('webglcontextlost', handleWebGLContextLost);
+
     map.on('click', (e) => {
+      if (spinActiveRef.current) {
+        stopActiveHomeSpin(true);
+      }
       if (!map.getLayer('countries-fill')) return;
       const features = map.queryRenderedFeatures(e.point, {
         layers: ['countries-fill'],
@@ -425,9 +545,12 @@ export function MapGlobe() {
 
       let bestCode: string | null = null;
       let bestArea = Number.POSITIVE_INFINITY;
+      const knownCountries = countryByCodeRef.current;
       for (const ft of features) {
         const code = String(ft.properties?.iso3 ?? ft.id ?? '').toUpperCase();
-        if (!code) continue;
+        if (!code || !Object.prototype.hasOwnProperty.call(knownCountries, code)) {
+          continue;
+        }
         const area = bboxArea(centersRef.current[code]);
         if (area < bestArea) {
           bestArea = area;
@@ -440,6 +563,8 @@ export function MapGlobe() {
         if (window.innerWidth < 768 && store.sheetDetent === 'high') {
           store.setSheetDetent('medium');
         }
+      } else {
+        useAppStore.getState().selectCountry(null);
       }
     });
 
@@ -451,34 +576,28 @@ export function MapGlobe() {
     });
 
     const handleResize = () => {
-      const mobile = window.innerWidth < 768;
-      map.setPadding(
-        mobile
-          ? { top: 36, bottom: 286, left: 0, right: 0 }
-          : { top: 20, bottom: 20, left: 390, right: 20 },
-      );
+      map.setPadding(computeCameraPadding(sheetDetentRef.current, desktopDetentRef.current));
     };
     window.addEventListener('resize', handleResize);
 
-    void loadWorldGeoJSON().then((geo) => {
-      geoDataRef.current = geo;
-      if (mapRef.current && hasBaseStyleRef.current && !styleReadyRef.current) {
-        installDataLayers(mapRef.current);
-      }
-    });
+    fetchGeoJSON();
 
     return () => {
+      isMapRemovedRef.current = true;
+      stopActiveHomeSpin(true);
       if (offlineFallbackTimerRef.current !== null) {
         window.clearTimeout(offlineFallbackTimerRef.current);
         offlineFallbackTimerRef.current = null;
       }
+      canvas.removeEventListener('webglcontextlost', handleWebGLContextLost);
       window.removeEventListener('resize', handleResize);
       map.remove();
       mapRef.current = null;
       hasBaseStyleRef.current = false;
       styleReadyRef.current = false;
+      offlineFallbackAppliedRef.current = false;
     };
-  }, []);
+  }, [fetchGeoJSON, installDataLayers, stopActiveHomeSpin]);
 
   // Toggle 3D globe / flat mercator projection
   useEffect(() => {
@@ -532,32 +651,237 @@ export function MapGlobe() {
     source.setData(buildVisitedGeoJSON(visitedCodeSet, centers));
   }, [visitedCodeSet, centers, styleVersion]);
 
-  // Handle flyTo requests (dice roll & overview locate)
+  // Handle iOS-matched 2-revolution Home spin to passport country
+  useEffect(() => {
+    if (!homeSpinRequest) {
+      if (spinActiveRef.current) {
+        stopActiveHomeSpin(false);
+      }
+      return;
+    }
+    const map = mapRef.current;
+    stopActiveHomeSpin(false);
+
+    if (!map || isMapRemovedRef.current) {
+      useAppStore.getState().cancelHomeSpin();
+      return;
+    }
+
+    try {
+      map.stop();
+    } catch {
+      // ignore if map is not ready
+    }
+
+    const requestNonce = homeSpinRequest.nonce;
+    const code = homeSpinRequest.code.toUpperCase();
+    const rawCenter = Object.prototype.hasOwnProperty.call(centersRef.current, code)
+      ? centersRef.current[code]
+      : undefined;
+    const validCoords = validateCenterCoordinates(rawCenter);
+    if (!validCoords) {
+      useAppStore.getState().cancelHomeSpin();
+      return;
+    }
+
+    const targetZoom = computeHomeTargetZoom(rawCenter);
+    const padding = computeCameraPadding(sheetDetentRef.current, desktopDetentRef.current);
+
+    if (prefersReducedMotion()) {
+      try {
+        map.jumpTo({
+          center: [validCoords.lon, validCoords.lat],
+          zoom: targetZoom,
+          pitch: 0,
+          bearing: 0,
+          padding,
+        });
+      } catch {
+        useAppStore.getState().cancelHomeSpin();
+        return;
+      }
+      useAppStore.getState().completeHomeSpin(code, requestNonce);
+      return;
+    }
+
+    let start;
+    try {
+      const currentCenter = map.getCenter();
+      start = {
+        lon: currentCenter.lng,
+        lat: currentCenter.lat,
+        zoom: map.getZoom(),
+        pitch: map.getPitch(),
+        bearing: map.getBearing(),
+      };
+    } catch {
+      useAppStore.getState().cancelHomeSpin();
+      return;
+    }
+
+    const target = {
+      lon: validCoords.lon,
+      lat: validCoords.lat,
+      zoom: targetZoom,
+    };
+
+    const startTime = performance.now();
+    spinActiveRef.current = true;
+
+    const handleMapUserInterrupt = (evt: { originalEvent?: Event }) => {
+      if (!evt.originalEvent || !spinActiveRef.current) return;
+      stopActiveHomeSpin(true);
+    };
+
+    const handleCanvasUserInterrupt = () => {
+      if (!spinActiveRef.current) return;
+      stopActiveHomeSpin(true);
+    };
+
+    const canvas = map.getCanvas();
+    map.on('dragstart', handleMapUserInterrupt);
+    map.on('zoomstart', handleMapUserInterrupt);
+    map.on('rotatestart', handleMapUserInterrupt);
+    map.on('pitchstart', handleMapUserInterrupt);
+    canvas.addEventListener('wheel', handleCanvasUserInterrupt, { passive: true });
+    canvas.addEventListener('touchstart', handleCanvasUserInterrupt, { passive: true });
+    canvas.addEventListener('pointerdown', handleCanvasUserInterrupt, { passive: true });
+
+    spinCleanupListenersRef.current = () => {
+      map.off('dragstart', handleMapUserInterrupt);
+      map.off('zoomstart', handleMapUserInterrupt);
+      map.off('rotatestart', handleMapUserInterrupt);
+      map.off('pitchstart', handleMapUserInterrupt);
+      canvas.removeEventListener('wheel', handleCanvasUserInterrupt);
+      canvas.removeEventListener('touchstart', handleCanvasUserInterrupt);
+      canvas.removeEventListener('pointerdown', handleCanvasUserInterrupt);
+    };
+
+    // Safety fallback so isGlobeSpinning can never wedge (e.g. backgrounded tab pauses RAF)
+    spinTimeoutRef.current = window.setTimeout(() => {
+      if (!spinActiveRef.current) return;
+      stopActiveHomeSpin(false);
+      const store = useAppStore.getState();
+      if (
+        !mapRef.current ||
+        isMapRemovedRef.current ||
+        !store.isGlobeSpinning ||
+        store.homeSpinRequest?.nonce !== requestNonce
+      ) {
+        return;
+      }
+      try {
+        mapRef.current.jumpTo({
+          center: [target.lon, target.lat],
+          zoom: target.zoom,
+          pitch: 0,
+          bearing: 0,
+          padding,
+        });
+        store.completeHomeSpin(code, requestNonce);
+      } catch {
+        store.cancelHomeSpin();
+      }
+    }, HOME_SPIN_DURATION_MS + 500);
+
+    const tick = (now: number) => {
+      if (!spinActiveRef.current || isMapRemovedRef.current || !mapRef.current) {
+        return;
+      }
+
+      const progress = Math.min(1, Math.max(0, (now - startTime) / HOME_SPIN_DURATION_MS));
+      const frame = computeHomeSpinFrame(start, target, progress);
+
+      try {
+        mapRef.current.jumpTo({
+          center: [frame.lon, frame.lat],
+          zoom: frame.zoom,
+          pitch: frame.pitch,
+          bearing: frame.bearing,
+          padding,
+        });
+      } catch {
+        stopActiveHomeSpin(true);
+        return;
+      }
+
+      if (progress >= 1) {
+        stopActiveHomeSpin(false);
+        useAppStore.getState().completeHomeSpin(code, requestNonce);
+        return;
+      }
+
+      spinRafRef.current = window.requestAnimationFrame(tick);
+    };
+
+    spinRafRef.current = window.requestAnimationFrame(tick);
+  }, [homeSpinRequest, stopActiveHomeSpin]);
+
+  // Handle regular flyTo requests (dice roll & overview locate)
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !flyToTarget) return;
-    const center = centers[flyToTarget.code];
-    if (!center) return;
+    if (!map || isMapRemovedRef.current || !flyToTarget) return;
 
-    const isMobile = window.innerWidth < 768;
-    const padding = isMobile
-      ? { top: 80, bottom: Math.round(window.innerHeight * 0.42), left: 20, right: 20 }
-      : { top: 80, bottom: 80, left: 420, right: 60 };
+    if (spinActiveRef.current) {
+      stopActiveHomeSpin(true);
+    }
 
-    const targetZoom = Math.max(1.1, zoomForCenter(center) + (flyToTarget.zoomOffset ?? 0));
+    const code = flyToTarget.code.toUpperCase();
+    const rawCenter = Object.prototype.hasOwnProperty.call(centers, code)
+      ? centers[code]
+      : undefined;
+    const validCoords = validateCenterCoordinates(rawCenter);
+    if (!rawCenter || !validCoords) return;
 
-    map.flyTo({
-      center: [center.lon, center.lat],
-      zoom: targetZoom,
-      duration: flyToTarget.durationMs,
-      essential: true,
-      padding,
-    });
-  }, [flyToTarget, centers]);
+    const padding = computeCameraPadding(sheetDetentRef.current, desktopDetentRef.current);
+    const targetZoom = Math.max(1.1, zoomForCenter(rawCenter) + (flyToTarget.zoomOffset ?? 0));
+
+    try {
+      map.stop();
+      if (prefersReducedMotion()) {
+        map.jumpTo({
+          center: [validCoords.lon, validCoords.lat],
+          zoom: targetZoom,
+          pitch: 0,
+          bearing: 0,
+          padding,
+        });
+      } else {
+        map.flyTo({
+          center: [validCoords.lon, validCoords.lat],
+          zoom: targetZoom,
+          pitch: 0,
+          bearing: 0,
+          duration: flyToTarget.durationMs,
+          essential: false,
+          padding,
+        });
+      }
+    } catch {
+      // ignore if WebGL context is unavailable
+    }
+  }, [flyToTarget, centers, stopActiveHomeSpin]);
 
   return (
     <div className="space-stars fixed inset-0 overflow-hidden">
       <div ref={containerRef} className="h-full w-full" />
+
+      {/* GeoJSON load failure recovery overlay */}
+      {geoLoadError && (
+        <div className="safe-top pointer-events-none fixed top-16 left-1/2 z-20 -translate-x-1/2">
+          <div className="ios-liquid-glass pointer-events-auto flex items-center gap-2.5 rounded-full px-4 py-2 text-xs font-medium text-[var(--wcig-text)] shadow-xl">
+            <span>{t.loadErrorRetry}</span>
+            <button
+              type="button"
+              onClick={fetchGeoJSON}
+              className="inline-flex items-center gap-1 rounded-full bg-[var(--wcig-ios-blue)] px-3 py-1 text-xs font-semibold text-white transition hover:brightness-95 active:scale-95"
+            >
+              <RotateCw className="h-3 w-3" aria-hidden="true" />
+              {t.retry}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Subtle frosted dark space controls */}
       <div className="safe-top pointer-events-none fixed top-3 right-3 z-20 flex flex-col gap-2">
@@ -574,8 +898,14 @@ export function MapGlobe() {
           <div className="hidden h-px bg-white/15 md:block" />
           <button
             type="button"
-            onClick={() => mapRef.current?.zoomIn({ duration: 250 })}
-            aria-label="Zoom in"
+            onClick={() => {
+              if (spinActiveRef.current) {
+                stopActiveHomeSpin(true);
+              }
+              mapRef.current?.zoomIn({ duration: prefersReducedMotion() ? 0 : 250 });
+            }}
+            title={t.zoomIn}
+            aria-label={t.zoomIn}
             className="hidden h-9 w-10 items-center justify-center text-white/90 transition hover:bg-white/15 active:scale-95 md:flex"
           >
             <Plus className="h-4 w-4" />
@@ -583,8 +913,14 @@ export function MapGlobe() {
           <div className="hidden h-px bg-white/15 md:block" />
           <button
             type="button"
-            onClick={() => mapRef.current?.zoomOut({ duration: 250 })}
-            aria-label="Zoom out"
+            onClick={() => {
+              if (spinActiveRef.current) {
+                stopActiveHomeSpin(true);
+              }
+              mapRef.current?.zoomOut({ duration: prefersReducedMotion() ? 0 : 250 });
+            }}
+            title={t.zoomOut}
+            aria-label={t.zoomOut}
             className="hidden h-9 w-10 items-center justify-center text-white/90 transition hover:bg-white/15 active:scale-95 md:flex"
           >
             <Minus className="h-4 w-4" />

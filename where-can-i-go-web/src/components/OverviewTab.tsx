@@ -19,16 +19,18 @@ import {
 import { useAppStore } from '../store/useAppStore';
 import { useI18n } from '../i18n/useI18n';
 import { useAnimatedPresence } from '../hooks/useAnimatedPresence';
+import { useIsDesktop } from '../hooks/useIsDesktop';
 import { NativeAppCallout } from './NativeAppCallout';
 
 type VisitedFilter = 'all' | 'been' | 'not_yet';
 type OpenMenu = 'entry' | 'continent' | 'visited' | null;
 
 export function OverviewTab() {
-  const { t, countryName } = useI18n();
+  const { t, lang, countryName } = useI18n();
   const countries = useAppStore((s) => s.countries);
   const categoryByCode = useAppStore((s) => s.categoryByCode);
   const defaultVisaByCode = useAppStore((s) => s.defaultVisaByCode);
+  const sourceVisaByCode = useAppStore((s) => s.sourceVisaByCode);
   const visitedCodeSet = useAppStore((s) => s.visitedCodeSet);
   const selectedCountryCode = useAppStore((s) => s.selectedCountryCode);
   const categoryFilter = useAppStore((s) => s.overviewCategoryFilter);
@@ -50,17 +52,9 @@ export function OverviewTab() {
   useEffect(() => {
     if (openMenu) setLastMenu(openMenu);
   }, [openMenu]);
-  const [isDesktop, setIsDesktop] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth >= 768 : true,
-  );
+  const isDesktop = useIsDesktop();
 
   const filterBarRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    const onResize = () => setIsDesktop(window.innerWidth >= 768);
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, []);
 
   useEffect(() => {
     if (!openMenu) return;
@@ -69,8 +63,16 @@ export function OverviewTab() {
         setOpenMenu(null);
       }
     };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === 'Escape') setOpenMenu(null);
+    };
     window.addEventListener('pointerdown', onPointerDown);
-    return () => window.removeEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
   }, [openMenu]);
 
   const counts = useMemo(() => {
@@ -114,7 +116,7 @@ export function OverviewTab() {
         }
         return true;
       })
-      .sort((a, b) => countryName(a).localeCompare(countryName(b)));
+      .sort((a, b) => countryName(a).localeCompare(countryName(b), lang));
   }, [
     countries,
     categoryByCode,
@@ -124,6 +126,7 @@ export function OverviewTab() {
     visitedCodeSet,
     query,
     countryName,
+    lang,
   ]);
 
   const hasFilters =
@@ -171,10 +174,11 @@ export function OverviewTab() {
       <button
         key={card.id}
         type="button"
+        aria-pressed={active}
         onClick={() => setCategoryFilter(active ? null : card.id)}
-        className={`relative flex flex-col items-center justify-center rounded-[18px] px-2 text-center transition active:scale-[0.97] ${
+        className={`relative flex flex-col items-center justify-center rounded-[18px] px-2 py-2 text-center transition focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--wcig-ios-blue)] active:scale-[0.97] ${
           active ? 'border-[2px]' : 'border-[1.5px]'
-        } ${compact ? 'h-[92px] min-w-[144px] shrink-0' : 'h-[86px] w-full'}`}
+        } ${compact ? 'min-h-[92px] min-w-[144px] shrink-0' : 'min-h-[86px] w-full'}`}
         style={{
           borderColor,
           backgroundColor: statTintBg(card.id, active),
@@ -206,6 +210,15 @@ export function OverviewTab() {
         </span>
       </button>
     );
+  };
+
+  const toggleMenu = (menu: Exclude<OpenMenu, null>) => {
+    const next = openMenu === menu ? null : menu;
+    setOpenMenu(next);
+    if (next !== null) {
+      if (!isDesktop && sheetDetent === 'medium') setSheetDetent('high');
+      if (isDesktop && desktopDetent === 'medium') setDesktopDetent('high');
+    }
   };
 
   const entryLabel =
@@ -260,16 +273,18 @@ export function OverviewTab() {
             if (isDesktop && desktopDetent === 'medium') setDesktopDetent('high');
           }}
           placeholder={t.searchPlaceholder}
-          className="h-11 w-full rounded-2xl bg-[var(--wcig-card)] pr-9 pl-10 text-[15px] text-[var(--wcig-text)] placeholder:text-[var(--wcig-text-secondary)] focus:ring-2 focus:ring-[var(--wcig-ios-blue)]/35 focus:outline-none"
+          className="h-11 w-full rounded-2xl bg-[var(--wcig-card)] pr-10 pl-10 text-[15px] text-[var(--wcig-text)] placeholder:text-[var(--wcig-text-secondary)] focus:ring-2 focus:ring-[var(--wcig-ios-blue)]/35 focus:outline-none"
         />
         {query && (
           <button
             type="button"
             onClick={() => setQuery('')}
-            aria-label="Clear search"
-            className="absolute top-1/2 right-3 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-full bg-[var(--wcig-text-secondary)]/30 text-[var(--wcig-text-secondary)]"
+            aria-label={t.clearSearch}
+            className="absolute top-1/2 right-1 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--wcig-ios-blue)]"
           >
-            <X className="h-3 w-3" />
+            <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[var(--wcig-text-secondary)]/25 text-[var(--wcig-text-secondary)]">
+              <X className="h-3 w-3" />
+            </span>
           </button>
         )}
       </div>
@@ -278,8 +293,10 @@ export function OverviewTab() {
       <div ref={filterBarRef} className="relative grid grid-cols-3 gap-1">
         <button
           type="button"
-          onClick={() => setOpenMenu(openMenu === 'entry' ? null : 'entry')}
-          className={`inline-flex items-center justify-center gap-1 rounded-xl px-1.5 py-2 text-[13px] font-medium transition active:opacity-70 ${
+          aria-expanded={openMenu === 'entry'}
+          aria-haspopup="menu"
+          onClick={() => toggleMenu('entry')}
+          className={`inline-flex items-center justify-center gap-1 rounded-xl px-1.5 py-2 text-[13px] font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--wcig-ios-blue)] active:opacity-70 ${
             categoryFilter ? 'text-[var(--wcig-ios-blue)]' : 'text-[var(--wcig-text)]'
           }`}
         >
@@ -294,8 +311,10 @@ export function OverviewTab() {
 
         <button
           type="button"
-          onClick={() => setOpenMenu(openMenu === 'continent' ? null : 'continent')}
-          className={`inline-flex items-center justify-center gap-1 rounded-xl px-1.5 py-2 text-[13px] font-medium transition active:opacity-70 ${
+          aria-expanded={openMenu === 'continent'}
+          aria-haspopup="menu"
+          onClick={() => toggleMenu('continent')}
+          className={`inline-flex items-center justify-center gap-1 rounded-xl px-1.5 py-2 text-[13px] font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--wcig-ios-blue)] active:opacity-70 ${
             continentFilter ? 'text-[var(--wcig-ios-blue)]' : 'text-[var(--wcig-text)]'
           }`}
         >
@@ -310,8 +329,10 @@ export function OverviewTab() {
 
         <button
           type="button"
-          onClick={() => setOpenMenu(openMenu === 'visited' ? null : 'visited')}
-          className={`inline-flex items-center justify-center gap-1 rounded-xl px-1.5 py-2 text-[13px] font-medium transition active:opacity-70 ${
+          aria-expanded={openMenu === 'visited'}
+          aria-haspopup="menu"
+          onClick={() => toggleMenu('visited')}
+          className={`inline-flex items-center justify-center gap-1 rounded-xl px-1.5 py-2 text-[13px] font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--wcig-ios-blue)] active:opacity-70 ${
             visitedFilter !== 'all'
               ? 'text-[var(--wcig-ios-blue)]'
               : 'text-[var(--wcig-text)]'
@@ -329,6 +350,7 @@ export function OverviewTab() {
         {/* Entry dropdown menu */}
         {menuPresence.mounted && (openMenu ?? lastMenu) === 'entry' && (
           <div
+            role="menu"
             className={`ios-liquid-glass absolute top-11 left-0 z-30 w-56 origin-top-left overflow-hidden rounded-2xl p-1.5 shadow-2xl transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] ${
               menuPresence.visible
                 ? 'translate-y-0 scale-100 opacity-100'
@@ -397,6 +419,7 @@ export function OverviewTab() {
         {/* Continent dropdown menu */}
         {menuPresence.mounted && (openMenu ?? lastMenu) === 'continent' && (
           <div
+            role="menu"
             className={`ios-liquid-glass absolute top-11 left-1/2 z-30 w-48 origin-top -translate-x-1/2 overflow-hidden rounded-2xl p-1.5 shadow-2xl transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] ${
               menuPresence.visible
                 ? 'translate-y-0 scale-100 opacity-100'
@@ -439,6 +462,7 @@ export function OverviewTab() {
         {/* Visited dropdown menu */}
         {menuPresence.mounted && (openMenu ?? lastMenu) === 'visited' && (
           <div
+            role="menu"
             className={`ios-liquid-glass absolute top-11 right-0 z-30 w-44 origin-top-right overflow-hidden rounded-2xl p-1.5 shadow-2xl transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] ${
               menuPresence.visible
                 ? 'translate-y-0 scale-100 opacity-100'
@@ -513,6 +537,11 @@ export function OverviewTab() {
             const code = country.code.toUpperCase();
             const cat = categoryByCode[code] ?? 'visa_required';
             const entry = defaultVisaByCode[code];
+            const sourceVisa = sourceVisaByCode[code];
+            const durationText =
+              cat === 'my_visa'
+                ? sourceVisa?.duration || entry?.duration
+                : entry?.duration;
             const isBeen = Boolean(visitedCodeSet[code]);
             const isSelected = selectedCountryCode === code;
             const dotColor =
@@ -553,7 +582,7 @@ export function OverviewTab() {
                   </div>
                   <div className="mt-0.5 truncate text-[12.5px] text-[var(--wcig-text-secondary)]">
                     {t.categoryLabels[cat]}
-                    {entry?.duration ? ` – ${entry.duration}` : ''}
+                    {durationText ? ` – ${durationText}` : ''}
                   </div>
                 </div>
 

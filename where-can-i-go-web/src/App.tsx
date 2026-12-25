@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Globe2 } from 'lucide-react';
-import { useAppStore } from './store/useAppStore';
+import { useAppStore, type ToastState } from './store/useAppStore';
 import { useI18n } from './i18n/useI18n';
 import { useAnimatedPresence } from './hooks/useAnimatedPresence';
 import { MapGlobe } from './components/MapGlobe';
+import { HomeButton } from './components/HomeButton';
 import { AdaptivePanel } from './components/AdaptivePanel';
 import { OverviewTab } from './components/OverviewTab';
 import { MyVisasTab } from './components/MyVisasTab';
@@ -22,9 +22,9 @@ export function App() {
   const needsPassportSelection = useAppStore((s) => s.needsPassportSelection);
   const activeTab = useAppStore((s) => s.activeTab);
   const themePref = useAppStore((s) => s.preferences.theme);
-  const toastMessage = useAppStore((s) => s.toastMessage);
+  const toast = useAppStore((s) => s.toast);
+  const triggerUndo = useAppStore((s) => s.triggerUndo);
 
-  const showPassportPicker = useAppStore((s) => s.showPassportPicker);
   const showSettings = useAppStore((s) => s.showSettings);
   const showDiceFilters = useAppStore((s) => s.showDiceFilters);
   const showTravelPassport = useAppStore((s) => s.showTravelPassport);
@@ -34,11 +34,11 @@ export function App() {
   const bootstrap = useAppStore((s) => s.bootstrap);
   const setResolvedDark = useAppStore((s) => s.setResolvedDark);
 
-  const [lastToast, setLastToast] = useState<string | null>(toastMessage);
+  const [lastToast, setLastToast] = useState<ToastState | null>(toast);
   useEffect(() => {
-    if (toastMessage) setLastToast(toastMessage);
-  }, [toastMessage]);
-  const toastPresence = useAnimatedPresence(Boolean(toastMessage), 240);
+    if (toast) setLastToast(toast);
+  }, [toast]);
+  const toastPresence = useAnimatedPresence(Boolean(toast), 240);
 
   useEffect(() => {
     void bootstrap();
@@ -64,9 +64,13 @@ export function App() {
   if (!initialized) {
     return (
       <div className="space-stars fixed inset-0 flex flex-col items-center justify-center bg-black text-white">
-        <div className="flex h-16 w-16 items-center justify-center rounded-3xl bg-[#0A84FF] shadow-xl">
-          <Globe2 className="h-8 w-8 animate-pulse" />
-        </div>
+        <img
+          src={`${import.meta.env.BASE_URL}icons/icon.svg`}
+          alt={t.appTitle}
+          width={80}
+          height={80}
+          className="h-20 w-20 animate-pulse rounded-[22px] border border-white/15 shadow-2xl"
+        />
         <p className="mt-4 text-sm font-medium text-white/70">{t.loading}</p>
       </div>
     );
@@ -82,7 +86,7 @@ export function App() {
           onClick={() => window.location.reload()}
           className="mt-4 rounded-2xl bg-[#0A84FF] px-5 py-2.5 text-sm font-semibold"
         >
-          Reload
+          {t.reloadBtn}
         </button>
       </div>
     );
@@ -91,6 +95,8 @@ export function App() {
   return (
     <div className="fixed inset-0 overflow-hidden bg-black">
       <MapGlobe />
+
+      <HomeButton />
 
       <CountryDetailCard />
 
@@ -102,25 +108,36 @@ export function App() {
         </div>
       </AdaptivePanel>
 
-      <PassportPickerModal
-        open={needsPassportSelection || showPassportPicker}
-        onboarding={needsPassportSelection}
-      />
+      <PassportPickerModal open={needsPassportSelection} />
       <DiceFilterModal open={showDiceFilters} />
       <AddVisaModal open={visaModalCountryCode !== null || editingVisaId !== null} />
       <TravelPassportModal open={showTravelPassport} />
       <SettingsModal open={showSettings} />
 
       {toastPresence.mounted && lastToast && (
-        <div className="safe-top pointer-events-none fixed top-5 left-1/2 z-[60] -translate-x-1/2">
+        <div
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+          className="safe-top pointer-events-none fixed top-5 left-1/2 z-[80] w-max max-w-[calc(100vw-2rem)] -translate-x-1/2"
+        >
           <div
-            className={`rounded-full bg-slate-900/90 px-4 py-2 text-xs font-semibold text-white shadow-xl backdrop-blur-md transition-[opacity,transform] duration-[240ms] ease-[cubic-bezier(0.32,0.72,0,1)] dark:bg-white/92 dark:text-slate-900 ${
+            className={`pointer-events-auto flex items-center gap-3 rounded-full bg-slate-900/92 px-4 py-2 text-xs font-semibold text-white shadow-xl backdrop-blur-md transition-[opacity,transform] duration-[240ms] ease-[cubic-bezier(0.32,0.72,0,1)] dark:bg-white/95 dark:text-slate-900 ${
               toastPresence.visible
                 ? 'translate-y-0 scale-100 opacity-100'
                 : '-translate-y-2 scale-95 opacity-0'
             }`}
           >
-            {lastToast}
+            <span className="min-w-0 break-words">{lastToast.message}</span>
+            {lastToast.hasUndo && (
+              <button
+                type="button"
+                onClick={triggerUndo}
+                className="shrink-0 rounded-full bg-white/18 px-2.5 py-1 text-[11px] font-bold text-[#60A5FA] transition hover:bg-white/28 active:scale-95 dark:bg-slate-900/12 dark:text-[#007AFF] dark:hover:bg-slate-900/20"
+              >
+                {lastToast.undoLabel ?? t.undo}
+              </button>
+            )}
           </div>
         </div>
       )}

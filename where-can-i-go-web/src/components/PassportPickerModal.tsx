@@ -1,43 +1,44 @@
-import { useEffect, useState } from 'react';
-import { Check, Globe2, X } from 'lucide-react';
-import { SUPPORTED_PASSPORT_CODES } from '../domain/types';
+import { useEffect, useId, useRef, useState } from 'react';
+import { Check, Globe2 } from 'lucide-react';
+import { PASSPORT_FLAGS, SUPPORTED_PASSPORT_CODES } from '../domain/types';
 import { useAppStore } from '../store/useAppStore';
 import { useI18n } from '../i18n/useI18n';
 import { useAnimatedPresence } from '../hooks/useAnimatedPresence';
-
-const PASSPORT_FLAGS: Record<string, string> = {
-  HKG: '🇭🇰',
-  MAC: '🇲🇴',
-  CHN: '🇨🇳',
-  TWN: '🇹🇼',
-};
+import { useModalAccessibility } from '../hooks/useModalAccessibility';
 
 interface PassportPickerModalProps {
   open: boolean;
-  onboarding?: boolean;
 }
 
-export function PassportPickerModal({
-  open,
-  onboarding = false,
-}: PassportPickerModalProps) {
+export function PassportPickerModal({ open }: PassportPickerModalProps) {
   const { t } = useI18n();
+  const titleId = useId();
   const currentCode = useAppStore((s) => s.data.passportCode);
   const setPassport = useAppStore((s) => s.setPassport);
-  const setShowPassportPicker = useAppStore((s) => s.setShowPassportPicker);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const [selected, setSelected] = useState(currentCode);
   const [saving, setSaving] = useState(false);
 
   const { mounted, visible } = useAnimatedPresence(open, 280);
+  const { backdropHandlers } = useModalAccessibility({
+    open,
+    containerRef: dialogRef,
+    closeOnEscape: false,
+    closeOnBackdropClick: false,
+  });
 
   useEffect(() => {
     if (open) setSelected(currentCode);
   }, [open, currentCode]);
 
   const handleConfirm = async () => {
+    if (saving) return;
     setSaving(true);
-    await setPassport(selected, onboarding);
-    setSaving(false);
+    try {
+      await setPassport(selected, true);
+    } finally {
+      setSaving(false);
+    }
   };
 
   if (!mounted) return null;
@@ -47,19 +48,28 @@ export function PassportPickerModal({
       className={`fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-md transition-opacity duration-[260ms] ease-out ${
         visible ? 'opacity-100' : 'pointer-events-none opacity-0'
       }`}
+      {...backdropHandlers}
     >
       <div
-        className={`ios-sheet-surface w-full max-w-md rounded-[28px] border border-[var(--wcig-border)] p-6 shadow-2xl transition-[opacity,transform] duration-[320ms] ease-[cubic-bezier(0.32,0.72,0,1)] will-change-transform ${
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        className={`ios-sheet-surface panel-scroll max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-[28px] border border-[var(--wcig-border)] px-6 pt-6 pb-[calc(1.5rem+var(--wcig-sab))] shadow-2xl transition-[opacity,transform] duration-[320ms] ease-[cubic-bezier(0.32,0.72,0,1)] will-change-transform focus:outline-none sm:pb-6 ${
           visible ? 'translate-y-0 scale-100 opacity-100' : 'translate-y-5 scale-[0.96] opacity-0'
         }`}
       >
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--wcig-ios-blue)] text-white shadow-sm">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[var(--wcig-ios-blue)] text-white shadow-sm">
               <Globe2 className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="text-xl font-bold tracking-tight text-[var(--wcig-text)]">
+              <h2
+                id={titleId}
+                className="text-xl font-bold tracking-tight text-[var(--wcig-text)]"
+              >
                 {t.choosePassport}
               </h2>
               <p className="text-xs text-[var(--wcig-text-secondary)]">
@@ -67,16 +77,6 @@ export function PassportPickerModal({
               </p>
             </div>
           </div>
-          {!onboarding && (
-            <button
-              type="button"
-              onClick={() => setShowPassportPicker(false)}
-              aria-label={t.cancel}
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--wcig-card)] text-[var(--wcig-text-secondary)] transition hover:bg-[var(--wcig-card-hover)]"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          )}
         </div>
 
         <p className="mt-3 text-sm leading-relaxed text-[var(--wcig-text-secondary)]">
@@ -124,7 +124,7 @@ export function PassportPickerModal({
           onClick={() => void handleConfirm()}
           className="mt-5 flex w-full items-center justify-center rounded-2xl bg-[var(--wcig-ios-blue)] px-4 py-3.5 text-sm font-semibold text-white shadow-md transition hover:brightness-95 active:scale-[0.99] disabled:opacity-60"
         >
-          {onboarding ? t.continue : t.save}
+          {t.continue}
         </button>
       </div>
     </div>

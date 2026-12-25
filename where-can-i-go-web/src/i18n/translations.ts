@@ -1,36 +1,36 @@
-import type { Continent, ResolvedLanguage, VisaCategory, VisitPurpose } from '../domain/types';
+import type { Continent, ResolvedLanguage, VisaCategory } from '../domain/types';
 
 export type TranslationDict = {
   appTitle: string;
-  appSubtitle: string;
   loading: string;
+  reloadBtn: string;
+  initError: string;
+  retry: string;
+  loadErrorRetry: string;
+  storageSaveError: string;
   // Passports
   choosePassport: string;
   choosePassportSubtitle: string;
-  passportHKG: string;
-  passportMAC: string;
-  passportCHN: string;
-  passportTWN: string;
   passportShort: string;
   continue: string;
-  // Tabs
+  // Tabs & Navigation
   tabOverview: string;
   tabVisas: string;
   tabTravels: string;
+  primaryNav: string;
+  halfHeight: string;
+  collapsePanel: string;
+  expandPanel: string;
+  togglePanelHeight: string;
   // Categories
   catVisaFree: string;
   catVOA: string;
   catETA: string;
   catMyVisa: string;
-  catRequired: string;
   totalAccessible: string;
   entryFilter: string;
   continentFilter: string;
   visitedFilter: string;
-  addPersonalVisa: string;
-  issuingCountry: string;
-  visaDetails: string;
-  tapToEdit: string;
   savedPersonalVisas: string;
   allTimeTravels: string;
   countriesVisited: string;
@@ -45,9 +45,11 @@ export type TranslationDict = {
   logAVisit: string;
   countriesHeading: string;
   diceLongPressHint: string;
-  diceFiltersLink: string;
+  diceCoachmarkText: string;
+  gotIt: string;
   // Filters
   searchPlaceholder: string;
+  clearSearch: string;
   all: string;
   been: string;
   notYet: string;
@@ -55,10 +57,8 @@ export type TranslationDict = {
   noMatchingCountries: string;
   clearFilters: string;
   // Country Detail
-  entryRequirement: string;
-  coveredByYourVisa: string;
-  duration: string;
-  notes: string;
+  notesLabel: string;
+  countryActions: string;
   markBeen: string;
   beenActive: string;
   addWishlist: string;
@@ -79,20 +79,23 @@ export type TranslationDict = {
   visaDuration: string;
   visaDurationPlaceholder: string;
   visaExpiry: string;
-  visaEffective: string;
+  invalidExpiryDate: string;
   visaNotes: string;
   visaSchengenToggle: string;
   visaSchengenBadge: string;
-  statusValid: string;
-  statusExpiringSoon: string;
   statusExpired: string;
-  statusNotYetValid: string;
   save: string;
   cancel: string;
   nativeOverviewNote: string;
   nativeVisaNote: string;
   nativeBeenNote: string;
   nativeWishlistNote: string;
+  // Undo / Feedback
+  undo: string;
+  visaDeleted: string;
+  visitsRemoved: string;
+  wishlistRemoved: string;
+  addedDuplicateVisit: string;
   // Travels
   travelsBeen: string;
   travelsWishlist: string;
@@ -107,18 +110,12 @@ export type TranslationDict = {
   close: string;
   firstTrip: string;
   latestTrip: string;
-  sharePassport: string;
-  markCountriesBtn: string;
   addWishlistBtn: string;
-  markAsVisited: string;
   noVisitsYet: string;
   noVisitsDesc: string;
   noWishlistYet: string;
   noWishlistDesc: string;
-  done: string;
   remove: string;
-  pickerBeenTitle: string;
-  pickerWishlistTitle: string;
   // Travel Passport modal
   passportModalTitle: string;
   layoutCard: string;
@@ -134,8 +131,10 @@ export type TranslationDict = {
   showHandle: string;
   shareBtn: string;
   downloadBtn: string;
+  downloadPng: string;
   copyBtn: string;
   copiedToast: string;
+  clipboardFallbackDownload: string;
   trackedWith: string;
   // Dice
   diceRoll: string;
@@ -160,7 +159,6 @@ export type TranslationDict = {
   statusUpcoming: string;
   moveToBeen: string;
   visitedBefore: string;
-  selectCountry: string;
   settingsTitle: string;
   languageLabel: string;
   languageAuto: string;
@@ -182,6 +180,8 @@ export type TranslationDict = {
   importSuccess: string;
   exportSuccess: string;
   backupInvalidError: string;
+  unsupportedPassportError: string;
+  backupTooLargeError: string;
   pwaTipTitle: string;
   pwaTipBody: string;
   nativeAppTitle: string;
@@ -195,10 +195,11 @@ export type TranslationDict = {
   // Map Controls
   globeView: string;
   flatView: string;
+  goToPassportCountry: string;
+  zoomIn: string;
+  zoomOut: string;
   // Continents
   continents: Record<Continent, string>;
-  // Purposes
-  purposes: Record<VisitPurpose, string>;
   // Category helpers
   categoryLabels: Record<VisaCategory, string>;
   passportLabels: Record<string, string>;
@@ -208,32 +209,33 @@ export type TranslationDict = {
 
 const en: TranslationDict = {
   appTitle: 'Where Can I Go?',
-  appSubtitle: 'Explore visa-free access & track your world.',
   loading: 'Loading world map…',
+  reloadBtn: 'Reload',
+  initError: 'Could not load app data. Check your connection and try again.',
+  retry: 'Retry',
+  loadErrorRetry: 'Could not load data. Please try again.',
+  storageSaveError: 'Could not save changes to browser storage.',
   choosePassport: 'Select Your Passport',
-  choosePassportSubtitle: 'See where you can travel visa-free in one glance. You can change this anytime.',
-  passportHKG: 'Hong Kong',
-  passportMAC: 'Macao',
-  passportCHN: 'China',
-  passportTWN: 'Taiwan',
+  choosePassportSubtitle:
+    'See where you can travel visa-free in one glance. You can change this anytime.',
   passportShort: 'Passport',
   continue: 'Explore the World',
   tabOverview: 'Overview',
   tabVisas: 'My Visas',
   tabTravels: 'Travels',
+  primaryNav: 'Primary navigation',
+  halfHeight: 'Half height',
+  collapsePanel: 'Collapse panel',
+  expandPanel: 'Expand panel',
+  togglePanelHeight: 'Toggle panel height',
   catVisaFree: 'Visa Free',
   catVOA: 'Visa on Arrival',
   catETA: 'ETA',
   catMyVisa: 'My Visas',
-  catRequired: 'Visa Required',
   totalAccessible: 'Total Accessible',
   entryFilter: 'Entry',
   continentFilter: 'Continent',
   visitedFilter: 'Visited?',
-  addPersonalVisa: 'Add Personal Visa',
-  issuingCountry: 'Issuing Country',
-  visaDetails: 'Visa Details',
-  tapToEdit: 'Tap to edit',
   savedPersonalVisas: 'Saved Personal Visas',
   allTimeTravels: 'All-Time Travels',
   countriesVisited: 'countries visited',
@@ -248,18 +250,18 @@ const en: TranslationDict = {
   logAVisit: 'Log a Visit',
   countriesHeading: 'Countries',
   diceLongPressHint: 'Tap to roll · Long-press for filters',
-  diceFiltersLink: 'Random destination filters',
+  diceCoachmarkText: 'Long-press the dice button to change dice options.',
+  gotIt: 'Got it',
   searchPlaceholder: 'Search countries…',
+  clearSearch: 'Clear search',
   all: 'All',
   been: 'Visited',
   notYet: 'Not Visited',
   allContinents: 'All Continents',
   noMatchingCountries: 'No Matching Countries',
   clearFilters: 'Clear Filters',
-  entryRequirement: 'Entry Requirement',
-  coveredByYourVisa: 'Covered by your visa',
-  duration: 'Stay',
-  notes: 'Notes',
+  notesLabel: 'Notes',
+  countryActions: 'Country actions',
   markBeen: 'Mark Been',
   beenActive: 'Visited',
   addWishlist: 'Wishlist',
@@ -269,7 +271,8 @@ const en: TranslationDict = {
   noEntryData: 'No bundled entry rule. Verify with official authorities before travel.',
   myVisasTitle: 'My Visas',
   myVisasEmpty: 'No personal visas yet.',
-  myVisasEmptyDesc: 'Tap “Add Visa” to save your visas and see unlocked countries on the globe.',
+  myVisasEmptyDesc:
+    'Tap “Add Visa” to save your visas and see unlocked countries on the globe.',
   addVisaBtn: 'Add Visa',
   editVisa: 'Edit Visa',
   deleteVisa: 'Delete',
@@ -279,20 +282,26 @@ const en: TranslationDict = {
   visaDuration: 'Duration per Visit',
   visaDurationPlaceholder: 'e.g., 90 days',
   visaExpiry: 'Expiry date',
-  visaEffective: 'Effective date',
+  invalidExpiryDate: 'Please choose a valid expiry date.',
   visaNotes: 'Notes (optional)',
   visaSchengenToggle: 'Valid throughout the Schengen Area',
   visaSchengenBadge: 'Schengen Area',
-  statusValid: 'Valid',
-  statusExpiringSoon: 'Expiring soon',
   statusExpired: 'Expired',
-  statusNotYetValid: 'Not yet valid',
   save: 'Save',
   cancel: 'Cancel',
-  nativeOverviewNote: 'Edit and customize entry policies for your passport, restore bundled defaults anytime, and enjoy swipe actions & full offline maps in the iOS & Android apps.',
-  nativeVisaNote: 'Encrypted offline storage for visa photos & PDF attachments (with camera scan and offline preview) is coming in the iOS & Android apps.',
-  nativeBeenNote: 'Log multiple visits per country with dates, length of stay, cities, purpose & notes, import flights from Flighty CSV, and swap offline Travel Cards with friends in the iOS & Android apps.',
-  nativeWishlistNote: 'Plan trips in detail with target dates, estimated days, cities, purpose & notes, and share your Wishlist offline with friends in the iOS & Android apps.',
+  nativeOverviewNote:
+    'Edit and customize entry policies for your passport, restore bundled defaults anytime, and enjoy swipe actions & full offline maps in the iOS & Android apps.',
+  nativeVisaNote:
+    'Encrypted offline storage for visa photos & PDF attachments (with camera scan and offline preview) is coming in the iOS & Android apps.',
+  nativeBeenNote:
+    'Log multiple visits per country with dates, length of stay, cities, purpose & notes, import flights from Flighty CSV, and swap offline Travel Cards with friends in the iOS & Android apps.',
+  nativeWishlistNote:
+    'Plan trips in detail with target dates, estimated days, cities, purpose & notes, and share your Wishlist offline with friends in the iOS & Android apps.',
+  undo: 'Undo',
+  visaDeleted: 'Visa deleted',
+  visitsRemoved: 'Visits removed',
+  wishlistRemoved: 'Removed from wishlist',
+  addedDuplicateVisit: 'Logged another visit',
   travelsBeen: 'Been',
   travelsWishlist: 'Wishlist',
   whereIveBeen: "Where I've Been",
@@ -306,18 +315,12 @@ const en: TranslationDict = {
   close: 'Close',
   firstTrip: 'First trip',
   latestTrip: 'Latest trip',
-  sharePassport: 'Share Travel Passport',
-  markCountriesBtn: 'Mark Countries',
   addWishlistBtn: 'Add to Wishlist',
-  markAsVisited: 'Visited!',
   noVisitsYet: 'No countries logged yet',
   noVisitsDesc: 'Tap “Log a Visit” to add a country you’ve been to.',
   noWishlistYet: 'Your wishlist is empty',
   noWishlistDesc: 'Save destinations you dream of visiting next.',
-  done: 'Done',
   remove: 'Remove',
-  pickerBeenTitle: 'Mark Visited Countries',
-  pickerWishlistTitle: 'Add to Wishlist',
   passportModalTitle: 'Travel Passport',
   layoutCard: 'Card',
   layoutStory: 'Story (9:16)',
@@ -332,8 +335,10 @@ const en: TranslationDict = {
   showHandle: 'Show @wherecanigo_app',
   shareBtn: 'Share',
   downloadBtn: 'Download PNG',
+  downloadPng: 'PNG',
   copyBtn: 'Copy Image',
   copiedToast: 'Copied to clipboard!',
+  clipboardFallbackDownload: 'Clipboard unavailable — downloaded PNG instead.',
   trackedWith: 'Tracked with Where Can I Go?',
   diceRoll: 'Random Destination',
   diceFilterTitle: 'Dice Options',
@@ -356,7 +361,6 @@ const en: TranslationDict = {
   statusUpcoming: 'Upcoming',
   moveToBeen: 'Mark Visited',
   visitedBefore: 'Visited before',
-  selectCountry: 'Select Country',
   settingsTitle: 'Settings',
   languageLabel: 'Language',
   languageAuto: 'Auto',
@@ -378,10 +382,15 @@ const en: TranslationDict = {
   importSuccess: 'Backup imported successfully!',
   exportSuccess: 'Backup file downloaded.',
   backupInvalidError: 'Could not read backup file. Make sure it is a valid v1 JSON backup.',
+  unsupportedPassportError:
+    'This backup uses a passport not supported on the web yet. Supported passports: HKG, MAC, CHN, TWN.',
+  backupTooLargeError: 'Backup file is too large to import (max 5 MB / 5,000 records).',
   pwaTipTitle: 'Keep Your Records Safe',
-  pwaTipBody: 'Add this site to your Home Screen to prevent Safari from clearing offline data after 7 days, and export a JSON backup regularly.',
+  pwaTipBody:
+    'Add this site to your Home Screen to prevent Safari from clearing offline data after 7 days, and export a JSON backup regularly.',
   nativeAppTitle: 'Full Experience on iOS & Android',
-  nativeAppBody: 'This web edition stays fast and lightweight for quick lookup. Download the native app when released and transfer your JSON backup seamlessly.',
+  nativeAppBody:
+    'This web edition stays fast and lightweight for quick lookup. Download the native app when released and transfer your JSON backup seamlessly.',
   nativeAppFeatures: [
     'Edit & customize entry policies for your passport',
     'Encrypted offline visa photo & PDF attachments',
@@ -390,12 +399,17 @@ const en: TranslationDict = {
     'Offline travel card swapping with friends',
   ],
   disclaimerTitle: 'Before You Travel',
-  disclaimerBody: "Entry policies are maintained by hand and can be out of date. Use them for planning only, and always confirm the current rules with the destination's authorities and your airline before you travel.",
+  disclaimerBody:
+    "Entry policies are maintained by hand and can be out of date. Use them for planning only, and always confirm the current rules with the destination's authorities and your airline before you travel.",
   dataUpdated: 'Bundled entry policies last updated: {date}',
   creditsTitle: 'Acknowledgements & Sources',
-  creditsBody: 'Borders: Natural Earth 1:10m (Public Domain). Base map: OpenFreeMap / CARTO. Some policy summaries adapted from official immigration sources and Wikipedia (CC BY-SA 4.0).',
+  creditsBody:
+    'Borders: Natural Earth 1:10m (Public Domain). Base map: OpenFreeMap / CARTO. Some policy summaries adapted from official immigration sources and Wikipedia (CC BY-SA 4.0).',
   globeView: '3D Globe',
   flatView: 'Flat Map',
+  goToPassportCountry: 'Go to passport country',
+  zoomIn: 'Zoom in',
+  zoomOut: 'Zoom out',
   continents: {
     Africa: 'Africa',
     Asia: 'Asia',
@@ -403,14 +417,6 @@ const en: TranslationDict = {
     'North America': 'North America',
     'South America': 'South America',
     Oceania: 'Oceania',
-  },
-  purposes: {
-    leisure: 'Leisure',
-    business: 'Business',
-    family: 'Family',
-    transit: 'Transit',
-    study: 'Study',
-    other: 'Other',
   },
   categoryLabels: {
     visa_free: 'Visa Free',
@@ -434,32 +440,32 @@ const en: TranslationDict = {
 
 const zhHant: TranslationDict = {
   appTitle: '跟住去邊度？',
-  appSubtitle: '一眼睇清護照免簽國家，點亮你嘅世界地圖。',
   loading: '正在載入世界地圖…',
+  reloadBtn: '重新載入',
+  initError: '無法載入應用程式資料，請檢查網絡連線後再試。',
+  retry: '重試',
+  loadErrorRetry: '無法載入資料，請稍後再試。',
+  storageSaveError: '無法將變更儲存至瀏覽器儲存空間。',
   choosePassport: '選擇你的護照',
   choosePassportSubtitle: '立即查看可免簽前往的國家與地區，之後可隨時切換。',
-  passportHKG: '香港',
-  passportMAC: '澳門',
-  passportCHN: '中國',
-  passportTWN: '台灣',
   passportShort: '護照',
   continue: '開始探索世界',
   tabOverview: '總覽',
   tabVisas: '我的簽證',
   tabTravels: '旅程',
+  primaryNav: '主導覽列',
+  halfHeight: '半高顯示',
+  collapsePanel: '收合面板',
+  expandPanel: '展開面板',
+  togglePanelHeight: '切換面板高度',
   catVisaFree: '免簽',
   catVOA: '落地簽',
   catETA: '電子旅行授權（eTA）',
   catMyVisa: '我的簽證',
-  catRequired: '需要簽證',
   totalAccessible: '可入境總數',
   entryFilter: '入境',
   continentFilter: '洲別',
   visitedFilter: '去過？',
-  addPersonalVisa: '新增個人簽證',
-  issuingCountry: '簽發國家',
-  visaDetails: '簽證詳情',
-  tapToEdit: '點擊編輯',
   savedPersonalVisas: '已儲存的個人簽證',
   allTimeTravels: '所有旅程',
   countriesVisited: '個已到訪國家或地區',
@@ -474,18 +480,18 @@ const zhHant: TranslationDict = {
   logAVisit: '記錄到訪',
   countriesHeading: '國家或地區',
   diceLongPressHint: '點擊抽籤 · 長按篩選',
-  diceFiltersLink: '隨機目的地篩選',
+  diceCoachmarkText: '長按骰子按鈕即可更改篩選選項。',
+  gotIt: '知道了',
   searchPlaceholder: '搜尋國家或地區…',
+  clearSearch: '清除搜尋',
   all: '全部',
   been: '已到訪',
   notYet: '未到訪',
   allContinents: '所有洲別',
   noMatchingCountries: '沒有符合條件的國家',
   clearFilters: '清除篩選',
-  entryRequirement: '入境要求',
-  coveredByYourVisa: '已由你的個人簽證覆蓋',
-  duration: '停留期限',
-  notes: '備註',
+  notesLabel: '備註',
+  countryActions: '國家操作',
   markBeen: '記錄到訪',
   beenActive: '已到訪',
   addWishlist: '願望清單',
@@ -505,20 +511,26 @@ const zhHant: TranslationDict = {
   visaDuration: '每次停留期限',
   visaDurationPlaceholder: '如：90 天',
   visaExpiry: '到期日期',
-  visaEffective: '生效日期',
+  invalidExpiryDate: '請選擇有效的到期日期。',
   visaNotes: '備註（選填）',
   visaSchengenToggle: '適用整個神根區',
   visaSchengenBadge: '神根區',
-  statusValid: '有效',
-  statusExpiringSoon: '即將到期',
   statusExpired: '已過期',
-  statusNotYetValid: '未生效',
   save: '儲存',
   cancel: '取消',
-  nativeOverviewNote: '自訂編輯護照的各國入境政策、隨時還原預設資料，以及快捷滑動操作與完整原生離線地圖體驗，將於 iOS 及 Android 原生 App 提供。',
-  nativeVisaNote: '簽證相片與 PDF 附件的系統級離線加密保存及離線預覽，將於 iOS 及 Android 原生 App 提供。',
-  nativeBeenNote: '記錄單國多次到訪的詳細日期、停留天數、地點與備註，一鍵匯入 Flighty 飛行紀錄，並與朋友離線交換旅行名片，將於 iOS 及 Android 原生 App 提供。',
-  nativeWishlistNote: '規劃詳細行程日期、預估天數、地點、目的與備註，並透過旅行名片與朋友離線分享願望清單，將於 iOS 及 Android 原生 App 提供。',
+  nativeOverviewNote:
+    '自訂編輯護照的各國入境政策、隨時還原預設資料，以及快捷滑動操作與完整原生離線地圖體驗，將於 iOS 及 Android 原生 App 提供。',
+  nativeVisaNote:
+    '簽證相片與 PDF 附件的系統級離線加密保存及離線預覽，將於 iOS 及 Android 原生 App 提供。',
+  nativeBeenNote:
+    '記錄單國多次到訪的詳細日期、停留天數、地點與備註，一鍵匯入 Flighty 飛行紀錄，並與朋友離線交換旅行名片，將於 iOS 及 Android 原生 App 提供。',
+  nativeWishlistNote:
+    '規劃詳細行程日期、預估天數、地點、目的與備註，並透過旅行名片與朋友離線分享願望清單，將於 iOS 及 Android 原生 App 提供。',
+  undo: '復原',
+  visaDeleted: '已刪除簽證',
+  visitsRemoved: '已移除到訪紀錄',
+  wishlistRemoved: '已從願望清單移除',
+  addedDuplicateVisit: '已新增一筆到訪紀錄',
   travelsBeen: '足跡',
   travelsWishlist: '願望清單',
   whereIveBeen: '我去過的地方',
@@ -532,18 +544,12 @@ const zhHant: TranslationDict = {
   close: '關閉',
   firstTrip: '首次旅程',
   latestTrip: '最近旅程',
-  sharePassport: '分享旅行護照圖',
-  markCountriesBtn: '批次標記國家',
   addWishlistBtn: '加入願望清單',
-  markAsVisited: '已到訪！',
   noVisitsYet: '尚未記錄任何國家或地區',
   noVisitsDesc: '點一下「記錄到訪」新增您去過的國家或地區。',
   noWishlistYet: '願望清單目前是空的',
   noWishlistDesc: '點一下「加入願望清單」，收藏下一個夢想目的地。',
-  done: '完成',
   remove: '移除',
-  pickerBeenTitle: '記錄到訪',
-  pickerWishlistTitle: '加入願望清單',
   passportModalTitle: '旅行護照',
   layoutCard: '卡片',
   layoutStory: '限時動態 (9:16)',
@@ -558,8 +564,10 @@ const zhHant: TranslationDict = {
   showHandle: '顯示 @wherecanigo_app',
   shareBtn: '分享',
   downloadBtn: '下載 PNG',
+  downloadPng: 'PNG',
   copyBtn: '複製圖片',
   copiedToast: '已複製到剪貼簿！',
+  clipboardFallbackDownload: '無法使用剪貼簿，已改為下載 PNG。',
   trackedWith: '由 跟住去邊度？記錄',
   diceRoll: '隨機目的地',
   diceFilterTitle: '骰子選項',
@@ -582,7 +590,6 @@ const zhHant: TranslationDict = {
   statusUpcoming: '未生效',
   moveToBeen: '移至足跡',
   visitedBefore: '曾經到訪',
-  selectCountry: '選擇國家或地區',
   settingsTitle: '設定',
   languageLabel: '語言',
   languageAuto: '跟隨系統',
@@ -604,10 +611,15 @@ const zhHant: TranslationDict = {
   importSuccess: '備份匯入成功！',
   exportSuccess: '已下載備份檔案。',
   backupInvalidError: '無法讀取備份檔，請確認為有效的 v1 JSON 備份。',
+  unsupportedPassportError:
+    '此備份使用的護照目前尚未於網頁版支援。網頁版支援：HKG、MAC、CHN、TWN。',
+  backupTooLargeError: '備份檔過大，無法匯入（上限 5 MB / 5,000 筆紀錄）。',
   pwaTipTitle: '避免資料遺失的小提示',
-  pwaTipBody: '在 iOS Safari 上請先「加入主畫面」，以免系統在 7 天後清除離線資料；亦建議定期匯出 JSON 備份。',
+  pwaTipBody:
+    '在 iOS Safari 上請先「加入主畫面」，以免系統在 7 天後清除離線資料；亦建議定期匯出 JSON 備份。',
   nativeAppTitle: 'iOS 與 Android 原生 App 完整體驗',
-  nativeAppBody: '網頁版專注於輕量快速查詢與分享。原生 App 上架後，只要匯入 JSON 備份即可無痛接續所有紀錄。',
+  nativeAppBody:
+    '網頁版專注於輕量快速查詢與分享。原生 App 上架後，只要匯入 JSON 備份即可無痛接續所有紀錄。',
   nativeAppFeatures: [
     '自訂編輯各國入境政策並隨時還原預設資料',
     '簽證相片與 PDF 附件的系統級離線加密保存',
@@ -616,12 +628,17 @@ const zhHant: TranslationDict = {
     '與朋友離線交換旅行名片',
   ],
   disclaimerTitle: '出發前須知',
-  disclaimerBody: '入境資料由人手維護，可能並非最新，僅供規劃參考。出發前請務必向目的地政府部門及航空公司確認最新規定。',
+  disclaimerBody:
+    '入境資料由人手維護，可能並非最新，僅供規劃參考。出發前請務必向目的地政府部門及航空公司確認最新規定。',
   dataUpdated: '內建入境政策最後更新於：{date}',
   creditsTitle: '鳴謝與資料來源',
-  creditsBody: '邊界資料：Natural Earth 1:10m（公有領域）。底圖：OpenFreeMap / CARTO。部分政策摘要整理自官方出入境機構與 Wikipedia（CC BY-SA 4.0）。',
+  creditsBody:
+    '邊界資料：Natural Earth 1:10m（公有領域）。底圖：OpenFreeMap / CARTO。部分政策摘要整理自官方出入境機構與 Wikipedia（CC BY-SA 4.0）。',
   globeView: '3D 地球',
   flatView: '平面地圖',
+  goToPassportCountry: '前往護照國家',
+  zoomIn: '放大',
+  zoomOut: '縮小',
   continents: {
     Africa: '非洲',
     Asia: '亞洲',
@@ -629,14 +646,6 @@ const zhHant: TranslationDict = {
     'North America': '北美洲',
     'South America': '南美洲',
     Oceania: '大洋洲',
-  },
-  purposes: {
-    leisure: '休閒',
-    business: '商務',
-    family: '探親',
-    transit: '過境',
-    study: '留學',
-    other: '其他',
   },
   categoryLabels: {
     visa_free: '免簽',
@@ -660,32 +669,32 @@ const zhHant: TranslationDict = {
 
 const zhHans: TranslationDict = {
   appTitle: '跟住去边度？',
-  appSubtitle: '一眼看清护照免签国家，点亮你的世界地图。',
   loading: '正在加载世界地图…',
+  reloadBtn: '重新加载',
+  initError: '无法加载应用数据，请检查网络连接后重试。',
+  retry: '重试',
+  loadErrorRetry: '无法加载数据，请稍后重试。',
+  storageSaveError: '无法将更改保存到浏览器存储空间。',
   choosePassport: '选择你的护照',
   choosePassportSubtitle: '立即查看可免签前往的国家与地区，之后可随时切换。',
-  passportHKG: '香港',
-  passportMAC: '澳门',
-  passportCHN: '中国',
-  passportTWN: '台湾',
   passportShort: '护照',
   continue: '开始探索世界',
   tabOverview: '概览',
   tabVisas: '我的签证',
   tabTravels: '旅程',
+  primaryNav: '主导航栏',
+  halfHeight: '半高显示',
+  collapsePanel: '收起面板',
+  expandPanel: '展开面板',
+  togglePanelHeight: '切换面板高度',
   catVisaFree: '免签',
   catVOA: '落地签',
   catETA: '电子旅行授权（eTA）',
   catMyVisa: '我的签证',
-  catRequired: '需要签证',
   totalAccessible: '可入境总数',
   entryFilter: '入境',
   continentFilter: '大洲',
   visitedFilter: '去过？',
-  addPersonalVisa: '添加个人签证',
-  issuingCountry: '签发国家',
-  visaDetails: '签证详情',
-  tapToEdit: '点击编辑',
   savedPersonalVisas: '已保存的个人签证',
   allTimeTravels: '所有旅程',
   countriesVisited: '个已到访国家或地区',
@@ -700,18 +709,18 @@ const zhHans: TranslationDict = {
   logAVisit: '记录到访',
   countriesHeading: '国家或地区',
   diceLongPressHint: '点击抽签 · 长按筛选',
-  diceFiltersLink: '随机目的地筛选',
+  diceCoachmarkText: '长按骰子按钮即可更改筛选选项。',
+  gotIt: '知道了',
   searchPlaceholder: '搜索国家或地区…',
+  clearSearch: '清除搜索',
   all: '全部',
   been: '已到访',
   notYet: '未到访',
   allContinents: '所有大洲',
   noMatchingCountries: '没有符合条件的国家',
   clearFilters: '清除筛选',
-  entryRequirement: '入境要求',
-  coveredByYourVisa: '已由你的个人签证覆盖',
-  duration: '停留期限',
-  notes: '备注',
+  notesLabel: '备注',
+  countryActions: '国家操作',
   markBeen: '记录到访',
   beenActive: '已到访',
   addWishlist: '心愿清单',
@@ -731,20 +740,26 @@ const zhHans: TranslationDict = {
   visaDuration: '每次停留期限',
   visaDurationPlaceholder: '如：90 天',
   visaExpiry: '到期日期',
-  visaEffective: '生效日期',
+  invalidExpiryDate: '请选择有效的到期日期。',
   visaNotes: '备注（可选）',
   visaSchengenToggle: '适用整个申根区',
   visaSchengenBadge: '申根区',
-  statusValid: '有效',
-  statusExpiringSoon: '即将到期',
   statusExpired: '已过期',
-  statusNotYetValid: '未生效',
   save: '保存',
   cancel: '取消',
-  nativeOverviewNote: '自定义编辑护照的各国入境政策、随时恢复默认数据，以及快捷滑动操作与完整原生离线地图体验，将在 iOS 及 Android 原生 App 提供。',
-  nativeVisaNote: '签证照片与 PDF 附件的系统级离线加密保存及离线预览，将在 iOS 及 Android 原生 App 提供。',
-  nativeBeenNote: '记录单国多次到访的详细日期、停留天数、地点与备注，一键导入 Flighty 飞行记录，并与朋友离线交换旅行名片，将在 iOS 及 Android 原生 App 提供。',
-  nativeWishlistNote: '规划详细行程日期、预估天数、地点、目的与备注，并通过旅行名片与朋友离线分享心愿清单，将在 iOS 及 Android 原生 App 提供。',
+  nativeOverviewNote:
+    '自定义编辑护照的各国入境政策、随时恢复默认数据，以及快捷滑动操作与完整原生离线地图体验，将在 iOS 及 Android 原生 App 提供。',
+  nativeVisaNote:
+    '签证照片与 PDF 附件的系统级离线加密保存及离线预览，将在 iOS 及 Android 原生 App 提供。',
+  nativeBeenNote:
+    '记录单国多次到访的详细日期、停留天数、地点与备注，一键导入 Flighty 飞行记录，并与朋友离线交换旅行名片，将在 iOS 及 Android 原生 App 提供。',
+  nativeWishlistNote:
+    '规划详细行程日期、预估天数、地点、目的与备注，并通过旅行名片与朋友离线分享心愿清单，将在 iOS 及 Android 原生 App 提供。',
+  undo: '撤销',
+  visaDeleted: '已删除签证',
+  visitsRemoved: '已移除到访记录',
+  wishlistRemoved: '已从心愿清单移除',
+  addedDuplicateVisit: '已添加一条到访记录',
   travelsBeen: '足迹',
   travelsWishlist: '心愿清单',
   whereIveBeen: '我去过的地方',
@@ -758,18 +773,12 @@ const zhHans: TranslationDict = {
   close: '关闭',
   firstTrip: '首次旅程',
   latestTrip: '最近旅程',
-  sharePassport: '分享旅行护照图',
-  markCountriesBtn: '批量标记国家',
   addWishlistBtn: '加入心愿清单',
-  markAsVisited: '已到访！',
   noVisitsYet: '尚未记录任何国家或地区',
   noVisitsDesc: '轻点“记录到访”添加您去过的国家或地区。',
   noWishlistYet: '心愿清单还是空的',
   noWishlistDesc: '轻点“加入心愿清单”，收藏下一个梦想目的地。',
-  done: '完成',
   remove: '移除',
-  pickerBeenTitle: '记录到访',
-  pickerWishlistTitle: '加入心愿清单',
   passportModalTitle: '旅行护照',
   layoutCard: '卡片',
   layoutStory: '快拍 (9:16)',
@@ -784,8 +793,10 @@ const zhHans: TranslationDict = {
   showHandle: '显示 @wherecanigo_app',
   shareBtn: '分享',
   downloadBtn: '下载 PNG',
+  downloadPng: 'PNG',
   copyBtn: '复制图片',
   copiedToast: '已复制到剪贴板！',
+  clipboardFallbackDownload: '无法使用剪贴板，已改为下载 PNG。',
   trackedWith: '使用 跟住去边度？记录',
   diceRoll: '随机目的地',
   diceFilterTitle: '骰子选项',
@@ -808,7 +819,6 @@ const zhHans: TranslationDict = {
   statusUpcoming: '未生效',
   moveToBeen: '移至足迹',
   visitedBefore: '曾经到访',
-  selectCountry: '选择国家或地区',
   settingsTitle: '设置',
   languageLabel: '语言',
   languageAuto: '跟随系统',
@@ -830,10 +840,15 @@ const zhHans: TranslationDict = {
   importSuccess: '备份导入成功！',
   exportSuccess: '已下载备份文件。',
   backupInvalidError: '无法读取备份文件，请确认为有效的 v1 JSON 备份。',
+  unsupportedPassportError:
+    '此备份使用的护照暂不支持网页版。网页版支持：HKG、MAC、CHN、TWN。',
+  backupTooLargeError: '备份文件过大，无法导入（上限 5 MB / 5,000 条记录）。',
   pwaTipTitle: '避免数据丢失的小提示',
-  pwaTipBody: '在 iOS Safari 上请先“添加到主屏幕”，以免系统在 7 天后清除离线数据；也建议定期导出 JSON 备份。',
+  pwaTipBody:
+    '在 iOS Safari 上请先“添加到主屏幕”，以免系统在 7 天后清除离线数据；也建议定期导出 JSON 备份。',
   nativeAppTitle: 'iOS 与 Android 原生 App 完整体验',
-  nativeAppBody: '网页版专注于轻量快速查询与分享。原生 App 上架后，只要导入 JSON 备份即可无缝衔接所有记录。',
+  nativeAppBody:
+    '网页版专注于轻量快速查询与分享。原生 App 上架后，只要导入 JSON 备份即可无缝衔接所有记录。',
   nativeAppFeatures: [
     '自定义编辑各国入境政策并随时恢复默认数据',
     '签证照片与 PDF 附件的系统级离线加密保存',
@@ -842,12 +857,17 @@ const zhHans: TranslationDict = {
     '与朋友离线交换旅行名片',
   ],
   disclaimerTitle: '出发前须知',
-  disclaimerBody: '入境信息由人工维护，可能并非最新，仅供规划参考。出发前请务必向目的地政府部门及航空公司确认最新规定。',
+  disclaimerBody:
+    '入境信息由人工维护，可能并非最新，仅供规划参考。出发前请务必向目的地政府部门及航空公司确认最新规定。',
   dataUpdated: '内置入境政策最后更新于：{date}',
   creditsTitle: '致谢与数据来源',
-  creditsBody: '边界数据：Natural Earth 1:10m（公有领域）。底图：OpenFreeMap / CARTO。部分政策摘要整理自官方出入境机构与 Wikipedia（CC BY-SA 4.0）。',
+  creditsBody:
+    '边界数据：Natural Earth 1:10m（公有领域）。底图：OpenFreeMap / CARTO。部分政策摘要整理自官方出入境机构与 Wikipedia（CC BY-SA 4.0）。',
   globeView: '3D 地球',
   flatView: '平面地图',
+  goToPassportCountry: '前往护照国家',
+  zoomIn: '放大',
+  zoomOut: '缩小',
   continents: {
     Africa: '非洲',
     Asia: '亚洲',
@@ -855,14 +875,6 @@ const zhHans: TranslationDict = {
     'North America': '北美洲',
     'South America': '南美洲',
     Oceania: '大洋洲',
-  },
-  purposes: {
-    leisure: '休闲',
-    business: '商务',
-    family: '探亲',
-    transit: '过境',
-    study: '学习',
-    other: '其他',
   },
   categoryLabels: {
     visa_free: '免签',

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -9,6 +9,8 @@ import {
   X,
 } from 'lucide-react';
 import {
+  BackupValidationError,
+  MAX_BACKUP_BYTES,
   applyBackupImport,
   exportBackupV1,
   parseAndValidateBackup,
@@ -16,6 +18,7 @@ import {
   type BackupParseResult,
 } from '../domain/backup';
 import {
+  PASSPORT_FLAGS,
   SUPPORTED_PASSPORT_CODES,
   todayLocalYmd,
   type LanguagePreference,
@@ -25,13 +28,7 @@ import {
 import { useAppStore } from '../store/useAppStore';
 import { useI18n } from '../i18n/useI18n';
 import { useAnimatedPresence } from '../hooks/useAnimatedPresence';
-
-const PASSPORT_FLAGS: Record<string, string> = {
-  HKG: '🇭🇰',
-  MAC: '🇲🇴',
-  CHN: '🇨🇳',
-  TWN: '🇹🇼',
-};
+import { useModalAccessibility } from '../hooks/useModalAccessibility';
 
 interface SettingsModalProps {
   open: boolean;
@@ -39,6 +36,7 @@ interface SettingsModalProps {
 
 export function SettingsModal({ open }: SettingsModalProps) {
   const { t } = useI18n();
+  const titleId = useId();
   const data = useAppStore((s) => s.data);
   const preferences = useAppStore((s) => s.preferences);
   const bundledUpdatedAt = useAppStore((s) => s.bundledUpdatedAt);
@@ -48,31 +46,37 @@ export function SettingsModal({ open }: SettingsModalProps) {
   const setShowSettings = useAppStore((s) => s.setShowSettings);
   const showToast = useAppStore((s) => s.showToast);
 
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const fileReadSessionRef = useRef(0);
   const [pendingImport, setPendingImport] = useState<BackupParseResult | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [switchingPassport, setSwitchingPassport] = useState(false);
+  const [restoring, setRestoring] = useState(false);
 
   const { mounted, visible } = useAnimatedPresence(open, 280);
+  const { backdropHandlers } = useModalAccessibility({
+    open,
+    onClose: () => setShowSettings(false),
+    containerRef: dialogRef,
+  });
 
   useEffect(() => {
+    fileReadSessionRef.current += 1;
     if (!open) {
       setPendingImport(null);
       setImportError(null);
-      return;
     }
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setShowSettings(false);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, setShowSettings]);
+  }, [open]);
 
   const handlePassportChange = async (code: string) => {
     if (code === data.passportCode || switchingPassport) return;
     setSwitchingPassport(true);
-    await setPassport(code, false);
-    setSwitchingPassport(false);
+    try {
+      await setPassport(code, false);
+    } finally {
+      setSwitchingPassport(false);
+    }
   };
 
   const handleExport = () => {
@@ -87,7 +91,7 @@ export function SettingsModal({ open }: SettingsModalProps) {
     document.body.appendChild(a);
     a.click();
     a.remove();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     showToast(t.exportSuccess);
   };
 
@@ -96,24 +100,52 @@ export function SettingsModal({ open }: SettingsModalProps) {
     e.target.value = '';
     if (!file) return;
     setImportError(null);
+
+    if (file.size > MAX_BACKUP_BYTES) {
+      setPendingImport(null);
+      setImportError(t.backupTooLargeError);
+      return;
+    }
+
+    const sessionId = ++fileReadSessionRef.current;
     try {
       const text = await file.text();
+      if (sessionId !== fileReadSessionRef.current) return;
       const parsed = parseAndValidateBackup(text);
       setPendingImport(parsed);
     } catch (err) {
+      if (sessionId !== fileReadSessionRef.current) return;
       setPendingImport(null);
-      setImportError(
-        err instanceof Error ? `${t.backupInvalidError} (${err.message})` : t.backupInvalidError,
-      );
+      if (err instanceof BackupValidationError) {
+        if (err.code === 'unsupported_passport') {
+          setImportError(t.unsupportedPassportError);
+        } else if (err.code === 'payload_too_large' || err.code === 'too_many_records') {
+          setImportError(t.backupTooLargeError);
+        } else {
+          setImportError(t.backupInvalidError);
+        }
+      } else {
+        setImportError(t.backupInvalidError);
+      }
     }
   };
 
   const confirmImport = async (mode: BackupImportMode) => {
-    if (!pendingImport) return;
-    const nextData = applyBackupImport(data, pendingImport.backup, mode);
-    await commitRestoredData(nextData);
-    setPendingImport(null);
-    showToast(t.importSuccess);
+    if (!pendingImport || restoring) return;
+    setRestoring(true);
+    setImportError(null);
+    try {
+      const nextData = applyBackupImport(data, pendingImport.backup, mode);
+      const ok = await commitRestoredData(nextData);
+      if (ok) {
+        setPendingImport(null);
+        showToast(t.importSuccess);
+      } else {
+        setImportError(t.storageSaveError);
+      }
+    } finally {
+      setRestoring(false);
+    }
   };
 
   const languageOptions: Array<{ value: LanguagePreference; label: string }> = [
@@ -142,27 +174,34 @@ export function SettingsModal({ open }: SettingsModalProps) {
       className={`fixed inset-0 z-50 flex items-end justify-center bg-black/55 backdrop-blur-sm transition-opacity duration-[260ms] ease-out sm:items-center sm:p-4 ${
         visible ? 'opacity-100' : 'pointer-events-none opacity-0'
       }`}
-      onClick={() => setShowSettings(false)}
+      {...backdropHandlers}
     >
       <div
-        className={`ios-sheet-surface flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-[28px] border border-[var(--wcig-border)] shadow-2xl transition-[opacity,transform] duration-[320ms] ease-[cubic-bezier(0.32,0.72,0,1)] will-change-transform sm:rounded-[28px] ${
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        className={`ios-sheet-surface flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-[28px] border border-[var(--wcig-border)] shadow-2xl transition-[opacity,transform] duration-[320ms] ease-[cubic-bezier(0.32,0.72,0,1)] will-change-transform focus:outline-none sm:rounded-[28px] ${
           visible ? 'translate-y-0 scale-100 opacity-100' : 'translate-y-7 scale-[0.97] opacity-0'
         }`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex shrink-0 items-center justify-between px-5 pt-4 pb-3">
-          <h2 className="text-[19px] font-bold text-[var(--wcig-text)]">{t.settingsTitle}</h2>
+          <h2 id={titleId} className="text-[19px] font-bold text-[var(--wcig-text)]">
+            {t.settingsTitle}
+          </h2>
           <button
             type="button"
             onClick={() => setShowSettings(false)}
             aria-label={t.close}
-            className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--wcig-card)] text-[var(--wcig-text-secondary)] hover:bg-[var(--wcig-card-hover)]"
+            className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--wcig-card)] text-[var(--wcig-text-secondary)] hover:bg-[var(--wcig-card-hover)]"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="panel-scroll min-h-0 flex-1 space-y-5 overflow-y-auto px-5 pb-[max(24px,env(safe-area-inset-bottom))]">
+        <div className="panel-scroll min-h-0 flex-1 space-y-5 overflow-y-auto px-5 pb-[calc(1.5rem+var(--wcig-sab))] sm:pb-6">
           {/* Passport selector (moved here per iOS design preference) */}
           <div>
             <h3 className="text-xs font-semibold tracking-wider text-[var(--wcig-text-secondary)] uppercase">
@@ -298,8 +337,9 @@ export function SettingsModal({ open }: SettingsModalProps) {
 
               <button
                 type="button"
+                disabled={restoring}
                 onClick={() => fileInputRef.current?.click()}
-                className="flex w-full items-center gap-3 rounded-2xl bg-[var(--wcig-card)] p-3.5 text-left transition hover:bg-[var(--wcig-card-hover)]"
+                className="flex w-full items-center gap-3 rounded-2xl bg-[var(--wcig-card)] p-3.5 text-left transition hover:bg-[var(--wcig-card-hover)] disabled:opacity-60"
               >
                 <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--wcig-ios-blue)]/12 text-[var(--wcig-ios-blue)]">
                   <Upload className="h-4 w-4" />
@@ -322,7 +362,10 @@ export function SettingsModal({ open }: SettingsModalProps) {
               />
 
               {importError && (
-                <div className="rounded-2xl bg-rose-500/12 px-3.5 py-2.5 text-xs text-rose-600 dark:text-rose-300">
+                <div
+                  role="alert"
+                  className="rounded-2xl bg-rose-500/12 px-3.5 py-2.5 text-xs text-rose-700 dark:text-rose-300"
+                >
                   {importError}
                 </div>
               )}
@@ -335,8 +378,9 @@ export function SettingsModal({ open }: SettingsModalProps) {
                     </span>
                     <button
                       type="button"
+                      disabled={restoring}
                       onClick={() => setPendingImport(null)}
-                      className="text-xs font-medium text-[var(--wcig-text-secondary)]"
+                      className="text-xs font-medium text-[var(--wcig-text-secondary)] disabled:opacity-50"
                     >
                       {t.cancel}
                     </button>
@@ -360,8 +404,9 @@ export function SettingsModal({ open }: SettingsModalProps) {
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                     <button
                       type="button"
+                      disabled={restoring}
                       onClick={() => void confirmImport('merge')}
-                      className="rounded-xl bg-[var(--wcig-ios-blue)] px-3 py-2 text-left text-white transition hover:brightness-95"
+                      className="rounded-xl bg-[var(--wcig-ios-blue)] px-3 py-2 text-left text-white transition hover:brightness-95 disabled:opacity-60"
                     >
                       <div className="text-xs font-bold">{t.importModeMerge}</div>
                       <div className="mt-0.5 text-[10px] text-white/85">
@@ -370,11 +415,12 @@ export function SettingsModal({ open }: SettingsModalProps) {
                     </button>
                     <button
                       type="button"
+                      disabled={restoring}
                       onClick={() => void confirmImport('replace')}
-                      className="rounded-xl bg-amber-500 px-3 py-2 text-left text-white transition hover:bg-amber-600"
+                      className="rounded-xl bg-amber-500 px-3 py-2 text-left text-slate-950 transition hover:bg-amber-400 disabled:opacity-60"
                     >
                       <div className="text-xs font-bold">{t.importModeReplace}</div>
-                      <div className="mt-0.5 text-[10px] text-white/85">
+                      <div className="mt-0.5 text-[10px] text-slate-950/80">
                         {t.importReplaceDesc}
                       </div>
                     </button>

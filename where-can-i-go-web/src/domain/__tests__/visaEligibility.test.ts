@@ -3,6 +3,7 @@ import {
   evaluateVisaEligibility,
   getVisaStatus,
   isAccessibleCategory,
+  isVisaValidOn,
 } from '../visaEligibility';
 import type { PersonalVisa } from '../types';
 
@@ -51,6 +52,16 @@ describe('evaluateVisaEligibility', () => {
       evaluateVisaEligibility('USA', 'visa_required', [expiresToday], '2026-12-24').category,
     ).toBe('my_visa');
 
+    const startsToday = makeVisa({
+      id: 'start-today',
+      countryCode: 'USA',
+      effectiveDate: '2026-12-24',
+      expiryDate: '2027-12-24',
+    });
+    expect(
+      evaluateVisaEligibility('USA', 'visa_required', [startsToday], '2026-12-24').category,
+    ).toBe('my_visa');
+
     const future = makeVisa({
       id: 'fut',
       countryCode: 'USA',
@@ -60,6 +71,31 @@ describe('evaluateVisaEligibility', () => {
     expect(
       evaluateVisaEligibility('USA', 'visa_required', [future], '2026-12-24').category,
     ).toBe('visa_required');
+  });
+
+  it('treats invalid or corrupt expiryDate as expired and not valid', () => {
+    const invalidDateVisa = makeVisa({ expiryDate: '2027-02-30' });
+    expect(isVisaValidOn(invalidDateVisa, '2026-12-24')).toBe(false);
+    expect(getVisaStatus(invalidDateVisa, '2026-12-24')).toBe('expired');
+
+    const emptyDateVisa = makeVisa({ expiryDate: '' });
+    expect(isVisaValidOn(emptyDateVisa, '2026-12-24')).toBe(false);
+    expect(getVisaStatus(emptyDateVisa, '2026-12-24')).toBe('expired');
+
+    const garbageDateVisa = makeVisa({ expiryDate: '9999-99-99' });
+    expect(isVisaValidOn(garbageDateVisa, '2026-12-24')).toBe(false);
+    expect(getVisaStatus(garbageDateVisa, '2026-12-24')).toBe('expired');
+    expect(
+      evaluateVisaEligibility('USA', 'visa_required', [garbageDateVisa], '2026-12-24')
+        .category,
+    ).toBe('visa_required');
+
+    const malformedEffectiveVisa = makeVisa({
+      effectiveDate: '2027-02-30',
+      expiryDate: '2028-06-01',
+    });
+    expect(isVisaValidOn(malformedEffectiveVisa, '2026-12-24')).toBe(false);
+    expect(getVisaStatus(malformedEffectiveVisa, '2026-12-24')).toBe('expired');
   });
 
   it('applies Schengen coverage and prefers direct issuer over Schengen visa', () => {
@@ -76,17 +112,14 @@ describe('evaluateVisaEligibility', () => {
       expiryDate: '2027-01-01',
     });
 
-    // Non-issuer Schengen country uses Schengen visa
     expect(
       evaluateVisaEligibility('ITA', 'visa_required', [schengen], '2026-12-24').sourceVisa?.id,
     ).toBe('sch');
 
-    // Non-Schengen country is not covered
     expect(
       evaluateVisaEligibility('GBR', 'visa_required', [schengen], '2026-12-24').category,
     ).toBe('visa_required');
 
-    // Direct visa wins even with earlier expiry date
     expect(
       evaluateVisaEligibility('DEU', 'visa_required', [schengen, directDeu], '2026-12-24')
         .sourceVisa?.id,

@@ -7,20 +7,39 @@ import {
   Plane,
   User,
 } from 'lucide-react';
-import type { AppTab, SheetDetent } from '../domain/types';
+import {
+  isSupportedPassportCode,
+  PASSPORT_FLAGS,
+  type AppTab,
+  type SheetDetent,
+} from '../domain/types';
 import { useAppStore } from '../store/useAppStore';
 import { useI18n } from '../i18n/useI18n';
-
-const PASSPORT_FLAGS: Record<string, string> = {
-  HKG: '🇭🇰',
-  MAC: '🇲🇴',
-  CHN: '🇨🇳',
-  TWN: '🇹🇼',
-};
+import { useIsDesktop } from '../hooks/useIsDesktop';
 
 const LOW_VISIBLE_HEIGHT = 104;
 const MEDIUM_VISIBLE_HEIGHT = 286;
 const BOTTOM_BLEED = 64;
+const DRAG_CLICK_THRESHOLD_PX = 6;
+const DICE_HINT_STORAGE_KEY = 'wcig_dice_hint_dismissed_v1';
+
+function readDiceHintDismissed(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    return window.localStorage.getItem(DICE_HINT_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeDiceHintDismissed(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(DICE_HINT_STORAGE_KEY, '1');
+  } catch {
+    // ignore storage quota / private mode failures
+  }
+}
 
 function readSafeAreaInsets(): { top: number; bottom: number; isStandaloneIOS: boolean } {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
@@ -57,7 +76,7 @@ function getSheetMetrics(
 export function getDesktopPanelHeight(detent: SheetDetent, vh: number): number {
   switch (detent) {
     case 'high':
-      return Math.max(480, vh - 32);
+      return Math.max(240, vh - 32);
     case 'medium':
       return Math.min(316, Math.max(280, Math.round(vh * 0.44)));
     case 'low':
@@ -81,11 +100,22 @@ export function AdaptivePanel({ children }: AdaptivePanelProps) {
   const rollDice = useAppStore((s) => s.rollDice);
   const diceFilters = useAppStore((s) => s.diceFilters);
   const showToast = useAppStore((s) => s.showToast);
+  const initialized = useAppStore((s) => s.initialized);
+  const needsPassportSelection = useAppStore((s) => s.needsPassportSelection);
+  const showSettings = useAppStore((s) => s.showSettings);
+  const showDiceFilters = useAppStore((s) => s.showDiceFilters);
+  const showTravelPassport = useAppStore((s) => s.showTravelPassport);
+  const visaModalCountryCode = useAppStore((s) => s.visaModalCountryCode);
+  const editingVisaId = useAppStore((s) => s.editingVisaId);
   const desktopDetent = useAppStore((s) => s.desktopDetent);
   const setDesktopDetent = useAppStore((s) => s.setDesktopDetent);
   const cycleDesktopDetent = useAppStore((s) => s.cycleDesktopDetent);
 
+  const isDesktop = useIsDesktop();
   const [diceSpinning, setDiceSpinning] = useState(false);
+  const [diceHintDismissed, setDiceHintDismissed] = useState<boolean>(() =>
+    readDiceHintDismissed(),
+  );
   const [viewportH, setViewportH] = useState(() =>
     typeof window !== 'undefined' ? window.innerHeight : 844,
   );
@@ -96,7 +126,10 @@ export function AdaptivePanel({ children }: AdaptivePanelProps) {
   const [desktopDragHeight, setDesktopDragHeight] = useState<number | null>(null);
 
   const longPressTimerRef = useRef<number | null>(null);
+  const diceSpinTimerRef = useRef<number | null>(null);
+  const resetGestureTimerRef = useRef<number | null>(null);
   const didLongPressRef = useRef(false);
+  const didMobileDragRef = useRef(false);
 
   const dragStateRef = useRef<{
     pointerId: number;
@@ -105,6 +138,8 @@ export function AdaptivePanel({ children }: AdaptivePanelProps) {
     lastY: number;
     lastTime: number;
     velocityY: number;
+    moved: boolean;
+    captured: boolean;
   } | null>(null);
 
   const desktopDragRef = useRef<{
@@ -114,7 +149,37 @@ export function AdaptivePanel({ children }: AdaptivePanelProps) {
     lastY: number;
     lastTime: number;
     velocityY: number;
+    moved: boolean;
+    captured: boolean;
   } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (longPressTimerRef.current !== null) {
+        window.clearTimeout(longPressTimerRef.current);
+        longPressTimerRef.current = null;
+      }
+      if (diceSpinTimerRef.current !== null) {
+        window.clearTimeout(diceSpinTimerRef.current);
+        diceSpinTimerRef.current = null;
+      }
+      if (resetGestureTimerRef.current !== null) {
+        window.clearTimeout(resetGestureTimerRef.current);
+        resetGestureTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const scheduleGestureFlagsReset = useCallback(() => {
+    if (resetGestureTimerRef.current !== null) {
+      window.clearTimeout(resetGestureTimerRef.current);
+    }
+    resetGestureTimerRef.current = window.setTimeout(() => {
+      didLongPressRef.current = false;
+      didMobileDragRef.current = false;
+      resetGestureTimerRef.current = null;
+    }, 0);
+  }, []);
 
   useEffect(() => {
     const syncViewport = () => {
@@ -130,10 +195,23 @@ export function AdaptivePanel({ children }: AdaptivePanelProps) {
     };
   }, []);
 
+  const dismissDiceHint = useCallback(() => {
+    setDiceHintDismissed(true);
+    writeDiceHintDismissed();
+  }, []);
+
   const hasDiceFilters =
     diceFilters.continents.length > 0 ||
     diceFilters.airlineIds.length > 0 ||
     diceFilters.includeAllCategories;
+
+  const anyModalOpen =
+    needsPassportSelection ||
+    showSettings ||
+    showDiceFilters ||
+    showTravelPassport ||
+    visaModalCountryCode !== null ||
+    editingVisaId !== null;
 
   const clearLongPress = () => {
     if (longPressTimerRef.current !== null) {
@@ -147,30 +225,45 @@ export function AdaptivePanel({ children }: AdaptivePanelProps) {
     clearLongPress();
     longPressTimerRef.current = window.setTimeout(() => {
       didLongPressRef.current = true;
+      dismissDiceHint();
       setShowDiceFilters(true);
     }, 450);
   };
 
-  const handleDiceRoll = () => {
+  const handleDicePointerEnd = () => {
+    clearLongPress();
     if (didLongPressRef.current) {
+      scheduleGestureFlagsReset();
+    }
+  };
+
+  const handleDiceRoll = (e: React.MouseEvent<HTMLButtonElement>) => {
+    if (e.detail !== 0 && didLongPressRef.current) {
       didLongPressRef.current = false;
       return;
     }
+    didLongPressRef.current = false;
+    if (diceSpinTimerRef.current !== null) {
+      window.clearTimeout(diceSpinTimerRef.current);
+    }
     setDiceSpinning(true);
-    window.setTimeout(() => setDiceSpinning(false), 550);
+    diceSpinTimerRef.current = window.setTimeout(() => {
+      setDiceSpinning(false);
+      diceSpinTimerRef.current = null;
+    }, 550);
     const pick = rollDice();
     if (!pick) {
       showToast(t.diceEmptyError);
       return;
     }
-    if (window.innerWidth < 768 && detent === 'high') {
+    if (!isDesktop && detent === 'high') {
       setDetent('medium');
     }
   };
 
   const handleTabSelect = (tab: AppTab) => {
     setActiveTab(tab);
-    if (window.innerWidth >= 768) {
+    if (isDesktop) {
       if (desktopDetent === 'low') setDesktopDetent('medium');
     } else if (detent === 'low') {
       setDetent('medium');
@@ -187,7 +280,7 @@ export function AdaptivePanel({ children }: AdaptivePanelProps) {
   const onPointerDownHandle = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       if (e.button !== 0 && e.pointerType === 'mouse') return;
-      (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
+      didMobileDragRef.current = false;
       const startTranslate = metrics[detent];
       dragStateRef.current = {
         pointerId: e.pointerId,
@@ -196,9 +289,9 @@ export function AdaptivePanel({ children }: AdaptivePanelProps) {
         lastY: e.clientY,
         lastTime: performance.now(),
         velocityY: 0,
+        moved: false,
+        captured: false,
       };
-      setDragging(true);
-      setDragOffsetY(startTranslate);
     },
     [detent, metrics],
   );
@@ -207,13 +300,30 @@ export function AdaptivePanel({ children }: AdaptivePanelProps) {
     (e: React.PointerEvent<HTMLDivElement>) => {
       const ds = dragStateRef.current;
       if (!ds || ds.pointerId !== e.pointerId) return;
+
+      const deltaFromStart = e.clientY - ds.startY;
+      if (!ds.moved) {
+        if (Math.abs(deltaFromStart) < DRAG_CLICK_THRESHOLD_PX) return;
+        ds.moved = true;
+        didMobileDragRef.current = true;
+        if (!ds.captured) {
+          try {
+            (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
+            ds.captured = true;
+          } catch {
+            // ignore if pointer capture is unavailable
+          }
+        }
+        setDragging(true);
+      }
+
       const now = performance.now();
       const dt = Math.max(8, now - ds.lastTime);
       ds.velocityY = (e.clientY - ds.lastY) / dt;
       ds.lastY = e.clientY;
       ds.lastTime = now;
 
-      const raw = ds.startTranslate + (e.clientY - ds.startY);
+      const raw = ds.startTranslate + deltaFromStart;
       // Subtle iOS rubber-band resistance beyond top (high) and bottom (low) bounds
       let next = raw;
       if (raw < 0) {
@@ -231,6 +341,12 @@ export function AdaptivePanel({ children }: AdaptivePanelProps) {
       const ds = dragStateRef.current;
       if (!ds || ds.pointerId !== e.pointerId) return;
       dragStateRef.current = null;
+
+      if (!ds.moved) {
+        setDragging(false);
+        setDragOffsetY(null);
+        return;
+      }
 
       const delta = e.clientY - ds.startY;
       const vy = ds.velocityY; // px/ms
@@ -261,8 +377,9 @@ export function AdaptivePanel({ children }: AdaptivePanelProps) {
       setDragging(false);
       setDragOffsetY(null);
       setDetent(next);
+      scheduleGestureFlagsReset();
     },
-    [detent, metrics, setDetent, viewportH],
+    [detent, metrics, scheduleGestureFlagsReset, setDetent, viewportH],
   );
 
   const tabs: Array<{ id: AppTab; label: string; icon: typeof Globe2 }> = [
@@ -271,53 +388,83 @@ export function AdaptivePanel({ children }: AdaptivePanelProps) {
     { id: 'travels', label: t.tabTravels, icon: Plane },
   ];
 
-  const headerContent = (
-    <div className="flex items-center justify-between gap-3">
+  const passportFlag = isSupportedPassportCode(passportCode)
+    ? PASSPORT_FLAGS[passportCode]
+    : '🛂';
+
+  const renderHeaderContent = (showCoachmark: boolean) => (
+    <div className="flex items-center justify-between gap-2.5">
       <div className="min-w-0">
-        <h1 className="truncate text-[23px] font-bold tracking-tight text-[var(--wcig-text)] leading-tight">
+        <h1 className="truncate text-[21px] font-bold tracking-tight text-[var(--wcig-text)] leading-tight sm:text-[22px]">
           {t.appTitle}
         </h1>
-        <div className="mt-0.5 inline-flex items-center gap-1.5 text-left text-[13px] font-medium text-[var(--wcig-text-secondary)]">
-          <span className="text-[14px] leading-none">
-            {PASSPORT_FLAGS[passportCode] ?? '🛂'}
-          </span>
+        <div className="mt-0.5 inline-flex max-w-full items-center gap-1.5 text-left text-[13px] font-medium text-[var(--wcig-text-secondary)]">
+          <span className="shrink-0 text-[14px] leading-none">{passportFlag}</span>
           <span className="truncate">
             {t.passportLabels[passportCode] ?? passportCode} {t.passportShort}
           </span>
         </div>
       </div>
 
-      <div className="flex shrink-0 items-center gap-2.5" onPointerDown={(e) => e.stopPropagation()}>
-        <button
-          type="button"
-          onClick={handleDiceRoll}
-          onPointerDown={handleDicePointerDown}
-          onPointerUp={clearLongPress}
-          onPointerLeave={clearLongPress}
-          onPointerCancel={clearLongPress}
-          onContextMenu={(e) => {
-            e.preventDefault();
-            clearLongPress();
-            setShowDiceFilters(true);
-          }}
-          title={t.diceLongPressHint}
-          aria-label={t.diceRoll}
-          className="ios-liquid-glass relative flex h-12 w-12 items-center justify-center rounded-full text-[var(--wcig-text)] transition hover:scale-[1.03] active:scale-95"
-        >
-          <Dices className={`h-[20px] w-[20px] ${diceSpinning ? 'animate-dice' : ''}`} />
-          {hasDiceFilters && (
-            <span className="absolute top-1.5 right-1.5 h-2.5 w-2.5 rounded-full bg-[var(--wcig-ios-blue)] ring-2 ring-[var(--wcig-surface-solid)]" />
+      <div className="flex shrink-0 items-center gap-2" onPointerDown={(e) => e.stopPropagation()}>
+        <div className="relative">
+          <button
+            type="button"
+            onClick={handleDiceRoll}
+            onPointerDown={handleDicePointerDown}
+            onPointerUp={handleDicePointerEnd}
+            onPointerLeave={handleDicePointerEnd}
+            onPointerCancel={handleDicePointerEnd}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              didLongPressRef.current = true;
+              clearLongPress();
+              scheduleGestureFlagsReset();
+              dismissDiceHint();
+              setShowDiceFilters(true);
+            }}
+            title={t.diceLongPressHint}
+            aria-label={t.diceRoll}
+            className="ios-liquid-glass relative flex h-11 w-11 items-center justify-center rounded-full text-[var(--wcig-text)] transition hover:scale-[1.03] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--wcig-ios-blue)] active:scale-95"
+          >
+            <Dices className={`h-[19px] w-[19px] ${diceSpinning ? 'animate-dice' : ''}`} />
+            {hasDiceFilters && (
+              <span className="absolute top-1.5 right-1.5 h-2.5 w-2.5 rounded-full bg-[var(--wcig-ios-blue)] ring-2 ring-[var(--wcig-surface-solid)]" />
+            )}
+          </button>
+
+          {showCoachmark && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="absolute top-full right-[-2.75rem] z-50 mt-2.5 w-56 rounded-2xl border border-white/15 bg-slate-900/95 px-3.5 py-2.5 text-left text-xs text-white shadow-xl backdrop-blur-md dark:border-black/10 dark:bg-white/95 dark:text-slate-900"
+            >
+              <span
+                aria-hidden="true"
+                className="absolute -top-1.5 right-[3.75rem] h-3 w-3 rotate-45 border-t border-l border-white/15 bg-slate-900/95 dark:border-black/10 dark:bg-white/95"
+              />
+              <p className="leading-snug font-medium">{t.diceCoachmarkText}</p>
+              <div className="mt-2 flex justify-end">
+                <button
+                  type="button"
+                  onClick={dismissDiceHint}
+                  className="rounded-full bg-[var(--wcig-ios-blue)] px-3 py-1 text-[11px] font-semibold text-white transition hover:brightness-110 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/70 active:scale-95"
+                >
+                  {t.gotIt}
+                </button>
+              </div>
+            </div>
           )}
-        </button>
+        </div>
 
         <button
           type="button"
           onClick={() => setShowSettings(true)}
           title={t.settingsTitle}
           aria-label={t.settingsTitle}
-          className="ios-liquid-glass flex h-12 w-12 items-center justify-center rounded-full text-[var(--wcig-text)] transition hover:scale-[1.03] active:scale-95"
+          className="ios-liquid-glass flex h-11 w-11 items-center justify-center rounded-full text-[var(--wcig-text)] transition hover:scale-[1.03] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--wcig-ios-blue)] active:scale-95"
         >
-          <User className="h-[20px] w-[20px]" />
+          <User className="h-[19px] w-[19px]" />
         </button>
       </div>
     </div>
@@ -330,7 +477,8 @@ export function AdaptivePanel({ children }: AdaptivePanelProps) {
 
   const floatingTabBar = (
     <nav
-      aria-label="Primary navigation"
+      aria-label={t.primaryNav}
+      role="tablist"
       className="ios-liquid-glass relative flex w-[280px] select-none items-center rounded-full p-1.5"
     >
       {/* Smooth sliding iOS Liquid Glass selection pill */}
@@ -351,8 +499,10 @@ export function AdaptivePanel({ children }: AdaptivePanelProps) {
           <button
             key={id}
             type="button"
+            role="tab"
+            aria-selected={active}
             onClick={() => handleTabSelect(id)}
-            className="relative z-10 flex flex-1 flex-col items-center justify-center gap-0.5 rounded-full px-2 py-1.5 transition-[color,transform] duration-250 ease-[cubic-bezier(0.32,0.72,0,1)] active:scale-95"
+            className="relative z-10 flex flex-1 flex-col items-center justify-center gap-0.5 rounded-full px-2 py-1.5 transition-[color,transform] duration-250 ease-[cubic-bezier(0.32,0.72,0,1)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--wcig-ios-blue)] active:scale-95"
             style={{
               color: active ? 'var(--wcig-ios-blue)' : 'var(--wcig-text)',
             }}
@@ -376,7 +526,6 @@ export function AdaptivePanel({ children }: AdaptivePanelProps) {
   const onDesktopPointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       if (e.button !== 0 && e.pointerType === 'mouse') return;
-      (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
       const startHeight = getDesktopPanelHeight(desktopDetent, viewportH);
       desktopDragRef.current = {
         pointerId: e.pointerId,
@@ -385,9 +534,9 @@ export function AdaptivePanel({ children }: AdaptivePanelProps) {
         lastY: e.clientY,
         lastTime: performance.now(),
         velocityY: 0,
+        moved: false,
+        captured: false,
       };
-      setDesktopDragging(true);
-      setDesktopDragHeight(startHeight);
     },
     [desktopDetent, viewportH],
   );
@@ -396,6 +545,22 @@ export function AdaptivePanel({ children }: AdaptivePanelProps) {
     (e: React.PointerEvent<HTMLDivElement>) => {
       const ds = desktopDragRef.current;
       if (!ds || ds.pointerId !== e.pointerId) return;
+
+      const deltaFromStart = e.clientY - ds.startY;
+      if (!ds.moved) {
+        if (Math.abs(deltaFromStart) < DRAG_CLICK_THRESHOLD_PX) return;
+        ds.moved = true;
+        if (!ds.captured) {
+          try {
+            (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
+            ds.captured = true;
+          } catch {
+            // ignore if pointer capture is unavailable
+          }
+        }
+        setDesktopDragging(true);
+      }
+
       const now = performance.now();
       const dt = Math.max(8, now - ds.lastTime);
       ds.velocityY = (e.clientY - ds.lastY) / dt;
@@ -404,7 +569,7 @@ export function AdaptivePanel({ children }: AdaptivePanelProps) {
 
       const minH = getDesktopPanelHeight('low', viewportH);
       const maxH = getDesktopPanelHeight('high', viewportH);
-      const raw = ds.startHeight - (e.clientY - ds.startY);
+      const raw = ds.startHeight - deltaFromStart;
       let next = raw;
       if (raw < minH) {
         next = minH - (minH - raw) * 0.22;
@@ -421,6 +586,12 @@ export function AdaptivePanel({ children }: AdaptivePanelProps) {
       const ds = desktopDragRef.current;
       if (!ds || ds.pointerId !== e.pointerId) return;
       desktopDragRef.current = null;
+
+      if (!ds.moved) {
+        setDesktopDragging(false);
+        setDesktopDragHeight(null);
+        return;
+      }
 
       const delta = e.clientY - ds.startY; // positive = dragged down (shrink)
       const vy = ds.velocityY;
@@ -459,13 +630,16 @@ export function AdaptivePanel({ children }: AdaptivePanelProps) {
   const desktopHeight =
     desktopDragHeight ?? getDesktopPanelHeight(desktopDetent, viewportH);
   const desktopIsLow = desktopDetent === 'low' && !desktopDragging;
-  const desktopIsMedium = desktopDetent === 'medium' && !desktopDragging;
+  const mobileIsLow = detent === 'low' && !dragging;
+  const canShowDiceCoachmark = initialized && !diceHintDismissed && !anyModalOpen;
+  const showDesktopCoachmark = canShowDiceCoachmark && isDesktop && !desktopIsLow;
+  const showMobileCoachmark = canShowDiceCoachmark && !isDesktop && !mobileIsLow;
   const desktopNextLabel =
     desktopDetent === 'high'
-      ? 'Half height'
+      ? t.halfHeight
       : desktopDetent === 'medium'
-        ? 'Collapse panel'
-        : 'Expand panel';
+        ? t.collapsePanel
+        : t.expandPanel;
 
   return (
     <>
@@ -484,9 +658,7 @@ export function AdaptivePanel({ children }: AdaptivePanelProps) {
         }}
       >
         <div
-          className={`shrink-0 touch-none select-none cursor-grab active:cursor-grabbing px-5 ${
-            desktopIsLow ? 'pt-2 pb-3' : 'pt-2 pb-3'
-          }`}
+          className="shrink-0 touch-none select-none cursor-grab active:cursor-grabbing px-5 pt-2 pb-3"
           onPointerDown={onDesktopPointerDown}
           onPointerMove={onDesktopPointerMove}
           onPointerUp={onDesktopPointerUp}
@@ -494,14 +666,14 @@ export function AdaptivePanel({ children }: AdaptivePanelProps) {
         >
           <div className="mx-auto mb-2 h-[4.5px] w-9 rounded-full bg-black/18 dark:bg-white/22" />
           <div className="flex items-center gap-2">
-            <div className="min-w-0 flex-1">{headerContent}</div>
+            <div className="min-w-0 flex-1">{renderHeaderContent(showDesktopCoachmark)}</div>
             <button
               type="button"
               onPointerDown={(e) => e.stopPropagation()}
               onClick={cycleDesktopDetent}
               aria-label={desktopNextLabel}
               title={desktopNextLabel}
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--wcig-card)] text-[var(--wcig-text-secondary)] transition hover:bg-[var(--wcig-card-hover)] hover:text-[var(--wcig-text)] active:scale-95"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--wcig-card)] text-[var(--wcig-text-secondary)] transition hover:bg-[var(--wcig-card-hover)] hover:text-[var(--wcig-text)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--wcig-ios-blue)] active:scale-95"
             >
               <ChevronDown
                 className="h-4 w-4 transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]"
@@ -517,11 +689,10 @@ export function AdaptivePanel({ children }: AdaptivePanelProps) {
           className={`panel-scroll min-h-0 flex-1 px-4 pb-24 transition-opacity duration-250 ${
             desktopIsLow
               ? 'pointer-events-none overflow-hidden opacity-0'
-              : desktopIsMedium
-                ? 'overflow-hidden opacity-100'
-                : 'overflow-y-auto opacity-100'
+              : 'overflow-y-auto opacity-100'
           }`}
           aria-hidden={desktopIsLow}
+          inert={desktopIsLow}
         >
           {children}
         </div>
@@ -531,6 +702,8 @@ export function AdaptivePanel({ children }: AdaptivePanelProps) {
           className={`pointer-events-none absolute right-0 bottom-0 left-0 flex justify-center bg-gradient-to-t from-[var(--wcig-surface-solid)] via-[var(--wcig-surface-solid)]/80 to-transparent pt-6 pb-4 transition-opacity duration-200 ${
             desktopIsLow ? 'opacity-0' : 'opacity-100'
           }`}
+          aria-hidden={desktopIsLow}
+          inert={desktopIsLow}
         >
           <div className={desktopIsLow ? 'pointer-events-none' : 'pointer-events-auto'}>
             {floatingTabBar}
@@ -562,31 +735,40 @@ export function AdaptivePanel({ children }: AdaptivePanelProps) {
         >
           <button
             type="button"
-            aria-label="Toggle panel height"
-            onClick={() => setDetent(detent === 'high' ? 'medium' : detent === 'low' ? 'medium' : 'high')}
-            className="mx-auto mb-2.5 flex w-20 items-center justify-center py-1"
+            aria-label={t.togglePanelHeight}
+            onClick={(e) => {
+              if (e.detail !== 0 && didMobileDragRef.current) {
+                didMobileDragRef.current = false;
+                return;
+              }
+              didMobileDragRef.current = false;
+              setDetent(detent === 'high' ? 'medium' : detent === 'low' ? 'medium' : 'high');
+            }}
+            className="mx-auto mb-2.5 flex w-20 items-center justify-center rounded-full py-1.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--wcig-ios-blue)]"
           >
             <span className="h-[5px] w-10 rounded-full bg-black/20 dark:bg-white/25" />
           </button>
           <div
             className={`transition-opacity duration-200 ${
-              detent === 'low' ? 'pointer-events-none h-0 overflow-hidden opacity-0' : 'opacity-100'
+              mobileIsLow ? 'pointer-events-none h-0 overflow-hidden opacity-0' : 'opacity-100'
             }`}
+            aria-hidden={mobileIsLow}
+            inert={mobileIsLow}
           >
-            {headerContent}
+            {renderHeaderContent(showMobileCoachmark)}
           </div>
         </div>
 
         {/* Scrollable Content */}
         <div
           className={`panel-scroll min-h-0 flex-1 px-4 pt-1 transition-opacity duration-200 ${
-            detent === 'low'
+            mobileIsLow
               ? 'pointer-events-none overflow-hidden opacity-0'
-              : detent === 'medium'
-                ? 'overflow-hidden opacity-100'
-                : 'overflow-y-auto opacity-100'
+              : 'overflow-y-auto opacity-100'
           }`}
           style={{ paddingBottom: `${Math.max(112, safeInsets.bottom + 96)}px` }}
+          aria-hidden={mobileIsLow}
+          inert={mobileIsLow}
         >
           {children}
         </div>

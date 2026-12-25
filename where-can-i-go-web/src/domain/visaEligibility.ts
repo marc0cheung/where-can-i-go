@@ -1,6 +1,7 @@
 import {
   SCHENGEN_COUNTRY_CODES,
   diffDaysYmd,
+  isValidYmd,
   todayLocalYmd,
   type PersonalVisa,
   type VisaCategory,
@@ -21,8 +22,11 @@ export function visaCoversCountry(visa: PersonalVisa, countryCode: string): bool
 }
 
 export function isVisaValidOn(visa: PersonalVisa, dayYmd: string): boolean {
+  if (!isValidYmd(visa.expiryDate) || !isValidYmd(dayYmd)) return false;
   if (visa.expiryDate < dayYmd) return false;
-  if (visa.effectiveDate && visa.effectiveDate > dayYmd) return false;
+  if (visa.effectiveDate) {
+    if (!isValidYmd(visa.effectiveDate) || visa.effectiveDate > dayYmd) return false;
+  }
   return true;
 }
 
@@ -32,9 +36,14 @@ export function getVisaStatus(
   visa: PersonalVisa,
   todayYmd: string = todayLocalYmd(),
 ): VisaValidityStatus {
+  if (!isValidYmd(visa.expiryDate) || !isValidYmd(todayYmd)) return 'expired';
   if (visa.expiryDate < todayYmd) return 'expired';
-  if (visa.effectiveDate && visa.effectiveDate > todayYmd) return 'not_yet_valid';
+  if (visa.effectiveDate) {
+    if (!isValidYmd(visa.effectiveDate)) return 'expired';
+    if (visa.effectiveDate > todayYmd) return 'not_yet_valid';
+  }
   const daysLeft = diffDaysYmd(todayYmd, visa.expiryDate);
+  if (!Number.isFinite(daysLeft)) return 'expired';
   if (daysLeft <= 30) return 'expiring_soon';
   return 'valid';
 }

@@ -4,6 +4,7 @@ import { getVisaStatus, type VisaValidityStatus } from '../domain/visaEligibilit
 import { SCHENGEN_COUNTRY_CODES, todayLocalYmd } from '../domain/types';
 import { useAppStore } from '../store/useAppStore';
 import { useI18n } from '../i18n/useI18n';
+import { useIsDesktop } from '../hooks/useIsDesktop';
 import { NativeAppCallout } from './NativeAppCallout';
 
 const STATUS_RANK: Record<VisaValidityStatus, number> = {
@@ -23,6 +24,9 @@ export function MyVisasTab() {
   const openEditVisaModal = useAppStore((s) => s.openEditVisaModal);
   const deletePersonalVisa = useAppStore((s) => s.deletePersonalVisa);
   const selectCountry = useAppStore((s) => s.selectCountry);
+  const sheetDetent = useAppStore((s) => s.sheetDetent);
+  const setSheetDetent = useAppStore((s) => s.setSheetDetent);
+  const isDesktop = useIsDesktop();
 
   const today = todayLocalYmd();
 
@@ -215,22 +219,30 @@ export function MyVisasTab() {
                 <div className="flex items-start justify-between gap-2">
                   <button
                     type="button"
-                    onClick={() => selectCountry(code, { fly: true, durationMs: 900 })}
+                    onClick={() => {
+                      selectCountry(code, { fly: true, durationMs: 900 });
+                      if (!isDesktop && sheetDetent === 'high') setSheetDetent('medium');
+                    }}
                     className="min-w-0 flex-1 text-left"
                   >
                     <div className="flex items-center gap-2">
-                      <span className="text-xl leading-none">{country?.flag ?? '🛂'}</span>
+                      <span className="shrink-0 text-xl leading-none">{country?.flag ?? '🛂'}</span>
                       <span className="truncate text-[16px] font-bold text-[var(--wcig-text)]">
                         {country ? countryName(country) : code}
                       </span>
                     </div>
-                    <div className="mt-1 text-[13.5px] font-medium text-[var(--wcig-text)]">
+                    <div className="mt-1 truncate text-[13.5px] font-medium text-[var(--wcig-text)]">
                       {visa.visaType || t.catMyVisa}
                       {visa.duration ? ` · ${visa.duration}` : ''}
                     </div>
-                    <div className="mt-0.5 text-[12px] text-[var(--wcig-text-secondary)]">
+                    <div className="mt-0.5 truncate text-[12px] text-[var(--wcig-text-secondary)]">
                       {t.visaExpiry}: {formatDate(visa.expiryDate)}
                     </div>
+                    {visa.notes && (
+                      <p className="mt-1.5 line-clamp-2 break-words text-[12px] leading-relaxed text-[var(--wcig-text-secondary)]">
+                        {visa.notes}
+                      </p>
+                    )}
                   </button>
 
                   <div className="flex shrink-0 items-center gap-1">
@@ -238,17 +250,17 @@ export function MyVisasTab() {
                       type="button"
                       onClick={() => openEditVisaModal(visa.id)}
                       aria-label={t.editVisa}
-                      className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--wcig-text-secondary)] hover:bg-black/8 hover:text-[var(--wcig-text)] dark:hover:bg-white/10"
+                      className="flex h-9 w-9 items-center justify-center rounded-full text-[var(--wcig-text-secondary)] hover:bg-black/8 hover:text-[var(--wcig-text)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--wcig-ios-blue)] dark:hover:bg-white/10"
                     >
-                      <Pencil className="h-3.5 w-3.5" />
+                      <Pencil className="h-4 w-4" />
                     </button>
                     <button
                       type="button"
                       onClick={() => deletePersonalVisa(visa.id)}
                       aria-label={t.deleteVisa}
-                      className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--wcig-text-secondary)] hover:bg-rose-500/15 hover:text-rose-500"
+                      className="flex h-9 w-9 items-center justify-center rounded-full text-[var(--wcig-text-secondary)] hover:bg-rose-500/15 hover:text-rose-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--wcig-ios-blue)]"
                     >
-                      <Trash2 className="h-3.5 w-3.5" />
+                      <Trash2 className="h-4 w-4" />
                     </button>
                   </div>
                 </div>
