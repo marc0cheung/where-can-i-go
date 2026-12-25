@@ -10,7 +10,7 @@ struct whereCanIGoApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
-                .background(HingeObserver())
+                .observeFoldedDuoHardware()
                 .environment(appState)
                 .environment(profileStore)
                 .environment(friendStore)

@@ -89,7 +89,10 @@ struct ContentView: View {
         }
     }
 
-    private func sheetHeader(dicePreview: PanelState = .low) -> some View {
+    private func sheetHeader(
+        dicePreview: PanelState = .low,
+        profilePopoverArrowEdge: Edge = .top
+    ) -> some View {
         SheetHeader(
             onDiceRoll: {
                 if isRegularWidth {
@@ -101,7 +104,8 @@ struct ContentView: View {
             selectedDiceContinents: $selectedDiceContinents,
             selectedDiceAirlines: $selectedDiceAirlines,
             diceIncludesAllEntryRequirements: $diceIncludesAllEntryRequirements,
-            isFloatingPanel: false
+            isFloatingPanel: false,
+            profilePopoverArrowEdge: profilePopoverArrowEdge
         )
     }
 
@@ -604,7 +608,10 @@ struct ContentView: View {
                         panelState = PanelState.nextState(from: panelState, for: direction)
                     }
                 ) {
-                    sheetHeader(dicePreview: .low)
+                    sheetHeader(
+                        dicePreview: .low,
+                        profilePopoverArrowEdge: panelState == .low ? .bottom : .top
+                    )
                         .environment(appState)
                         .environment(profileStore)
                         .environment(friendStore)
@@ -637,16 +644,17 @@ struct ContentView: View {
             .padding(.leading, PanelState.foldedDuoCardLeadingInset)
             .padding(.bottom, PanelState.foldedDuoCardBottomInset)
 
-            VStack(alignment: .center, spacing: PanelState.foldedDuoRailSpacing) {
-                if showsHome {
-                    homeButton
-                        .transition(.opacity)
-                }
-                FoldedDuoVerticalTabBar(tabs: panelTabItems, selection: $selectedTab)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-            .padding(.trailing, PanelState.foldedDuoRailTrailingInset)
-            .padding(.bottom, PanelState.foldedDuoRailBottomInset)
+            FoldedDuoNativeVerticalBar(
+                tabs: panelTabItems,
+                selection: selectedTab,
+                showsHome: showsHome,
+                canGoToPassportCountry: canGoToPassportCountry,
+                onSelect: { tab in
+                    selectedTab = tab
+                },
+                onHomeTap: goToPassportCountry
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .sheet(item: $wishlistCountry) { country in
             CountryPlansSheet(country: country)

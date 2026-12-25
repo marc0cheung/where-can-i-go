@@ -326,7 +326,7 @@ struct OverviewTab: View {
             }
             .fixedSize()
 
-            HStack(spacing: 4) {
+            HStack(spacing: 3) {
                 Image(systemName: systemImage)
                     .fixedSize()
                 Text(title)
@@ -338,6 +338,9 @@ struct OverviewTab: View {
                         .fixedSize()
                         .transition(.identity)
                 }
+                Image(systemName: "chevron.down")
+                    .font(.caption2)
+                    .fixedSize()
             }
         }
         .transaction { $0.animation = nil }

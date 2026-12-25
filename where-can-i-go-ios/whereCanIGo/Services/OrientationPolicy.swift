@@ -48,14 +48,9 @@ final class OrientationCoordinator {
         }
     }
 
-    func updateVerticalBarEdge(from traitCollection: UITraitCollection) {
-        if #available(iOS 27.1, *) {
-            let active = traitCollection.userInterfaceIdiom == .phone
-                && traitCollection.horizontalSizeClass == .compact
-                && traitCollection.verticalBarEdge != .unspecified
-            guard active != hasVerticalBarEdge else { return }
-            hasVerticalBarEdge = active
-        }
+    func updateVerticalBarEdge(isActive: Bool) {
+        guard isActive != hasVerticalBarEdge else { return }
+        hasVerticalBarEdge = isActive
     }
 
     func supportedOrientations(for windowScene: UIWindowScene) -> UIInterfaceOrientationMask {
@@ -71,6 +66,16 @@ final class OrientationCoordinator {
         }
         let idiom = window?.traitCollection.userInterfaceIdiom ?? UIDevice.current.userInterfaceIdiom
         return OrientationPolicy.supportedOrientations(for: idiom)
+    }
+
+    @available(iOS 27.1, *)
+    func updateHinge(isClosed: Bool) {
+        if isClosed != isHingeClosed {
+            isHingeClosed = isClosed
+        }
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+            updateHinge(isClosed: isClosed, in: scene)
+        }
     }
 
     @available(iOS 27.1, *)
@@ -138,59 +143,52 @@ final class OrientationSceneDelegate: NSObject, UIWindowSceneDelegate {
     }
 }
 
-/// Reports hinge and vertical-bar trait updates to the shared coordinator
-/// without relying on `scene.delegate` casting (SwiftUI wraps the delegate internally).
-struct HingeObserver: UIViewRepresentable {
-    final class ObserverView: UIView {
-        override init(frame: CGRect) {
-            super.init(frame: frame)
-            registerForTraitChanges(
-                [UITraitHorizontalSizeClass.self, UITraitVerticalSizeClass.self]
-            ) { (self: ObserverView, _) in
-                self.syncVerticalBarEdge()
-            }
-        }
-
-        @available(*, unavailable)
-        required init?(coder: NSCoder) {
-            fatalError("init(coder:) has not been implemented")
-        }
-
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            syncVerticalBarEdge()
-            if let scene = window?.windowScene {
-                OrientationCoordinator.shared.enforceIfNeeded(for: scene)
-            }
-        }
-
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            syncVerticalBarEdge()
-        }
-
-        private func syncVerticalBarEdge() {
-            guard window != nil else { return }
-            let traits = traitCollection
-            Task { @MainActor in
-                OrientationCoordinator.shared.updateVerticalBarEdge(from: traits)
-            }
-        }
-    }
-
-    func makeUIView(context: Context) -> ObserverView {
-        let view = ObserverView()
-        view.isUserInteractionEnabled = false
+/// Pure SwiftUI hardware & vertical-bar observer using iOS 27.1 official APIs
+/// (`@Environment(\.toolbarVerticalEdge)` and `.onHingeChange`).
+private struct FoldedDuoHardwareObserver: ViewModifier {
+    func body(content: Content) -> some View {
         if #available(iOS 27.1, *) {
-            view.addInteraction(UIHingeInteraction { interaction, update in
-                // A nil hinge is a hierarchy change, not a fold or unfold event.
-                guard let hinge = update.hinge, hinge.status != .unknown,
-                      let scene = interaction.view?.window?.windowScene else { return }
-                OrientationCoordinator.shared.updateHinge(isClosed: hinge.status == .closed, in: scene)
-            })
+            content
+                .modifier(VerticalBarEdgeObserver())
+                .onHingeChange { _, newContext in
+                    guard let hinge = newContext.hinge else { return }
+                    OrientationCoordinator.shared.updateHinge(isClosed: hinge.status == .closed)
+                }
+                .onAppear {
+                    for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+                        OrientationCoordinator.shared.enforceIfNeeded(for: scene)
+                    }
+                }
+        } else {
+            content.onAppear {
+                for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+                    OrientationCoordinator.shared.enforceIfNeeded(for: scene)
+                }
+            }
         }
-        return view
+    }
+}
+
+@available(iOS 27.1, *)
+private struct VerticalBarEdgeObserver: ViewModifier {
+    @Environment(\.toolbarVerticalEdge) private var toolbarVerticalEdge
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    private func sync() {
+        let active = horizontalSizeClass == .compact && toolbarVerticalEdge != nil
+        OrientationCoordinator.shared.updateVerticalBarEdge(isActive: active)
     }
 
-    func updateUIView(_ uiView: ObserverView, context: Context) {}
+    func body(content: Content) -> some View {
+        content
+            .onAppear { sync() }
+            .onChange(of: toolbarVerticalEdge) { _, _ in sync() }
+            .onChange(of: horizontalSizeClass) { _, _ in sync() }
+    }
+}
+
+extension View {
+    func observeFoldedDuoHardware() -> some View {
+        modifier(FoldedDuoHardwareObserver())
+    }
 }

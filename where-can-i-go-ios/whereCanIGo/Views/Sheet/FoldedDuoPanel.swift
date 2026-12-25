@@ -708,67 +708,270 @@ final class FoldedDuoFloatingCardController<Header: View, Content: View>: UIView
     }
 }
 
-/// Native Liquid Glass vertical tab rail for Folded iPhone Duo.
-/// Placed directly inside the same `VStack(alignment: .center)` as `homeButton`
-/// so horizontal centers match to `0.00pt` by construction.
-struct FoldedDuoVerticalTabBar: View {
+/// Native `UITabBarController` + system vertical toolbar (`toolbarItems`)
+/// overlaid transparently on Folded iPhone Duo. Restores 100% native Liquid
+/// Glass refraction lens, drag scrubbing, and long-press label magnification
+/// without any private APIs or magic-number positioning for `homeButton`.
+struct FoldedDuoNativeVerticalBar: UIViewControllerRepresentable {
     let tabs: [PanelTab]
-    @Binding var selection: PanelTab
-    @Environment(\.colorScheme) private var colorScheme
-    @Namespace private var selectionNamespace
+    let selection: PanelTab
+    let showsHome: Bool
+    let canGoToPassportCountry: Bool
+    let onSelect: (PanelTab) -> Void
+    let onHomeTap: () -> Void
 
-    private let itemHeight: CGFloat = 50
-    private let verticalPadding: CGFloat = 6
-
-    var body: some View {
-        VStack(spacing: 0) {
-            ForEach(tabs, id: \.self) { tab in
-                let isSelected = selection == tab
-                Button {
-                    select(tab)
-                } label: {
-                    ZStack {
-                        if isSelected {
-                            Capsule()
-                                .fill(Color.primary.opacity(colorScheme == .dark ? 0.18 : 0.12))
-                                .frame(width: 44, height: itemHeight)
-                                .matchedGeometryEffect(id: "foldedTabSelection", in: selectionNamespace)
-                        }
-                        Image(systemName: tab.systemImage)
-                            .font(.system(size: 20, weight: .semibold))
-                            .foregroundStyle(isSelected ? Color.blue : Color.primary)
-                            .frame(width: PanelState.foldedDuoRailWidth, height: itemHeight)
-                            .contentShape(Rectangle())
-                    }
-                    .frame(width: PanelState.foldedDuoRailWidth, height: itemHeight)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(tab.localizedTitle)
-                .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
-            }
-        }
-        .padding(.vertical, verticalPadding)
-        .frame(width: PanelState.foldedDuoRailWidth)
-        .coordinateSpace(name: "foldedTabRail")
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 8, coordinateSpace: .named("foldedTabRail"))
-                .onChanged { value in
-                    let y = value.location.y - verticalPadding
-                    let index = Int(floor(y / itemHeight))
-                    guard tabs.indices.contains(index) else { return }
-                    let tab = tabs[index]
-                    if tab != selection {
-                        select(tab)
-                    }
-                }
+    func makeUIViewController(context: Context) -> FoldedDuoNativeVerticalBarController {
+        FoldedDuoNativeVerticalBarController(
+            tabs: tabs,
+            selection: selection,
+            showsHome: showsHome,
+            canGoToPassportCountry: canGoToPassportCountry,
+            onSelect: onSelect,
+            onHomeTap: onHomeTap
         )
-        .glassEffect(.regular.interactive(), in: .capsule)
-        .sensoryFeedback(.selection, trigger: selection)
     }
 
-    private func select(_ tab: PanelTab) {
-        withAnimation(.spring(duration: 0.3, bounce: 0.15)) {
-            selection = tab
+    func updateUIViewController(_ controller: FoldedDuoNativeVerticalBarController, context: Context) {
+        controller.update(
+            tabs: tabs,
+            selection: selection,
+            showsHome: showsHome,
+            canGoToPassportCountry: canGoToPassportCountry,
+            onSelect: onSelect,
+            onHomeTap: onHomeTap
+        )
+    }
+
+    static func dismantleUIViewController(_ controller: FoldedDuoNativeVerticalBarController, coordinator: ()) {
+        controller.tearDown()
+    }
+}
+
+private final class TrailingBarPassThroughView: UIView {
+    var ignoredViews: Set<ObjectIdentifier> = []
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        let isRTL = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        let stripWidth = isRTL ? safeAreaInsets.left : safeAreaInsets.right
+        guard stripWidth > 20 else { return false }
+        return isRTL ? point.x <= stripWidth : point.x >= bounds.width - stripWidth
+    }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard self.point(inside: point, with: event) else { return nil }
+        guard let hit = super.hitTest(point, with: event) else { return nil }
+        return isTransparentBackdrop(hit) ? nil : hit
+    }
+
+    private func isTransparentBackdrop(_ view: UIView) -> Bool {
+        if view === self || ignoredViews.contains(ObjectIdentifier(view)) {
+            return true
+        }
+        if view is UIControl {
+            return false
+        }
+        // Empty UIKit layout wrappers (e.g. transition/container wrappers) span
+        // nearly the full screen height or width, whereas the native toolbar button
+        // (~44pt) and 4-item vertical tab bar pill (~212pt) are compact.
+        if view.bounds.height >= bounds.height * 0.65 {
+            return true
+        }
+        if view.bounds.width >= bounds.width * 0.65 && !(view is UIVisualEffectView) {
+            return true
+        }
+        return false
+    }
+}
+
+final class FoldedDuoNativeVerticalBarController: UIViewController, UITabBarControllerDelegate {
+    private var tabs: [PanelTab]
+    private var selectedTab: PanelTab
+    private var showsHome: Bool
+    private var canGoToPassportCountry: Bool
+    private var onSelect: (PanelTab) -> Void
+    private var onHomeTap: () -> Void
+
+    private let passThroughView = TrailingBarPassThroughView()
+    private let embeddedTabBarController = UITabBarController()
+    private var navControllers: [UINavigationController] = []
+    private var homeItems: [UIBarButtonItem] = []
+    private var isTornDown = false
+
+    init(
+        tabs: [PanelTab],
+        selection: PanelTab,
+        showsHome: Bool,
+        canGoToPassportCountry: Bool,
+        onSelect: @escaping (PanelTab) -> Void,
+        onHomeTap: @escaping () -> Void
+    ) {
+        self.tabs = tabs
+        self.selectedTab = selection
+        self.showsHome = showsHome
+        self.canGoToPassportCountry = canGoToPassportCountry
+        self.onSelect = onSelect
+        self.onHomeTap = onHomeTap
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func loadView() {
+        view = passThroughView
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .clear
+
+        embeddedTabBarController.delegate = self
+        embeddedTabBarController.tabBarMinimizeBehavior = .never
+        embeddedTabBarController.view.backgroundColor = .clear
+
+        let bar = embeddedTabBarController.tabBar
+        bar.tintColor = .systemBlue
+        bar.unselectedItemTintColor = .label
+        let appearance = UITabBarAppearance()
+        appearance.configureWithTransparentBackground()
+        for layout in [
+            appearance.stackedLayoutAppearance,
+            appearance.inlineLayoutAppearance,
+            appearance.compactInlineLayoutAppearance
+        ] {
+            layout.normal.iconColor = .label
+            layout.normal.titleTextAttributes = [.foregroundColor: UIColor.label]
+            layout.selected.iconColor = .systemBlue
+            layout.selected.titleTextAttributes = [.foregroundColor: UIColor.systemBlue]
+        }
+        bar.standardAppearance = appearance
+        bar.scrollEdgeAppearance = appearance
+
+        addChild(embeddedTabBarController)
+        embeddedTabBarController.view.frame = view.bounds
+        embeddedTabBarController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(embeddedTabBarController.view)
+        embeddedTabBarController.didMove(toParent: self)
+
+        rebuildControllers()
+        if let index = tabs.firstIndex(of: selectedTab) {
+            embeddedTabBarController.selectedIndex = index
+        }
+    }
+
+    func update(
+        tabs: [PanelTab],
+        selection: PanelTab,
+        showsHome: Bool,
+        canGoToPassportCountry: Bool,
+        onSelect: @escaping (PanelTab) -> Void,
+        onHomeTap: @escaping () -> Void
+    ) {
+        let tabsChanged = self.tabs != tabs
+        let showsHomeChanged = self.showsHome != showsHome
+
+        self.tabs = tabs
+        self.selectedTab = selection
+        self.showsHome = showsHome
+        self.canGoToPassportCountry = canGoToPassportCountry
+        self.onSelect = onSelect
+        self.onHomeTap = onHomeTap
+
+        guard isViewLoaded, !isTornDown else { return }
+
+        if tabsChanged {
+            rebuildControllers()
+        } else {
+            for item in homeItems {
+                item.isEnabled = canGoToPassportCountry
+            }
+            if showsHomeChanged {
+                for nav in navControllers {
+                    nav.setToolbarHidden(!showsHome, animated: true)
+                }
+            }
+        }
+
+        if let index = tabs.firstIndex(of: selection),
+           embeddedTabBarController.selectedIndex != index {
+            embeddedTabBarController.selectedIndex = index
+        }
+    }
+
+    func tearDown() {
+        guard !isTornDown else { return }
+        isTornDown = true
+        embeddedTabBarController.delegate = nil
+        embeddedTabBarController.willMove(toParent: nil)
+        embeddedTabBarController.view.removeFromSuperview()
+        embeddedTabBarController.removeFromParent()
+        navControllers.removeAll()
+        homeItems.removeAll()
+        passThroughView.ignoredViews.removeAll()
+    }
+
+    private func rebuildControllers() {
+        var ignored: Set<ObjectIdentifier> = [ObjectIdentifier(embeddedTabBarController.view)]
+        var newNavs: [UINavigationController] = []
+        var newHomeItems: [UIBarButtonItem] = []
+
+        let toolbarAppearance = UIToolbarAppearance()
+        toolbarAppearance.configureWithTransparentBackground()
+
+        for (index, tab) in tabs.enumerated() {
+            let emptyVC = UIViewController()
+            emptyVC.view.backgroundColor = .clear
+            emptyVC.view.isUserInteractionEnabled = false
+
+            let homeAction = UIAction { [weak self] _ in
+                self?.onHomeTap()
+            }
+            let homeItem = UIBarButtonItem(
+                image: UIImage(systemName: "house.fill"),
+                primaryAction: homeAction
+            )
+            homeItem.accessibilityLabel = String(localized: "Go to passport country")
+            homeItem.isEnabled = canGoToPassportCountry
+            if #available(iOS 27.1, *) {
+                homeItem.axisBehavior = .verticalPreferred
+            }
+            emptyVC.toolbarItems = [homeItem]
+
+            let nav = UINavigationController(rootViewController: emptyVC)
+            nav.view.backgroundColor = .clear
+            nav.setNavigationBarHidden(true, animated: false)
+            nav.setToolbarHidden(!showsHome, animated: false)
+            nav.toolbar.standardAppearance = toolbarAppearance
+            nav.toolbar.scrollEdgeAppearance = toolbarAppearance
+            nav.tabBarItem = UITabBarItem(
+                title: tab.localizedTitle,
+                image: UIImage(systemName: tab.systemImage),
+                tag: index
+            )
+
+            ignored.insert(ObjectIdentifier(emptyVC.view))
+            ignored.insert(ObjectIdentifier(nav.view))
+            newNavs.append(nav)
+            newHomeItems.append(homeItem)
+        }
+
+        navControllers = newNavs
+        homeItems = newHomeItems
+        passThroughView.ignoredViews = ignored
+        embeddedTabBarController.setViewControllers(newNavs, animated: false)
+    }
+
+    func tabBarController(_ tabBarController: UITabBarController, didSelect viewController: UIViewController) {
+        let index = tabBarController.selectedIndex
+        guard tabs.indices.contains(index) else { return }
+        let tab = tabs[index]
+        guard tab != selectedTab else { return }
+        selectedTab = tab
+        let notify = onSelect
+        Task { @MainActor in
+            notify(tab)
         }
     }
 }

@@ -441,6 +441,7 @@ struct SheetHeader: View {
     @Binding var selectedDiceAirlines: Set<String>
     @Binding var diceIncludesAllEntryRequirements: Bool
     var isFloatingPanel = false
+    var profilePopoverArrowEdge: Edge = .top
     @Environment(UserProfileStore.self) private var profileStore
     @Environment(FriendStore.self) private var friendStore
     @State private var showProfileMenu = false
@@ -520,7 +521,7 @@ struct SheetHeader: View {
         .buttonStyle(.glass)
         .accessibilityLabel("User Profile")
         .accessibilityValue(profileStore.profile.displayName)
-        .popover(isPresented: $showProfileMenu, arrowEdge: .top) {
+        .popover(isPresented: $showProfileMenu, arrowEdge: profilePopoverArrowEdge) {
             VStack(alignment: .leading, spacing: 8) {
                 Button {
                     pendingMenuSheet = .profile
